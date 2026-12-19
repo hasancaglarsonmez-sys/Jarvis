@@ -64,6 +64,18 @@ def to_gemini_schema(schema: Any) -> Any:
     return out
 
 
+def function_declarations(tools) -> list[dict]:
+    """ToolSpec listesi -> Gemini functionDeclarations (REST ve Live API ortak)."""
+    decls = []
+    for t in tools:
+        d: dict[str, Any] = {"name": t.name, "description": t.description}
+        params = to_gemini_schema(t.parameters)
+        if params.get("type") == "OBJECT" and params.get("properties"):
+            d["parameters"] = params
+        decls.append(d)
+    return decls
+
+
 def _result_object(content: str) -> dict:
     try:
         parsed = json.loads(content)
@@ -153,14 +165,7 @@ class GeminiProvider(Provider):
         if system:
             payload["systemInstruction"] = {"parts": [{"text": system}]}
         if native:
-            decls = []
-            for t in tools:
-                d: dict[str, Any] = {"name": t.name, "description": t.description}
-                params = to_gemini_schema(t.parameters)
-                if params.get("type") == "OBJECT" and params.get("properties"):
-                    d["parameters"] = params
-                decls.append(d)
-            payload["tools"] = [{"functionDeclarations": decls}]
+            payload["tools"] = [{"functionDeclarations": function_declarations(tools)}]
             payload["toolConfig"] = {"functionCallingConfig": {"mode": "AUTO"}}
         gen: dict[str, Any] = {}
         if temperature is not None:

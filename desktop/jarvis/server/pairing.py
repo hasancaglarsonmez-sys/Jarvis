@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import secrets
 import socket
+import sys
 import threading
 import time
 from typing import Optional
@@ -100,3 +102,59 @@ class Advertiser:
                 self._zc.close()
             except Exception:
                 pass
+
+
+# ------------------------------------------------------------- Tailscale (uzaktan HTTPS)
+_TS_CACHE: dict = {"t": 0.0, "v": None}
+
+
+def _tailscale_exe() -> str | None:
+    import os
+    import shutil
+    exe = shutil.which("tailscale")
+    if exe:
+        return exe
+    for p in (r"C:\Program Files\Tailscale\tailscale.exe",
+              "/Applications/Tailscale.app/Contents/MacOS/Tailscale"):
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def _run(args: list[str], timeout: float = 8.0):
+    import subprocess
+    flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+    return subprocess.run(args, capture_output=True, timeout=timeout, creationflags=flags)
+
+
+def tailscale_info(port: int, refresh: bool = False) -> dict | None:
+    """Tailscale kuruluysa bu PC'nin https://<ad>.ts.net adresini ve 'serve' durumunu verir.
+
+    Telefon, ev ağının dışındayken de (4.5G) bu güvenli adresle PC'ye bağlanabilir."""
+    if not refresh and time.time() - _TS_CACHE["t"] < 30:
+        return _TS_CACHE["v"]
+    info = None
+    exe = _tailscale_exe()
+    if exe:
+        try:
+            st = json.loads(_run([exe, "status", "--json"]).stdout or b"{}")
+            dns = ((st.get("Self") or {}).get("DNSName") or "").rstrip(".")
+            serve = _run([exe, "serve", "status", "--json"]).stdout.decode("utf-8", "replace")
+            info = {"installed": True, "running": st.get("BackendState") == "Running",
+                    "dns": dns, "url": f"https://{dns}" if dns else "",
+                    "serving": f":{port}" in serve or f"127.0.0.1:{port}" in serve}
+        except Exception as e:
+            info = {"installed": True, "running": False, "error": str(e)}
+    _TS_CACHE.update(t=time.time(), v=info)
+    return info
+
+
+def tailscale_serve(port: int) -> dict:
+    exe = _tailscale_exe()
+    if not exe:
+        return {"ok": False, "error": "Tailscale kurulu değil (https://tailscale.com/download)"}
+    r = _run([exe, "serve", "--bg", str(port)], timeout=20)
+    info = tailscale_info(port, refresh=True) or {}
+    ok = r.returncode == 0
+    return {"ok": ok, "url": info.get("url", ""),
+            "output": (r.stdout + r.stderr).decode("utf-8", "replace")[-800:]}

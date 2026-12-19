@@ -20,6 +20,7 @@ from .agent.intents import FastIntents
 from .agent.memory import Memory
 from .config import Config, data_dir, load_config
 from .llm.router import build_router
+from .live.session import LiveSession
 from .llm.types import ImagePart
 from .server.pairing import Advertiser, Pairing
 from .tools import load_all
@@ -56,6 +57,8 @@ class JarvisCore:
         self.agent = Agent(cfg, self.router, self.registry, self.memory, self.bus)
         self.agent.intents = FastIntents(self.registry)
         self.pairing = Pairing()
+        self.live = LiveSession(self)
+        self.agent.on_live = self._live_switch
         self.voice = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.started = time.time()
@@ -84,6 +87,16 @@ class JarvisCore:
         else:
             asyncio.get_running_loop().create_task(coro)
 
+    async def _live_switch(self, on: bool):
+        if on:
+            await self.live.start()
+        else:
+            await self.live.stop()
+
+    def live_toggle_threadsafe(self):
+        if self.loop:
+            asyncio.run_coroutine_threadsafe(self.live.toggle(), self.loop)
+
     async def reload(self):
         """Ayarlar değişince LLM sağlayıcılarını ve araç ayarlarını yeniler."""
         old = self.router
@@ -106,6 +119,7 @@ class JarvisCore:
             "voice": None if not self.voice else {"state": self.voice.state,
                                                   "muted": self.voice.muted},
             "last_provider": self.router.last_provider, "last_model": self.router.last_model,
+            "live": self.live.status(), "step_confirm": self.cfg.agent.step_confirm,
             "uptime": int(time.time() - self.started),
         }
 
@@ -172,7 +186,7 @@ def start_server(core: JarvisCore):
 
 
 def start_hotkeys(core: JarvisCore):
-    """Ctrl+Alt+J: bas-konuş · Ctrl+Alt+X: görevi durdur · Ctrl+Alt+H: pencereyi göster."""
+    """Ctrl+Alt+J: bas-konuş · Ctrl+Alt+L: Canlı Mod · Ctrl+Alt+X: durdur · Ctrl+Alt+H: göster."""
     if sys.platform != "win32":
         return
 
@@ -181,7 +195,7 @@ def start_hotkeys(core: JarvisCore):
         from ctypes import wintypes
         user32 = ctypes.windll.user32
         MOD = 0x0002 | 0x0001 | 0x4000  # CTRL | ALT | NOREPEAT
-        keys = {1: ord("J"), 2: ord("X"), 3: ord("H")}
+        keys = {1: ord("J"), 2: ord("X"), 3: ord("H"), 4: ord("L")}
         for hid, vk in keys.items():
             if not user32.RegisterHotKey(None, hid, MOD, vk):
                 log.warning("Kısayol kaydedilemedi: Ctrl+Alt+%s", chr(vk))
@@ -194,8 +208,12 @@ def start_hotkeys(core: JarvisCore):
                     core.loop.call_soon_threadsafe(core.agent.cancel)
                     if core.voice:
                         core.voice.tts.stop()
+                    if core.live.speaker:
+                        core.live.speaker.clear()
                 elif msg.wParam == 3:
                     core.bus.emit_threadsafe("show_window")
+                elif msg.wParam == 4:
+                    core.live_toggle_threadsafe()
 
     threading.Thread(target=run, daemon=True, name="hotkeys").start()
 
@@ -220,6 +238,8 @@ def start_tray(core: JarvisCore, url: str, on_quit, on_show):
         pystray.MenuItem("Tarayıcıda aç", lambda i, it: webbrowser.open(url)),
         pystray.MenuItem("Dinle (Ctrl+Alt+J)",
                          lambda i, it: core.voice and core.voice.push_to_talk()),
+        pystray.MenuItem("Canlı Mod (Ctrl+Alt+L)", lambda i, it: core.live_toggle_threadsafe(),
+                         checked=lambda it: core.live.active),
         pystray.MenuItem("Mikrofonu sustur", toggle_mute,
                          checked=lambda it: bool(core.voice and core.voice.muted)),
         pystray.MenuItem("Görevi durdur", lambda i, it: core.loop.call_soon_threadsafe(
@@ -299,6 +319,8 @@ def main(argv: list[str] | None = None):
         except Exception as e:
             log.warning("Ses başlatılamadı: %s", e)
     start_hotkeys(core)
+    if cfg.live.auto_start:
+        core.live_toggle_threadsafe()
     if sys.platform == "win32":
         from .tools.computer.tools import app_index
         app_index()  # uygulama dizinini arka planda hazırla

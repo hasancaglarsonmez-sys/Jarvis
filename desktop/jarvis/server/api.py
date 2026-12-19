@@ -15,6 +15,7 @@ import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
+from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, WebSocket, \
     WebSocketDisconnect
@@ -24,7 +25,7 @@ from pydantic import BaseModel
 
 from .. import __version__
 from ..llm.types import ImagePart
-from .pairing import lan_ips
+from .pairing import lan_ips, tailscale_info, tailscale_serve
 
 if TYPE_CHECKING:
     from ..app import JarvisCore
@@ -32,6 +33,29 @@ if TYPE_CHECKING:
 log = logging.getLogger("jarvis.api")
 STATIC = Path(__file__).resolve().parent.parent / "ui" / "static"
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip",
+                 "tailscale-user-login", "x-forwarded-host")
+
+
+def is_trusted_local(conn) -> bool:
+    """Yalnızca bu bilgisayardaki Jarvis arayüzünden gelen bağlantılar token'sız yetkilidir.
+
+    Tünel/proxy (Tailscale serve, cloudflared) üzerinden gelenler ve başka bir web sitesinin
+    tarayıcıdan 127.0.0.1'e yaptığı istekler (Origin farklı) yerel sayılmaz."""
+    host = conn.client.host if conn.client else ""
+    if host not in LOCAL_HOSTS:
+        return False
+    headers = conn.headers
+    if any(h in headers for h in PROXY_HEADERS):
+        return False
+    hosthdr = headers.get("host", "")
+    hostname = urlparse("//" + hosthdr).hostname if hosthdr else "localhost"
+    if (hostname or "") not in LOCAL_HOSTS:
+        return False
+    origin = headers.get("origin")
+    if origin and origin != "null" and (urlparse(origin).hostname or "") not in LOCAL_HOSTS:
+        return False
+    return True
 
 
 class ChatIn(BaseModel):
@@ -80,6 +104,11 @@ def _decode_images(items: list[str]) -> list[ImagePart]:
 
 def create_app(core: "JarvisCore") -> FastAPI:
     app = FastAPI(title="Jarvis", version=__version__, docs_url="/api/docs")
+    # Mobil web uygulaması (GitHub Pages vb.) başka bir kökenden token ile bağlanır.
+    # Çerez kullanılmadığı için '*' güvenli; yerel yetki ayrıca Origin ile denetlenir.
+    from fastapi.middleware.cors import CORSMiddleware
+    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
+                       allow_headers=["*"], max_age=3600)
 
     # ----------------------------------------------------------------- auth
     def _token_ok(token: str | None) -> bool:
@@ -87,12 +116,8 @@ def create_app(core: "JarvisCore") -> FastAPI:
             return False
         return any(secrets.compare_digest(token, d.token) for d in core.cfg.server.devices)
 
-    def is_local(host: str | None) -> bool:
-        return (host or "") in LOCAL_HOSTS
-
     async def auth(request: Request):
-        host = request.client.host if request.client else None
-        if is_local(host):
+        if is_trusted_local(request):
             return "local"
         tok = request.headers.get("authorization", "").removeprefix("Bearer ").strip() or \
             request.query_params.get("token")
@@ -103,8 +128,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
         raise HTTPException(401, "Geçersiz veya eksik token. Önce eşleştirin.")
 
     async def local_only(request: Request):
-        host = request.client.host if request.client else None
-        if not is_local(host):
+        if not is_trusted_local(request):
             raise HTTPException(403, "Bu işlem yalnızca bilgisayardan yapılabilir")
         return "local"
 
@@ -125,8 +149,13 @@ def create_app(core: "JarvisCore") -> FastAPI:
     @app.get("/api/pair/code", dependencies=[Depends(local_only)])
     async def pair_code():
         code, ttl = core.pairing.current()
+        ts = await asyncio.to_thread(tailscale_info, core.cfg.server.port)
         return {"code": code, "expires_in": ttl, "ips": lan_ips(),
-                "port": core.cfg.server.port}
+                "port": core.cfg.server.port, "tailscale": ts}
+
+    @app.post("/api/tunnel/tailscale", dependencies=[Depends(local_only)])
+    async def tunnel_tailscale():
+        return await asyncio.to_thread(tailscale_serve, core.cfg.server.port)
 
     @app.post("/api/pair")
     async def pair(body: PairIn, request: Request):
@@ -230,6 +259,29 @@ def create_app(core: "JarvisCore") -> FastAPI:
             return {"ok": False, "error": str(e)[:400]}
 
     # ---------------------------------------------------------------- voice
+    @app.get("/api/live", dependencies=[Depends(auth)])
+    async def live_status():
+        return core.live.status()
+
+    @app.post("/api/live", dependencies=[Depends(auth)])
+    async def live_control(body: dict[str, Any]):
+        action = body.get("action", "toggle")
+        if action == "start":
+            return await core.live.start()
+        if action == "stop":
+            return await core.live.stop()
+        if action == "text":
+            await core.live.send_text(str(body.get("text", "")))
+            return core.live.status()
+        return await core.live.toggle()
+
+    @app.post("/api/step_mode", dependencies=[Depends(auth)])
+    async def step_mode(body: dict[str, Any]):
+        core.cfg.agent.step_confirm = bool(body.get("enabled"))
+        core.cfg.save()
+        await core.bus.emit("settings_changed")
+        return {"step_confirm": core.cfg.agent.step_confirm}
+
     @app.post("/api/voice/ptt", dependencies=[Depends(auth)])
     async def ptt():
         if not core.voice:
@@ -264,10 +316,10 @@ def create_app(core: "JarvisCore") -> FastAPI:
     # ------------------------------------------------------------ websocket
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
-        host = websocket.client.host if websocket.client else None
         token = websocket.query_params.get("token") or \
             websocket.headers.get("authorization", "").removeprefix("Bearer ").strip()
-        if not is_local(host) and not (core.cfg.server.remote_enabled and _token_ok(token)):
+        if not is_trusted_local(websocket) and \
+                not (core.cfg.server.remote_enabled and _token_ok(token)):
             await websocket.close(code=4401)
             return
         await websocket.accept()
@@ -318,6 +370,8 @@ def create_app(core: "JarvisCore") -> FastAPI:
                     core.agent.cancel()
                     if core.voice:
                         core.voice.tts.stop()
+                    if core.live.speaker:
+                        core.live.speaker.clear()
                 elif kind == "confirm":
                     core.bus.resolve_confirm(msg.get("id"), bool(msg.get("approved")))
                 elif kind == "screen_subscribe":
@@ -335,6 +389,12 @@ def create_app(core: "JarvisCore") -> FastAPI:
                     await send({"type": "input_result", "result": res})
                 elif kind == "ptt" and core.voice:
                     core.voice.push_to_talk()
+                elif kind in ("live_start", "live_stop", "live_toggle"):
+                    action = kind.removeprefix("live_")
+                    await (core.live.start() if action == "start" else core.live.stop()
+                           if action == "stop" else core.live.toggle())
+                elif kind == "live_text":
+                    await core.live.send_text(str(msg.get("text", "")))
                 elif kind == "ping":
                     await send({"type": "pong", "ts": time.time()})
         except WebSocketDisconnect:

@@ -85,6 +85,23 @@ class VoiceConfig(BaseModel):
     silence_seconds: float = 0.8
 
 
+class LiveConfig(BaseModel):
+    """Canlı Mod (Gemini Live API): gerçek zamanlı ses + canlı ekran + araç çağırma."""
+    model: str = "gemini-live-1"
+    fallback_models: list[str] = Field(default_factory=lambda: [
+        "gemini-2.5-flash-native-audio-preview-12-2025", "gemini-live-2.5-flash-preview"])
+    voice: str = "Charon"
+    fps: float = 1.0
+    frame_width: int = 1280
+    send_screen: bool = True
+    audio_mode: Literal["speaker", "headphones"] = "speaker"  # hoparlörde yankı kapısı açık
+    barge_in_level: float = 1800.0  # hoparlör modunda konuşmayı kesmek için gereken ses seviyesi
+    media_resolution: Literal["", "MEDIA_RESOLUTION_LOW", "MEDIA_RESOLUTION_MEDIUM",
+                              "MEDIA_RESOLUTION_HIGH"] = ""
+    silence_ms: int = 700
+    auto_start: bool = False
+
+
 class DeviceToken(BaseModel):
     name: str
     token: str
@@ -123,6 +140,7 @@ class AgentConfig(BaseModel):
     history_turns: int = 16
     fast_intents: bool = True
     keep_screenshots: int = 2
+    step_confirm: bool = False  # her PC eyleminden önce onay iste (adım adım mod)
 
 
 class PiConfig(BaseModel):
@@ -143,6 +161,7 @@ class ArduinoConfig(BaseModel):
 class Config(BaseModel):
     llm: LLMConfig = Field(default_factory=LLMConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
+    live: LiveConfig = Field(default_factory=LiveConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
     computer: ComputerConfig = Field(default_factory=ComputerConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)

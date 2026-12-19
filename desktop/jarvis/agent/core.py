@@ -8,7 +8,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional
 
 from ..llm import LLMError, LLMRouter, Message
 from ..llm.types import ImagePart
@@ -42,6 +42,10 @@ FAST_HINT = re.compile(
     r"\b(aç|kapat|başlat|tıkla|yaz|git|ara|oynat|durdur|ses|pencere|küçült|büyüt|kaydır|"
     r"geç|kopyala|yapıştır|open|close|click|type|play|pause|scroll|switch)\b", re.I)
 
+LIVE_ON = re.compile(r"(canl[ıi]\s*mod\w*\s*(geç|aç|başlat|gir|etkinleştir|açıl|aktif))|"
+                     r"(live mode\s*(on|start)?)|(beni canl[ıi] dinle)", re.I)
+LIVE_OFF = re.compile(r"canl[ıi]\s*mod\w*\s*(kapat|bitir|çık|durdur|sonlandır)|normal moda (dön|geç)",
+                      re.I)
 STOP_WORDS = re.compile(r"^\s*(dur|durdur|iptal|vazgeç|stop|cancel|bekle|yeter)[.!]*\s*$", re.I)
 
 
@@ -55,8 +59,13 @@ class ToolContext:
     loop: Optional[asyncio.AbstractEventLoop] = None
     state: dict = field(default_factory=dict)
 
-    async def confirm(self, title: str, detail: str = "") -> bool:
-        if not self.cfg.safety.confirm_dangerous:
+    @property
+    def step_mode(self) -> bool:
+        """Adım adım onay modu: her PC eyleminden önce kullanıcıya sorulur."""
+        return bool(self.state.get("step_mode", self.cfg.agent.step_confirm))
+
+    async def confirm(self, title: str, detail: str = "", *, force: bool = False) -> bool:
+        if not force and not self.cfg.safety.confirm_dangerous:
             return True
         return await self.bus.request_confirm(title, detail, self.cfg.safety.confirm_timeout)
 
@@ -102,6 +111,7 @@ class Agent:
         self._task: Optional[asyncio.Task] = None
         self._inbox: list[tuple[str, list[ImagePart]]] = []
         self.intents = None  # app.py tarafından atanır (FastIntents)
+        self.on_live = None  # app.py: Canlı Mod aç/kapat (async callable)
         self.last_reply = ""
 
     @property
@@ -119,6 +129,15 @@ class Agent:
         text = (text or "").strip()
         if not text and not images:
             return ""
+        if self.on_live and len(text) < 60 and (LIVE_OFF.search(text) or LIVE_ON.search(text)):
+            on = not LIVE_OFF.search(text)
+            reply = "Canlı moda geçiyorum, efendim. Sizi dinliyor ve ekranı izliyorum." if on \
+                else "Canlı moddan çıkıyorum."
+            await self.bus.emit("user_message", text=text, source=source, session=session)
+            await self.bus.emit("assistant_message", text=reply, session=session, final=True,
+                                fast=True)
+            asyncio.get_running_loop().create_task(self.on_live(on))
+            return reply
         if STOP_WORDS.match(text):
             stopped = self.cancel()
             reply = "Durdurdum, efendim." if stopped else "Şu an yürüyen bir görev yok."
@@ -294,7 +313,7 @@ def register_meta_tools(registry: Registry, memory: Memory):
         return "ok"
 
     @registry.tool("Kullanıcı hakkında kalıcı bir bilgi/tercih kaydet (ör. 'Kullanıcının adı "
-                   "Çağlar', 'Arduino Uno'su var'). Kullanıcı 'unutma/hatırla' dediğinde kullan.",
+                   "Ayşe', 'Arduino Uno'su var'). Kullanıcı 'unutma/hatırla' dediğinde kullan.",
                    category="memory", thread="loop")
     def remember(fact: str) -> str:
         fid = memory.add_fact(fact)
@@ -308,3 +327,35 @@ def register_meta_tools(registry: Registry, memory: Memory):
     @registry.tool("Hafızadaki bir bilgiyi siler (id ile).", category="memory", thread="loop")
     def forget(fact_id: int) -> str:
         return "Silindi." if memory.delete_fact(fact_id) else "Bulunamadı."
+
+    @registry.tool("Çok adımlı bir görevin adımlarını kullanıcıya canlı kontrol listesi olarak "
+                   "gösterir. 3+ adımlı işlere başlamadan önce çağır.", category="meta",
+                   thread="loop")
+    async def show_plan(steps: list[str], title: str = "", ctx=None) -> str:
+        steps = [str(s).strip() for s in steps if str(s).strip()][:20]
+        plan = {"title": title, "steps": [{"text": s, "status": "pending"} for s in steps]}
+        if plan["steps"]:
+            plan["steps"][0]["status"] = "active"
+        if ctx is not None:
+            ctx.state["plan"] = plan
+            await ctx.bus.emit("plan", session=ctx.session, **plan)
+        return f"Plan gösterildi ({len(steps)} adım). 1. adımla başla; bitince update_plan çağır."
+
+    @registry.tool("Plan adımının durumunu günceller (index 1'den başlar). Bir adım 'done' "
+                   "olunca sıradaki otomatik 'active' olur.", category="meta", thread="loop")
+    async def update_plan(index: int, status: Literal["active", "done", "failed", "skipped"] = "done",
+                          note: str = "", ctx=None) -> str:
+        plan = (ctx.state.get("plan") if ctx is not None else None) or {"title": "", "steps": []}
+        steps = plan["steps"]
+        i = int(index) - 1
+        if not 0 <= i < len(steps):
+            return f"Geçersiz adım numarası: {index} (plan {len(steps)} adım)."
+        steps[i]["status"] = status
+        if note:
+            steps[i]["note"] = note[:200]
+        if status in ("done", "skipped") and i + 1 < len(steps) and \
+                steps[i + 1]["status"] == "pending":
+            steps[i + 1]["status"] = "active"
+        await ctx.bus.emit("plan", session=ctx.session, **plan)
+        left = sum(1 for s in steps if s["status"] in ("pending", "active"))
+        return f"Adım {index}: {status}. Kalan: {left}."

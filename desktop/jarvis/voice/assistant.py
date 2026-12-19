@@ -41,6 +41,7 @@ class VoiceAssistant:
                        gemini=core.router.get("gemini"), loop=core.loop)
         self.wake: Optional[WakeWord] = None
         self.muted = False
+        self.paused = False
         self.state = "idle"
         self._ptt = threading.Event()
         self._q: "queue.Queue[np.ndarray]" = queue.Queue(maxsize=400)
@@ -68,6 +69,13 @@ class VoiceAssistant:
         self.muted = muted
         self._emit("voice_state", muted=muted, state=self.state)
 
+    def set_paused(self, paused: bool):
+        """Canlı Mod mikrofonu ve sesi kendisi yönetirken normal dinlemeyi duraklatır."""
+        self.paused = paused
+        if paused:
+            self.tts.stop()
+        self._emit("voice_state", muted=self.muted, state="live" if paused else self.state)
+
     def say(self, text: str):
         self.tts.say(text)
 
@@ -87,6 +95,8 @@ class VoiceAssistant:
             self._follow_until = time.time() + self.cfg.follow_up_seconds
 
     def _should_speak(self) -> bool:
+        if self.paused:
+            return False
         mode = getattr(self.cfg, "speak_mode", "voice_only")
         if mode == "never" or self.cfg.tts_engine == "none":
             return False
@@ -167,7 +177,7 @@ class VoiceAssistant:
                 frame = self._q.get(timeout=0.5)
             except queue.Empty:
                 continue
-            if self.muted:
+            if self.muted or self.paused:
                 continue
             rms = float(np.sqrt(np.mean(frame.astype(np.float32) ** 2)))
             if self.state != "speaking":

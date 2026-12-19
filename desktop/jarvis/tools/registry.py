@@ -178,9 +178,14 @@ class Registry:
                 reason = tool.confirm_if(args) or (reason if tool.danger == "confirm" else None)
             except Exception:
                 reason = reason or "Onay gerekli."
+        force = False
+        if not reason and getattr(ctx, "step_mode", False) and tool.category in STEP_CATEGORIES \
+                and name not in READ_ONLY_TOOLS:
+            reason, force = "Adım onayı — bu eylemi yapayım mı?", True
         if reason and ctx is not None and getattr(ctx, "confirm", None):
             detail = json.dumps(args, ensure_ascii=False, indent=1)[:1500]
-            ok = await ctx.confirm(f"{name}: {reason}", detail)
+            ok = await (ctx.confirm(f"{name}: {reason}", detail, force=True) if force
+                        else ctx.confirm(f"{name}: {reason}", detail))
             if not ok:
                 return ToolResult(text="Kullanıcı bu işlemi ONAYLAMADI. Başka bir yol öner veya "
                                        "kullanıcıya sor.", ok=False)
@@ -201,6 +206,15 @@ class Registry:
             tb = traceback.format_exc(limit=3)
             return ToolResult.error(f"{type(e).__name__}: {e}\n{tb[-800:]}")
         return normalize_result(res)
+
+
+STEP_CATEGORIES = {"computer", "apps", "system", "browser", "files", "code", "arduino", "pi"}
+READ_ONLY_TOOLS = {
+    "look", "find_elements", "read_screen_text", "list_windows", "installed_apps", "system_info",
+    "current_time", "clipboard_get", "browser_snapshot", "browser_read", "browser_tabs",
+    "browser_screenshot", "read_file", "list_dir", "search_files", "arduino_boards",
+    "serial_read", "pi_status", "pi_discover", "save_screenshot",
+}
 
 
 def normalize_result(res: Any) -> ToolResult:

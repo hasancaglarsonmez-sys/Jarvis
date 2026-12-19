@@ -35,7 +35,7 @@ def core(tmp_path, monkeypatch):
 def test_pairing_and_auth(core):
     from jarvis.server.api import create_app
     app = create_app(core)
-    local = TestClient(app)
+    local = TestClient(app, base_url="http://127.0.0.1:8765")
     remote = TestClient(app, client=("192.168.1.50", 5000))
     assert local.get("/api/health").json()["name"] == "Jarvis"
     assert remote.get("/api/state").status_code == 401
@@ -63,8 +63,8 @@ def test_pairing_and_auth(core):
 def test_websocket_chat(core):
     from jarvis.server.api import create_app
     app = create_app(core)
-    with TestClient(app) as client:
-        with client.websocket_connect("/ws") as ws:
+    with TestClient(app, base_url="http://127.0.0.1:8765") as client:
+        with client.websocket_connect("/ws", headers={"host": "127.0.0.1:8765"}) as ws:
             hello = ws.receive_json()
             assert hello["type"] == "hello"
             ws.send_text(json.dumps({"type": "chat", "text": "selam", "source": "ui"}))
@@ -91,7 +91,7 @@ def test_remote_ws_rejected_without_token(core):
 def test_settings_update_keeps_masked_key(core):
     from jarvis.server.api import create_app
     core.cfg.provider("gemini").api_key = "AIzaSECRETKEY123456"
-    client = TestClient(create_app(core))
+    client = TestClient(create_app(core), base_url="http://127.0.0.1:8765")
     s = client.get("/api/settings").json()
     g = next(p for p in s["llm"]["providers"] if p["name"] == "gemini")
     assert g["api_key"].startswith("AIza") and "…" in g["api_key"]
@@ -101,3 +101,20 @@ def test_settings_update_keeps_masked_key(core):
     assert r.status_code == 200
     assert core.cfg.provider("gemini").api_key == "AIzaSECRETKEY123456"
     assert core.cfg.agent.user_name == "Çağlar"
+
+
+def test_proxy_and_foreign_origin_not_trusted(core):
+    """Tünel (Tailscale/cloudflared) veya başka bir siteden gelen yerel istekler token ister."""
+    from jarvis.server.api import create_app
+    app = create_app(core)
+    local = TestClient(app, base_url="http://127.0.0.1:8765")
+    assert local.get("/api/state").status_code == 200
+    assert local.get("/api/state", headers={"x-forwarded-for": "1.2.3.4"}).status_code == 401
+    assert local.get("/api/state", headers={"origin": "https://evil.example"}).status_code == 401
+    assert local.get("/api/pair/code", headers={"origin": "https://evil.example"}).status_code == 403
+    tunneled = TestClient(app, base_url="https://pc.tail1234.ts.net")
+    assert tunneled.get("/api/state").status_code == 401
+    # CORS ön kontrolü mobil web uygulaması için açık
+    r = local.options("/api/chat", headers={"origin": "https://example.github.io",
+                                            "access-control-request-method": "POST"})
+    assert r.status_code == 200

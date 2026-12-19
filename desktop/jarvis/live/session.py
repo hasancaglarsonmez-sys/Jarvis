@@ -1,0 +1,618 @@
+"""Canlı Mod: Gemini Live API ile gerçek zamanlı konuşma + canlı ekran + PC kontrolü.
+
+Akış (tek WebSocket, çift yönlü):
+  mikrofon (PCM16 16 kHz, 100 ms parçalar)  ──►  Gemini Live
+  ekran (JPEG, ~1 kare/sn, yalnız değişince) ──►
+  ◄── ses (PCM16 24 kHz) → hoparlör           (kullanıcı araya girince "interrupted" → susar)
+  ◄── toolCall → araç kaydı (look/act/open_app…) → toolResponse
+  ◄── metin dökümleri (kullanıcı + Jarvis) → HUD sohbet akışı
+
+Sunucu bağlantıyı periyodik olarak yeniler (goAway); oturum devam ettirme tutamacıyla
+kesintisiz sürdürülür. Bağlam penceresi sıkıştırması sayesinde süre sınırı yoktur.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import logging
+import re
+import threading
+import time
+from typing import TYPE_CHECKING, Any, Optional
+
+from ..agent import prompts
+from ..llm.gemini import function_declarations
+from ..llm.types import ToolSpec
+
+if TYPE_CHECKING:
+    from ..app import JarvisCore
+
+log = logging.getLogger("jarvis.live")
+
+WS_URL = ("wss://generativelanguage.googleapis.com/ws/"
+          "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
+IN_RATE, OUT_RATE = 16000, 24000
+CHUNK = 1600  # 100 ms
+LIVE_CATEGORIES = {"computer", "apps", "system", "web", "files", "memory", "browser", "meta"}
+YES = re.compile(r"\b(evet|onaylıyorum|onayla|tamam|olur|yap|devam|yes|okay|ok)\b", re.I)
+NO = re.compile(r"\b(hayır|iptal|vazgeç|yapma|dur|no|cancel)\b", re.I)
+
+
+class SetupRejected(Exception):
+    """Model veya kurulum alanı reddedildi (sıradaki modeli / sade kurulumu dene)."""
+
+
+# ------------------------------------------------------------------- ses
+class Speaker:
+    """24 kHz PCM16 çalar; tampon boşaltılarak anında susturulabilir (araya girme)."""
+
+    def __init__(self):
+        self._buf = bytearray()
+        self._lock = threading.Lock()
+        self._stream = None
+        self.last_audio = 0.0
+        self.level = 0.0
+
+    def start(self):
+        import sounddevice as sd  # type: ignore
+        self._stream = sd.RawOutputStream(samplerate=OUT_RATE, channels=1, dtype="int16",
+                                          blocksize=1200, callback=self._cb)
+        self._stream.start()
+
+    def _cb(self, outdata, frames, time_info, status):
+        n = len(outdata)
+        with self._lock:
+            chunk = bytes(self._buf[:n])
+            del self._buf[:n]
+        outdata[:len(chunk)] = chunk
+        if len(chunk) < n:
+            outdata[len(chunk):] = b"\x00" * (n - len(chunk))
+        if chunk:
+            self.last_audio = time.time()
+            self.level = _rms(chunk)
+        else:
+            self.level = 0.0
+
+    def feed(self, pcm: bytes):
+        with self._lock:
+            self._buf.extend(pcm)
+
+    def clear(self):
+        with self._lock:
+            self._buf.clear()
+
+    @property
+    def playing(self) -> bool:
+        with self._lock:
+            pending = len(self._buf)
+        return pending > 0 or time.time() - self.last_audio < 0.35
+
+    def close(self):
+        if self._stream is not None:
+            try:
+                self._stream.stop()
+                self._stream.close()
+            except Exception:
+                pass
+            self._stream = None
+
+
+class Mic:
+    def __init__(self, device: Optional[int], loop: asyncio.AbstractEventLoop):
+        self.device = device
+        self.loop = loop
+        self.queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
+        self._stream = None
+        self.level = 0.0
+
+    def start(self):
+        import sounddevice as sd  # type: ignore
+        self._stream = sd.RawInputStream(samplerate=IN_RATE, channels=1, dtype="int16",
+                                         blocksize=CHUNK, device=self.device,
+                                         callback=self._cb)
+        self._stream.start()
+
+    def _cb(self, indata, frames, time_info, status):
+        data = bytes(indata)
+        self.level = _rms(data)
+        self.loop.call_soon_threadsafe(self._put, data)
+
+    def _put(self, data: bytes):
+        if self.queue.full():
+            try:
+                self.queue.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        self.queue.put_nowait(data)
+
+    def close(self):
+        if self._stream is not None:
+            try:
+                self._stream.stop()
+                self._stream.close()
+            except Exception:
+                pass
+            self._stream = None
+
+
+def _rms(pcm: bytes) -> float:
+    import numpy as np
+    if not pcm:
+        return 0.0
+    a = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+    return float(np.sqrt(np.mean(a * a))) if a.size else 0.0
+
+
+# --------------------------------------------------------------- oturum
+class LiveSession:
+    def __init__(self, core: "JarvisCore"):
+        self.core = core
+        self.state = "off"  # off | connecting | listening | speaking | acting | error
+        self.model = ""
+        self._task: Optional[asyncio.Task] = None
+        self._ws = None
+        self._handle: Optional[str] = None
+        self._stopping = False
+        self._frame_now = asyncio.Event()
+        self._last_frame_hash = ""
+        self._last_frame_at = 0.0
+        self._user_text = ""
+        self._bot_text = ""
+        self._tool_tasks: dict[str, asyncio.Task] = {}
+        self.speaker: Optional[Speaker] = None
+        self.mic: Optional[Mic] = None
+        self._ctx = None
+        self._unsub = None
+
+    # ---------------------------------------------------------- dış arayüz
+    @property
+    def active(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    def status(self) -> dict:
+        return {"active": self.active, "state": self.state, "model": self.model,
+                "screen": self.core.cfg.live.send_screen,
+                "mic_level": round(self.mic.level if self.mic else 0.0),
+                "out_level": round(self.speaker.level if self.speaker else 0.0)}
+
+    def api_key(self) -> str:
+        for pc in self.core.cfg.llm.providers:
+            if pc.type == "gemini" and pc.enabled:
+                key = self.core.cfg.effective_key(pc)
+                if key:
+                    return key
+        return ""
+
+    async def start(self) -> dict:
+        if self.active:
+            return self.status()
+        if not self.api_key():
+            await self.core.bus.emit("error", message="Canlı Mod için Ayarlar'dan bir Gemini API "
+                                                      "anahtarı girin (aistudio.google.com).")
+            return self.status()
+        self._stopping = False
+        self._handle = None
+        self._task = asyncio.create_task(self._run(), name="jarvis-live")
+        return self.status()
+
+    async def stop(self) -> dict:
+        self._stopping = True
+        if self._ws is not None:
+            try:
+                await self._ws.close()
+            except Exception:
+                pass
+        if self._task is not None:
+            try:
+                await asyncio.wait_for(asyncio.shield(self._task), 5)
+            except Exception:
+                self._task.cancel()
+        return self.status()
+
+    async def toggle(self) -> dict:
+        return await (self.stop() if self.active else self.start())
+
+    async def send_text(self, text: str):
+        """Canlı oturuma yazılı mesaj (HUD'dan veya iPhone'dan)."""
+        if self._ws is not None:
+            await self._send({"realtimeInput": {"text": text}})
+            await self.core.bus.emit("user_message", text=text, source="live", session="live")
+
+    # ------------------------------------------------------------- yaşam
+    async def _set_state(self, s: str):
+        if s != self.state:
+            self.state = s
+            await self.core.bus.emit("live_state", **self.status())
+
+    async def _run(self):
+        from ..agent.core import ToolContext
+        core = self.core
+        cfg = core.cfg.live
+        loop = asyncio.get_running_loop()
+        self._ctx = ToolContext(core.cfg, core.bus, core.agent, session="live", source="live",
+                                loop=loop)
+        await self._set_state("connecting")
+        if core.voice:
+            core.voice.set_paused(True)
+            core.voice.tts.stop()
+        self._unsub = core.bus.subscribe(self._on_bus)
+        try:
+            self.speaker = Speaker()
+            self.mic = Mic(core.cfg.voice.input_device, loop)
+            try:
+                self.speaker.start()
+                self.mic.start()
+            except Exception as e:
+                raise RuntimeError(f"Ses aygıtı açılamadı: {e}") from e
+            models = [cfg.model] + [m for m in cfg.fallback_models if m and m != cfg.model]
+            idx, minimal, failures = 0, False, 0
+            while not self._stopping:
+                try:
+                    self.model = models[idx]
+                    await self._session(models[idx], minimal)
+                    failures = 0
+                except SetupRejected as e:
+                    log.warning("Live kurulumu reddedildi (%s, sade=%s): %s",
+                                models[idx], minimal, e)
+                    if not minimal:
+                        minimal = True
+                        continue
+                    idx, minimal = idx + 1, False
+                    if idx >= len(models):
+                        raise RuntimeError("Canlı Mod modeli kabul edilmedi. Ayarlar → Canlı Mod "
+                                           f"bölümünden model adını kontrol edin. Son hata: {e}")
+                    self._handle = None
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    if self._stopping:
+                        break
+                    failures += 1
+                    log.info("Live bağlantısı koptu (%s), yeniden bağlanılıyor…", e)
+                    if failures > 4:
+                        raise RuntimeError(f"Canlı Mod bağlantısı kurulamıyor: {e}") from e
+                    await self._set_state("connecting")
+                    await asyncio.sleep(min(8, 0.8 * failures))
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            log.warning("Canlı Mod hatası: %s", e)
+            await core.bus.emit("error", message=f"Canlı Mod: {e}")
+        finally:
+            for t in self._tool_tasks.values():
+                t.cancel()
+            self._tool_tasks.clear()
+            if self.mic:
+                self.mic.close()
+            if self.speaker:
+                self.speaker.close()
+            self.mic = self.speaker = None
+            self._ws = None
+            if self._unsub:
+                self._unsub()
+                self._unsub = None
+            if core.voice:
+                core.voice.set_paused(False)
+            self.state = "off"
+            await core.bus.emit("live_state", **self.status())
+
+    # ------------------------------------------------------------ kurulum
+    def _tool_specs(self) -> list[ToolSpec]:
+        specs = [s for s in self.core.registry.specs(LIVE_CATEGORIES) if s.name != "load_tools"]
+        specs.append(ToolSpec(
+            "delegate_task",
+            "Büyük/uzun bir işi (kod yazıp çalıştırma, Arduino/ESP32 projesi, Raspberry Pi, "
+            "derin araştırma, çok dosyalı işler) arka plandaki tam yetenekli ajana verir ve "
+            "sonucunu döndürür. Görevi ayrıntılı ve eksiksiz tarif et.",
+            {"type": "object", "properties": {"task": {"type": "string",
+                                                       "description": "Görevin tam tarifi"}},
+             "required": ["task"]}))
+        specs.append(ToolSpec(
+            "end_live", "Canlı modu kapatır (kullanıcı 'canlı modu kapat' derse).",
+            {"type": "object", "properties": {"reason": {"type": "string",
+                                                         "description": "Kısa sebep"}}}))
+        return specs
+
+    def _system_prompt(self) -> str:
+        core = self.core
+        facts = [t for _, t in core.memory.facts(30)]
+        recent = core.memory.history("default", 6)
+        extra = ""
+        if recent:
+            extra = "## Son konuşma (normal moddan)\n" + "\n".join(
+                f"- {r}: {t[:300]}" for r, t in recent)
+        return prompts.build_system_prompt(
+            user_name=core.cfg.agent.user_name, facts=facts, source="voice", extra=extra,
+            workspace=str(core.cfg.workspace_dir), base=prompts.LIVE)
+
+    def _setup(self, model: str, minimal: bool) -> dict:
+        cfg = self.core.cfg.live
+        gen: dict[str, Any] = {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": cfg.voice}}},
+        }
+        setup: dict[str, Any] = {
+            "model": model if model.startswith("models/") else f"models/{model}",
+            "generationConfig": gen,
+            "systemInstruction": {"parts": [{"text": self._system_prompt()}]},
+            "tools": [{"functionDeclarations": function_declarations(self._tool_specs())}],
+        }
+        if not minimal:
+            setup["inputAudioTranscription"] = {}
+            setup["outputAudioTranscription"] = {}
+            setup["contextWindowCompression"] = {"slidingWindow": {}}
+            setup["sessionResumption"] = {"handle": self._handle} if self._handle else {}
+            setup["realtimeInputConfig"] = {
+                "automaticActivityDetection": {"silenceDurationMs": int(cfg.silence_ms),
+                                               "prefixPaddingMs": 200},
+                "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
+            }
+            if cfg.media_resolution:
+                gen["mediaResolution"] = cfg.media_resolution
+        return {"setup": setup}
+
+    async def _session(self, model: str, minimal: bool):
+        import websockets  # type: ignore
+        url = f"{WS_URL}?key={self.api_key()}"
+        try:
+            ws = await websockets.connect(url, max_size=None, ping_interval=20,
+                                          open_timeout=20, close_timeout=3)
+        except Exception as e:
+            raise ConnectionError(f"bağlanılamadı: {type(e).__name__}") from None
+        self._ws = ws
+        try:
+            await ws.send(json.dumps(self._setup(model, minimal)))
+            try:
+                first = json.loads(await asyncio.wait_for(ws.recv(), 20))
+            except websockets.ConnectionClosed as e:
+                reason = getattr(e.rcvd, "reason", "") if getattr(e, "rcvd", None) else str(e)
+                raise SetupRejected(reason or str(e)) from None
+            if "setupComplete" not in first:
+                raise SetupRejected(json.dumps(first)[:300])
+            log.info("Canlı Mod bağlandı: %s%s", model, " (devam)" if self._handle else "")
+            await self._set_state("listening")
+            self._last_frame_hash = ""
+            self._frame_now.set()
+            tasks = [asyncio.create_task(self._mic_loop()),
+                     asyncio.create_task(self._screen_loop()),
+                     asyncio.create_task(self._recv_loop(ws))]
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for t in pending:
+                t.cancel()
+            for t in done:
+                exc = t.exception()
+                if exc and not isinstance(exc, asyncio.CancelledError):
+                    raise exc
+        finally:
+            self._ws = None
+            try:
+                await ws.close()
+            except Exception:
+                pass
+
+    async def _send(self, obj: dict):
+        ws = self._ws
+        if ws is None:
+            return
+        try:
+            await ws.send(json.dumps(obj))
+        except Exception as e:
+            log.debug("live gönderim hatası: %s", e)
+
+    # ------------------------------------------------------------ gönderim
+    async def _mic_loop(self):
+        cfg = self.core.cfg.live
+        assert self.mic is not None
+        while True:
+            pcm = await self.mic.queue.get()
+            if self.core.voice and self.core.voice.muted:
+                continue
+            if cfg.audio_mode == "speaker" and self.speaker and self.speaker.playing:
+                # Hoparlörden çıkan sesi Jarvis'in kendisini duyması engellenir;
+                # kullanıcı yüksek sesle konuşursa araya girebilir.
+                if _rms(pcm) < cfg.barge_in_level:
+                    continue
+            await self._send({"realtimeInput": {"audio": {
+                "data": base64.b64encode(pcm).decode(), "mimeType": f"audio/pcm;rate={IN_RATE}"}}})
+
+    async def _screen_loop(self):
+        cfg = self.core.cfg.live
+        from ..tools.computer import screen
+        interval = 1.0 / max(0.2, min(cfg.fps, 4.0))
+        while True:
+            try:
+                await asyncio.wait_for(self._frame_now.wait(), interval)
+            except asyncio.TimeoutError:
+                pass
+            forced = self._frame_now.is_set()
+            self._frame_now.clear()
+            if not cfg.send_screen:
+                continue
+            try:
+                data, digest = await asyncio.to_thread(self._grab, screen, cfg.frame_width,
+                                                       self.core.cfg.computer.monitor)
+            except Exception as e:
+                log.debug("ekran yakalanamadı: %s", e)
+                await asyncio.sleep(2)
+                continue
+            # Değişmeyen ekranı tekrar gönderme (token tasarrufu); 15 sn'de bir tazele.
+            if not forced and digest == self._last_frame_hash and \
+                    time.time() - self._last_frame_at < 15:
+                continue
+            self._last_frame_hash, self._last_frame_at = digest, time.time()
+            await self._send_frame(data)
+
+    @staticmethod
+    def _grab(screen, width: int, monitor: int) -> tuple[bytes, str]:
+        shot = screen.capture(monitor, max_width=width)
+        small = shot.image.convert("L").resize((48, 27))
+        digest = hashlib.md5(small.tobytes()).hexdigest()
+        return screen.encode(shot.image, 65).data, digest
+
+    async def _send_frame(self, jpeg: bytes, mime: str = "image/jpeg"):
+        await self._send({"realtimeInput": {"video": {
+            "data": base64.b64encode(jpeg).decode(), "mimeType": mime}}})
+
+    # ------------------------------------------------------------- alım
+    async def _recv_loop(self, ws):
+        bus = self.core.bus
+        async for raw in ws:
+            try:
+                msg = json.loads(raw)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if "serverContent" in msg:
+                await self._on_content(msg["serverContent"])
+            if "toolCall" in msg:
+                calls = msg["toolCall"].get("functionCalls") or []
+                t = asyncio.create_task(self._run_tools(calls))
+                for c in calls:
+                    self._tool_tasks[c.get("id") or c.get("name", "")] = t
+            if "toolCallCancellation" in msg:
+                for cid in msg["toolCallCancellation"].get("ids") or []:
+                    t = self._tool_tasks.pop(cid, None)
+                    if t:
+                        t.cancel()
+            if "sessionResumptionUpdate" in msg:
+                upd = msg["sessionResumptionUpdate"]
+                if upd.get("resumable") and upd.get("newHandle"):
+                    self._handle = upd["newHandle"]
+            if "goAway" in msg:
+                log.info("Live sunucusu bağlantıyı yeniliyor (%s)", msg["goAway"].get("timeLeft"))
+                await bus.emit("live_state", **self.status(), note="yeniden bağlanıyor")
+                return  # dış döngü tutamaçla yeniden bağlanır
+
+    async def _on_content(self, sc: dict):
+        bus = self.core.bus
+        if sc.get("interrupted"):
+            if self.speaker:
+                self.speaker.clear()
+            await self._flush_bot(interrupted=True)
+            await self._set_state("listening")
+        it = (sc.get("inputTranscription") or {}).get("text")
+        if it:
+            self._user_text += it
+            await bus.emit("live_transcript", role="user", text=it)
+            await self._maybe_voice_confirm(it)
+        turn = sc.get("modelTurn")
+        if turn:
+            if self._user_text.strip():
+                await self._flush_user()
+            for part in turn.get("parts") or []:
+                inline = part.get("inlineData")
+                if inline and str(inline.get("mimeType", "")).startswith("audio/") and self.speaker:
+                    self.speaker.feed(base64.b64decode(inline.get("data", "")))
+                    if self.state != "acting":
+                        await self._set_state("speaking")
+                elif part.get("text") and not part.get("thought"):
+                    self._bot_text += part["text"]
+                    await bus.emit("live_transcript", role="assistant", text=part["text"])
+        ot = (sc.get("outputTranscription") or {}).get("text")
+        if ot:
+            self._bot_text += ot
+            await bus.emit("live_transcript", role="assistant", text=ot)
+        if sc.get("turnComplete"):
+            if self._user_text.strip():
+                await self._flush_user()
+            await self._flush_bot()
+            if self.state == "speaking":
+                asyncio.create_task(self._idle_after_audio())
+
+    async def _idle_after_audio(self):
+        while self.speaker and self.speaker.playing:
+            await asyncio.sleep(0.15)
+        if self.state == "speaking":
+            await self._set_state("listening")
+
+    async def _flush_user(self):
+        text = re.sub(r"\s+", " ", self._user_text).strip()
+        self._user_text = ""
+        if text:
+            self.core.memory.add_message("default", "user", text)
+            await self.core.bus.emit("user_message", text=text, source="live", session="live")
+
+    async def _flush_bot(self, interrupted: bool = False):
+        text = re.sub(r"\s+", " ", self._bot_text).strip()
+        self._bot_text = ""
+        if text:
+            self.core.memory.add_message("default", "assistant", text)
+            await self.core.bus.emit("assistant_message", text=text + (" …" if interrupted else ""),
+                                     session="live", final=True, provider="gemini-live",
+                                     model=self.model)
+
+    # ------------------------------------------------------------- araçlar
+    async def _run_tools(self, calls: list[dict]):
+        from ..agent.core import _preview_args
+        bus = self.core.bus
+        responses, images = [], []
+        await self._set_state("acting")
+        try:
+            for c in calls:
+                name, args, cid = c.get("name", ""), c.get("args") or {}, c.get("id")
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except json.JSONDecodeError:
+                        args = {}
+                await bus.emit("tool_start", id=cid, name=name, args=_preview_args(args),
+                               session="live")
+                t0 = time.time()
+                ok = True
+                try:
+                    if name == "delegate_task":
+                        text = await self.core.agent.handle(str(args.get("task", "")),
+                                                            session="live-task", source="live")
+                    elif name == "end_live":
+                        text = "Canlı mod birkaç saniye içinde kapanacak. Kısaca veda et."
+                        asyncio.get_running_loop().call_later(
+                            4.0, lambda: asyncio.ensure_future(self.stop()))
+                    else:
+                        res = await self.core.registry.call(name, args, self._ctx)
+                        text, ok = res.text, res.ok
+                        images.extend(res.images)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    text, ok = f"{type(e).__name__}: {e}", False
+                await bus.emit("tool_end", id=cid, name=name, ok=ok, result=text[:400],
+                               elapsed=round(time.time() - t0, 2), has_image=False,
+                               session="live")
+                responses.append({"id": cid, "name": name,
+                                  "response": {"result": text[:9000]} if ok else
+                                  {"error": text[:4000]}})
+        finally:
+            for c in calls:
+                self._tool_tasks.pop(c.get("id") or c.get("name", ""), None)
+        await self._send({"toolResponse": {"functionResponses": responses}})
+        # Araç görüntüleri (ör. işaretli ekran görüntüsü) canlı görüntü karesi olarak gider.
+        for img in images[-1:]:
+            await self._send_frame(img.data, img.mime if img.mime in ("image/jpeg", "image/png")
+                                   else "image/jpeg")
+        self._frame_now.set()  # eylemin sonucu hemen görülsün
+        if self.state == "acting":
+            await self._set_state("listening")
+
+    # --------------------------------------------------------- onaylar
+    async def _on_bus(self, ev: dict):
+        if ev.get("type") == "confirm_request" and self.active:
+            # Model araç yanıtını beklerken konuşamaz: bip sesi + HUD penceresi.
+            try:
+                from ..voice.tts import beep
+                await asyncio.to_thread(beep, 880, 120)
+            except Exception:
+                pass
+
+    async def _maybe_voice_confirm(self, heard: str):
+        pend = self.core.bus.pending_confirms()
+        if not pend:
+            return
+        text = self._user_text[-80:]
+        if NO.search(text):
+            self.core.bus.resolve_confirm(None, False)
+            self._user_text = ""
+        elif YES.search(text):
+            self.core.bus.resolve_confirm(None, True)
+            self._user_text = ""
