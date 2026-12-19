@@ -1,0 +1,280 @@
+"""Jarvis ayarları (YAML). Konum: %APPDATA%\\Jarvis\\config.yaml veya ~/.jarvis/config.yaml.
+
+API anahtarları ortam değişkenleriyle de verilebilir:
+GEMINI_API_KEY, ABACUS_API_KEY, FREELLMAPI_API_KEY, FREELLMAPI_BASE_URL, OPENROUTER_API_KEY
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import sys
+import threading
+from pathlib import Path
+from typing import Any, Literal, Optional
+
+import yaml
+from pydantic import BaseModel, Field
+
+
+_SAVE_LOCK = threading.Lock()
+
+
+def data_dir() -> Path:
+    env = os.environ.get("JARVIS_HOME")
+    if env:
+        p = Path(env)
+    elif sys.platform == "win32":
+        p = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "Jarvis"
+    else:
+        p = Path.home() / ".jarvis"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+class ProviderConfig(BaseModel):
+    name: str
+    type: Literal["gemini", "openai"] = "openai"
+    enabled: bool = True
+    api_key: str = ""
+    base_url: str = ""
+    models: dict[str, str] = Field(default_factory=dict)
+    tools_mode: Literal["native", "prompt"] = "native"
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+def _default_providers() -> list[ProviderConfig]:
+    return [
+        ProviderConfig(name="gemini", type="gemini",
+                       models={"fast": "gemini-flash-latest", "smart": "gemini-pro-latest",
+                               "vision": "gemini-flash-latest"},
+                       options={"thinking_fast": "low", "thinking_smart": "high"}),
+        ProviderConfig(name="abacus", type="openai", base_url="https://routellm.abacus.ai/v1",
+                       models={"fast": "route-llm", "smart": "route-llm"}),
+        ProviderConfig(name="freellmapi", type="openai", base_url="http://localhost:3001/v1",
+                       models={"fast": "auto:fast", "smart": "auto:smart"}),
+        ProviderConfig(name="openrouter", type="openai", enabled=False,
+                       base_url="https://openrouter.ai/api/v1",
+                       models={"fast": "openrouter/auto", "smart": "openrouter/auto"}),
+        ProviderConfig(name="ollama", type="openai", enabled=False,
+                       base_url="http://localhost:11434/v1",
+                       models={"fast": "qwen3:8b", "smart": "qwen3:14b"}),
+    ]
+
+
+class LLMConfig(BaseModel):
+    providers: list[ProviderConfig] = Field(default_factory=_default_providers)
+    order: list[str] = Field(default_factory=lambda: ["gemini", "abacus", "freellmapi",
+                                                      "openrouter", "ollama"])
+    temperature: float = 0.4
+
+
+class VoiceConfig(BaseModel):
+    enabled: bool = True
+    wake_engine: Literal["openwakeword", "none"] = "openwakeword"
+    wake_threshold: float = 0.5
+    stt_engine: Literal["auto", "whisper", "gemini"] = "auto"
+    whisper_model: str = "small"
+    language: str = "tr"
+    tts_engine: Literal["edge", "sapi", "none"] = "edge"
+    tts_voice: str = "tr-TR-AhmetNeural"
+    tts_rate: str = "+10%"
+    input_device: Optional[int] = None
+    follow_up_seconds: float = 6.0  # cevaptan sonra wake word'süz dinleme süresi
+    silence_seconds: float = 0.8
+
+
+class DeviceToken(BaseModel):
+    name: str
+    token: str
+    created: float = 0.0
+
+
+class ServerConfig(BaseModel):
+    host: str = "0.0.0.0"
+    port: int = 8765
+    remote_enabled: bool = True
+    devices: list[DeviceToken] = Field(default_factory=list)
+    open_window: bool = True
+
+
+class ComputerConfig(BaseModel):
+    monitor: int = 1
+    screenshot_max_width: int = 1366
+    jpeg_quality: int = 70
+    uia_max_elements: int = 250
+    uia_time_budget: float = 1.2
+    action_delay: float = 0.04
+    browser_automation: bool = True
+    browser_channel: str = "msedge"
+
+
+class SafetyConfig(BaseModel):
+    confirm_dangerous: bool = True
+    shell_confirm: Literal["dangerous", "always", "never"] = "dangerous"
+    confirm_timeout: float = 90.0
+
+
+class AgentConfig(BaseModel):
+    max_steps: int = 45
+    language: str = "tr"
+    user_name: str = ""
+    history_turns: int = 16
+    fast_intents: bool = True
+    keep_screenshots: int = 2
+
+
+class PiConfig(BaseModel):
+    host: str = "raspberrypi.local"
+    port: int = 22
+    username: str = "pi"
+    password: str = ""
+    key_file: str = ""
+    agent_url: str = ""  # ör. http://raspberrypi.local:8770
+    agent_token: str = ""
+
+
+class ArduinoConfig(BaseModel):
+    cli_path: str = "arduino-cli"
+    default_fqbn: str = "arduino:avr:uno"
+
+
+class Config(BaseModel):
+    llm: LLMConfig = Field(default_factory=LLMConfig)
+    voice: VoiceConfig = Field(default_factory=VoiceConfig)
+    server: ServerConfig = Field(default_factory=ServerConfig)
+    computer: ComputerConfig = Field(default_factory=ComputerConfig)
+    safety: SafetyConfig = Field(default_factory=SafetyConfig)
+    agent: AgentConfig = Field(default_factory=AgentConfig)
+    pi: PiConfig = Field(default_factory=PiConfig)
+    arduino: ArduinoConfig = Field(default_factory=ArduinoConfig)
+    workspace: str = ""
+
+    _path: Optional[Path] = None
+    _env_keys: dict = {}
+
+    # ----------------------------------------------------------------- helpers
+    @property
+    def workspace_dir(self) -> Path:
+        p = Path(self.workspace) if self.workspace else Path.home() / "JarvisProjects"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def provider(self, name: str) -> Optional[ProviderConfig]:
+        for p in self.llm.providers:
+            if p.name == name:
+                return p
+        return None
+
+    def apply_env(self) -> None:
+        env_map = {
+            "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+            "abacus": ("ABACUS_API_KEY", "ROUTELLM_API_KEY"),
+            "freellmapi": ("FREELLMAPI_API_KEY",),
+            "openrouter": ("OPENROUTER_API_KEY",),
+        }
+        env_keys: dict[str, str] = {}
+        for name, keys in env_map.items():
+            for k in keys:
+                if os.environ.get(k):
+                    env_keys[name] = os.environ[k]
+                    break
+        self._env_keys = env_keys
+        if os.environ.get("FREELLMAPI_BASE_URL") and self.provider("freellmapi"):
+            self.provider("freellmapi").base_url = os.environ["FREELLMAPI_BASE_URL"]
+
+    def effective_key(self, p: ProviderConfig) -> str:
+        """Ayar dosyasındaki anahtar; yoksa ortam değişkeni (diske yazılmaz)."""
+        return p.api_key or self._env_keys.get(p.name, "")
+
+    def add_device(self, name: str) -> str:
+        import time
+        token = secrets.token_urlsafe(32)
+        self.server.devices.append(DeviceToken(name=name, token=token, created=time.time()))
+        self.save()
+        return token
+
+    def save(self, path: Path | None = None) -> None:
+        path = path or self._path or (data_dir() / "config.yaml")
+        with _SAVE_LOCK:
+            data = self.model_dump(mode="json")
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
+                           encoding="utf-8")
+            tmp.replace(path)
+        self._path = path
+
+    def public_dict(self) -> dict:
+        """API anahtarları maskelenmiş ayarlar (arayüz için)."""
+        data = self.model_dump(mode="json")
+        for p in data["llm"]["providers"]:
+            key = p.get("api_key") or self._env_keys.get(p["name"], "")
+            p["api_key_set"] = bool(key)
+            p["api_key"] = (key[:4] + "…" + key[-4:]) if len(key) > 10 else ("•••" if key else "")
+        data["server"]["devices"] = [{"name": d["name"], "created": d["created"]}
+                                     for d in data["server"]["devices"]]
+        if data["pi"].get("password"):
+            data["pi"]["password"] = "•••"
+        if data["pi"].get("agent_token"):
+            data["pi"]["agent_token"] = "•••"
+        return data
+
+    def update_from(self, patch: dict) -> None:
+        """Arayüzden gelen kısmi ayarları uygular (maskeli anahtarları korur)."""
+        current = self.model_dump(mode="json")
+        providers_patch = (patch.get("llm") or {}).pop("providers", None)
+        _deep_merge(current, patch)
+        if providers_patch is not None:
+            by_name = {p["name"]: p for p in current["llm"]["providers"]}
+            for pp in providers_patch:
+                name = pp.get("name")
+                if not name:
+                    continue
+                target = by_name.get(name)
+                if target is None:
+                    target = ProviderConfig(name=name).model_dump(mode="json")
+                    current["llm"]["providers"].append(target)
+                    by_name[name] = target
+                for k, v in pp.items():
+                    if k == "api_key" and (not v or "…" in v or v == "•••"):
+                        continue
+                    if k == "api_key_set":
+                        continue
+                    target[k] = v
+        for secret in ("password", "agent_token"):
+            if current["pi"].get(secret) == "•••":
+                current["pi"][secret] = getattr(self.pi, secret)
+        current["server"]["devices"] = [d.model_dump() for d in self.server.devices]
+        new = Config.model_validate(current)
+        for field in Config.model_fields:
+            setattr(self, field, getattr(new, field))
+        self.save()
+
+
+def _deep_merge(base: dict, patch: dict) -> None:
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            _deep_merge(base[k], v)
+        else:
+            base[k] = v
+
+
+def load_config(path: Path | None = None) -> Config:
+    path = path or (data_dir() / "config.yaml")
+    if path.exists():
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        cfg = Config.model_validate(raw)
+        # Yeni sürümlerde eklenen varsayılan sağlayıcıları ekle
+        names = {p.name for p in cfg.llm.providers}
+        for p in _default_providers():
+            if p.name not in names:
+                cfg.llm.providers.append(p)
+                if p.name not in cfg.llm.order:
+                    cfg.llm.order.append(p.name)
+    else:
+        cfg = Config()
+    cfg._path = path
+    cfg.apply_env()
+    if not path.exists():
+        cfg.save(path)
+    return cfg
