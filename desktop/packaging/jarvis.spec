@@ -14,6 +14,9 @@ for pkg in ("openwakeword", "faster_whisper", "edge_tts", "webview"):
 a = Analysis([os.path.join(ROOT, "jarvis", "__main__.py")], pathex=[ROOT], datas=datas,
              hiddenimports=hidden, excludes=["tkinter", "matplotlib", "pytest"])
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Jarvis", console=False,
-          icon=os.path.join(SPECPATH, "jarvis.ico"))
-coll = COLLECT(exe, a.binaries, a.datas, name="Jarvis")
+icon = os.path.join(SPECPATH, "jarvis.ico")
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Jarvis", console=False, icon=icon)
+# Aynı dosyaları paylaşan konsollu sürüm: sorun giderme için (JarvisConsole.exe --console)
+exe_console = EXE(pyz, a.scripts, [], exclude_binaries=True, name="JarvisConsole", console=True,
+                  icon=icon)
+coll = COLLECT(exe, exe_console, a.binaries, a.datas, name="Jarvis")

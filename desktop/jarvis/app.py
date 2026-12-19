@@ -174,8 +174,10 @@ def start_server(core: JarvisCore):
     app = create_app(core)
     cfg = core.cfg.server
     host = cfg.host if cfg.remote_enabled else "127.0.0.1"
-    config = uvicorn.Config(app, host=host, port=cfg.port, log_level="warning",
-                            loop="none", lifespan="off", ws_ping_interval=20)
+    # log_config=None: günlüğü kendimiz kuruyoruz; pencereli exe'de (sys.stdout yok) uvicorn'un
+    # renkli biçimlendiricisi sys.stdout.isatty() çağırıp çökmesin.
+    config = uvicorn.Config(app, host=host, port=cfg.port, log_level="warning", log_config=None,
+                            access_log=False, loop="none", lifespan="off", ws_ping_interval=20)
     server = uvicorn.Server(config)
     asyncio.run_coroutine_threadsafe(server.serve(), core.loop)
     for _ in range(100):
