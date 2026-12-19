@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>J.A.R.V.I.S.</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="reactor" id="reactor" title="Durum">
+      <div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div>
+      <div class="core"></div>
+    </div>
+    <div class="brand">
+      <h1>J.A.R.V.I.S.</h1>
+      <div class="sub"><span id="status-text">Bağlanıyor…</span> · <span id="provider-text">—</span></div>
+    </div>
+    <div class="header-actions">
+      <button class="icon" id="btn-pair" title="iPhone / iPad bağla">📱</button>
+      <button class="icon" id="btn-mute" title="Mikrofonu sustur">🎙️</button>
+      <button class="icon" id="btn-settings" title="Ayarlar">⚙️</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="chat">
+      <div id="welcome" class="card hidden">
+        <h2>Hoş geldiniz, efendim.</h2>
+        <p>Başlamak için bir yapay zekâ sağlayıcısı ekleyin. En kolayı ücretsiz <b>Gemini</b> anahtarı:
+          <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a></p>
+        <p>Alternatifler: <b>Abacus.AI RouteLLM</b> anahtarı veya bilgisayarınızda çalışan <b>FreeLLMAPI</b>
+          (http://localhost:3001/v1).</p>
+        <button class="primary" id="btn-open-settings">Ayarları aç</button>
+      </div>
+      <div id="messages"></div>
+    </section>
+    <aside id="side">
+      <h3>Etkinlik</h3>
+      <div id="activity"></div>
+      <h3>Hızlı komutlar</h3>
+      <div id="quick">
+        <button data-q="Ekranımda ne var, kısaca özetle">Ekranı özetle</button>
+        <button data-q="Sistem durumunu söyle">Sistem durumu</button>
+        <button data-q="Arduino Uno ile ultrasonik sensörlü park sensörü projesi yap, devre şemasıyla">Arduino park sensörü</button>
+        <button data-q="Raspberry Pi'nin durumunu kontrol et">Raspberry Pi</button>
+        <button data-q="Çalışma klasörümde Python ile basit bir yılan oyunu yaz ve çalıştır">Python oyunu yaz</button>
+        <button data-q="Spotify'ı aç ve rahatlatıcı müzik çal">Müzik çal</button>
+      </div>
+    </aside>
+  </main>
+
+  <footer>
+    <div id="attach-preview" class="hidden"></div>
+    <div class="inputbar">
+      <button class="icon big" id="btn-mic" title="Konuş (Ctrl+Alt+J)">🎤</button>
+      <textarea id="input" rows="1" placeholder="Jarvis'e bir şey söyleyin… (Enter gönderir, Shift+Enter yeni satır)"></textarea>
+      <button class="icon big" id="btn-attach" title="Görsel ekle">📎</button>
+      <button class="icon big danger hidden" id="btn-stop" title="Durdur (Ctrl+Alt+X)">■</button>
+      <button class="primary" id="btn-send">Gönder</button>
+      <input type="file" id="file" accept="image/*" hidden>
+    </div>
+  </footer>
+</div>
+
+<div id="confirm" class="modal hidden">
+  <div class="modal-card">
+    <h2>⚠ Onay gerekiyor</h2>
+    <p id="confirm-title"></p>
+    <pre id="confirm-detail"></pre>
+    <div class="row">
+      <button class="danger" id="confirm-no">Reddet</button>
+      <button class="primary" id="confirm-yes">Onayla</button>
+    </div>
+  </div>
+</div>
+
+<div id="pair" class="modal hidden">
+  <div class="modal-card">
+    <h2>📱 iPhone / iPad bağla</h2>
+    <p>Jarvis uygulamasında <b>PC'ye bağlan</b>'a dokunun; bu bilgisayar otomatik görünür.
+       İstendiğinde bu kodu girin:</p>
+    <div id="pair-code" class="pair-code">------</div>
+    <p class="muted">Kod <span id="pair-ttl">5:00</span> içinde yenilenir. Otomatik bulunamazsa adres:
+      <span id="pair-ips"></span></p>
+    <h3>Eşleşmiş cihazlar</h3>
+    <div id="devices"></div>
+    <div class="row"><button id="pair-close">Kapat</button></div>
+  </div>
+</div>
+
+<div id="settings" class="drawer hidden">
+  <div class="drawer-head">
+    <h2>Ayarlar</h2>
+    <button class="icon" id="settings-close">✕</button>
+  </div>
+  <div class="drawer-body" id="settings-body"></div>
+  <div class="drawer-foot">
+    <button class="primary" id="settings-save">Kaydet</button>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,372 @@
+"""Jarvis başlatıcı: çekirdek nesneler, sunucu, ses, kısayollar, tepsi simgesi ve pencere."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import logging.handlers
+import socket
+import sys
+import threading
+import time
+import webbrowser
+from typing import Optional
+
+from . import __version__
+from .agent.core import Agent, register_meta_tools
+from .agent.events import EventBus
+from .agent.intents import FastIntents
+from .agent.memory import Memory
+from .config import Config, data_dir, load_config
+from .llm.router import build_router
+from .llm.types import ImagePart
+from .server.pairing import Advertiser, Pairing
+from .tools import load_all
+
+log = logging.getLogger("jarvis")
+
+
+def setup_logging(verbose: bool = False):
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    root = logging.getLogger()
+    root.setLevel(logging.DEBUG if verbose else logging.INFO)
+    fh = logging.handlers.RotatingFileHandler(data_dir() / "jarvis.log", maxBytes=2_000_000,
+                                              backupCount=3, encoding="utf-8")
+    fh.setFormatter(fmt)
+    root.addHandler(fh)
+    if sys.stderr is not None:
+        sh = logging.StreamHandler()
+        sh.setFormatter(fmt)
+        root.addHandler(sh)
+    for noisy in ("httpx", "httpcore", "uvicorn.access", "comtypes", "PIL"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+class JarvisCore:
+    """Sunucu, ses ve arayüzün paylaştığı çekirdek."""
+
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.bus = EventBus()
+        self.memory = Memory(data_dir() / "memory.db")
+        self.router = build_router(cfg)
+        self.registry = load_all(cfg)
+        register_meta_tools(self.registry, self.memory)
+        self.agent = Agent(cfg, self.router, self.registry, self.memory, self.bus)
+        self.agent.intents = FastIntents(self.registry)
+        self.pairing = Pairing()
+        self.voice = None
+        self.loop: Optional[asyncio.AbstractEventLoop] = None
+        self.started = time.time()
+
+    # ------------------------------------------------------------- lifecycle
+    def start_loop(self) -> asyncio.AbstractEventLoop:
+        ready = threading.Event()
+
+        def run():
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            self.loop = loop
+            self.bus.bind_loop(loop)
+            ready.set()
+            loop.run_forever()
+
+        threading.Thread(target=run, daemon=True, name="jarvis-loop").start()
+        ready.wait()
+        return self.loop
+
+    def submit(self, text: str, *, source: str = "ui", session: str = "default",
+               images: list[ImagePart] | None = None):
+        coro = self.agent.handle(text, images=images, session=session, source=source)
+        if self.loop and threading.current_thread().name != "jarvis-loop":
+            asyncio.run_coroutine_threadsafe(coro, self.loop)
+        else:
+            asyncio.get_running_loop().create_task(coro)
+
+    async def reload(self):
+        """Ayarlar değişince LLM sağlayıcılarını ve araç ayarlarını yeniler."""
+        old = self.router
+        self.router = build_router(self.cfg)
+        self.agent.router = self.router
+        load_all(self.cfg)
+        if self.voice:
+            self.voice.stt.gemini = self.router.get("gemini")
+            self.voice.tts.voice = self.cfg.voice.tts_voice
+            self.voice.tts.rate = self.cfg.voice.tts_rate
+            self.voice.tts.engine = self.cfg.voice.tts_engine
+        await old.aclose()
+        await self.bus.emit("settings_changed")
+
+    def state(self) -> dict:
+        return {
+            "version": __version__, "host": socket.gethostname(), "platform": sys.platform,
+            "status": self.bus.state, "busy": self.agent.busy,
+            "confirms": self.bus.pending_confirms(), "providers": self.router.status(),
+            "voice": None if not self.voice else {"state": self.voice.state,
+                                                  "muted": self.voice.muted},
+            "last_provider": self.router.last_provider, "last_model": self.router.last_model,
+            "uptime": int(time.time() - self.started),
+        }
+
+    # -------------------------------------------------------- uzaktan ekran
+    def screen_jpeg(self, width: int = 1280, quality: int = 60) -> bytes:
+        from .tools.computer import screen
+        shot = screen.capture(self.cfg.computer.monitor, max(320, min(width, 2560)))
+        return screen.encode(shot.image, max(20, min(quality, 95))).data
+
+    def remote_input(self, msg: dict) -> str:
+        """iPad/iPhone'dan doğrudan dokunmatik kontrol (x,y 0..1 oranında)."""
+        from .tools.computer import screen, win32
+        mons = screen.monitors()
+        idx = self.cfg.computer.monitor
+        m = mons[idx] if 0 <= idx < len(mons) else mons[-1]
+
+        def pt(x, y):
+            return int(m["left"] + float(x) * m["width"]), int(m["top"] + float(y) * m["height"])
+
+        t = msg.get("type") or msg.get("action")
+        if t in ("tap", "double_tap", "right_click", "move"):
+            x, y = pt(msg.get("x", 0.5), msg.get("y", 0.5))
+            if t == "move":
+                win32.move(x, y)
+            else:
+                win32.click(x, y, "right" if t == "right_click" else "left",
+                            2 if t == "double_tap" else 1)
+            return f"{t} {x},{y}"
+        if t == "drag":
+            x1, y1 = pt(msg.get("x", 0), msg.get("y", 0))
+            x2, y2 = pt(msg.get("x2", 0), msg.get("y2", 0))
+            win32.drag(x1, y1, x2, y2)
+            return "drag"
+        if t == "scroll":
+            x, y = pt(msg.get("x", 0.5), msg.get("y", 0.5))
+            win32.scroll(int(round(float(msg.get("dy", 0)))), x, y)
+            return "scroll"
+        if t == "key":
+            win32.press_combo(str(msg.get("keys", "")))
+            return "key"
+        if t == "text":
+            win32.type_text(str(msg.get("text", "")))
+            return "text"
+        return "bilinmeyen giriş"
+
+
+# ---------------------------------------------------------------- sunucu
+def start_server(core: JarvisCore):
+    import uvicorn
+    from .server.api import create_app
+
+    app = create_app(core)
+    cfg = core.cfg.server
+    host = cfg.host if cfg.remote_enabled else "127.0.0.1"
+    config = uvicorn.Config(app, host=host, port=cfg.port, log_level="warning",
+                            loop="none", lifespan="off", ws_ping_interval=20)
+    server = uvicorn.Server(config)
+    asyncio.run_coroutine_threadsafe(server.serve(), core.loop)
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    return server
+
+
+def start_hotkeys(core: JarvisCore):
+    """Ctrl+Alt+J: bas-konuş · Ctrl+Alt+X: görevi durdur · Ctrl+Alt+H: pencereyi göster."""
+    if sys.platform != "win32":
+        return
+
+    def run():
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        MOD = 0x0002 | 0x0001 | 0x4000  # CTRL | ALT | NOREPEAT
+        keys = {1: ord("J"), 2: ord("X"), 3: ord("H")}
+        for hid, vk in keys.items():
+            if not user32.RegisterHotKey(None, hid, MOD, vk):
+                log.warning("Kısayol kaydedilemedi: Ctrl+Alt+%s", chr(vk))
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
+            if msg.message == 0x0312:  # WM_HOTKEY
+                if msg.wParam == 1 and core.voice:
+                    core.voice.push_to_talk()
+                elif msg.wParam == 2:
+                    core.loop.call_soon_threadsafe(core.agent.cancel)
+                    if core.voice:
+                        core.voice.tts.stop()
+                elif msg.wParam == 3:
+                    core.bus.emit_threadsafe("show_window")
+
+    threading.Thread(target=run, daemon=True, name="hotkeys").start()
+
+
+def start_tray(core: JarvisCore, url: str, on_quit, on_show):
+    try:
+        import pystray  # type: ignore
+        from PIL import Image, ImageDraw
+    except Exception:
+        return None
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.ellipse((4, 4, 60, 60), outline=(0, 200, 255, 255), width=5)
+    d.ellipse((20, 20, 44, 44), fill=(120, 230, 255, 255))
+
+    def toggle_mute(icon, item):
+        if core.voice:
+            core.voice.set_muted(not core.voice.muted)
+
+    menu = pystray.Menu(
+        pystray.MenuItem("Jarvis'i göster", lambda i, it: on_show(), default=True),
+        pystray.MenuItem("Tarayıcıda aç", lambda i, it: webbrowser.open(url)),
+        pystray.MenuItem("Dinle (Ctrl+Alt+J)",
+                         lambda i, it: core.voice and core.voice.push_to_talk()),
+        pystray.MenuItem("Mikrofonu sustur", toggle_mute,
+                         checked=lambda it: bool(core.voice and core.voice.muted)),
+        pystray.MenuItem("Görevi durdur", lambda i, it: core.loop.call_soon_threadsafe(
+            core.agent.cancel)),
+        pystray.MenuItem("Çıkış", lambda i, it: on_quit()),
+    )
+    icon = pystray.Icon("jarvis", img, "J.A.R.V.I.S.", menu)
+    threading.Thread(target=icon.run, daemon=True, name="tray").start()
+    return icon
+
+
+def console(core: JarvisCore):
+    """Terminal modu (test / sunucu için)."""
+    print(f"J.A.R.V.I.S. {__version__} — çıkmak için 'q'. Sağlayıcılar: " +
+          ", ".join(p["name"] for p in core.router.status() if p["configured"]))
+
+    def printer(ev):
+        t = ev["type"]
+        if t == "text_delta":
+            print(ev["text"], end="", flush=True)
+        elif t == "tool_start":
+            print(f"\n  ⚙ {ev['name']} {ev.get('args')}", flush=True)
+        elif t == "tool_end":
+            print(f"  {'✓' if ev['ok'] else '✗'} {ev['result'][:160]}", flush=True)
+        elif t == "assistant_message" and ev.get("final"):
+            print(f"\n» {ev['text']}\n", flush=True)
+        elif t == "confirm_request":
+            ans = input(f"\n⚠ {ev['title']}\n{ev['detail']}\nOnaylıyor musun? (e/h) ")
+            core.bus.resolve_confirm(ev["id"], ans.strip().lower().startswith("e"))
+
+    core.bus.subscribe(printer)
+    while True:
+        try:
+            text = input("Sen: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if text.lower() in ("q", "quit", "exit", "çık"):
+            break
+        if text:
+            fut = asyncio.run_coroutine_threadsafe(core.agent.handle(text, source="ui"),
+                                                   core.loop)
+            try:
+                fut.result()
+            except Exception as e:
+                print("Hata:", e)
+
+
+def main(argv: list[str] | None = None):
+    ap = argparse.ArgumentParser(prog="jarvis", description="J.A.R.V.I.S. masaüstü asistanı")
+    ap.add_argument("--console", action="store_true", help="Terminal modunda çalıştır")
+    ap.add_argument("--no-window", action="store_true", help="Pencere açma (sadece tepsi)")
+    ap.add_argument("--no-voice", action="store_true", help="Sesi devre dışı bırak")
+    ap.add_argument("--port", type=int, help="Sunucu portu")
+    ap.add_argument("--verbose", action="store_true")
+    args = ap.parse_args(argv)
+
+    setup_logging(args.verbose)
+    from .tools.computer import win32
+    win32.set_dpi_aware()
+    cfg = load_config()
+    if args.port:
+        cfg.server.port = args.port
+    core = JarvisCore(cfg)
+    core.start_loop()
+    server = start_server(core)
+    url = f"http://127.0.0.1:{cfg.server.port}"
+    log.info("Jarvis %s hazır: %s", __version__, url)
+    adv = None
+    if cfg.server.remote_enabled:
+        adv = Advertiser(cfg.server.port, f"Jarvis {socket.gethostname()}", __version__)
+        adv.start()
+    if cfg.voice.enabled and not args.no_voice:
+        try:
+            from .voice.assistant import VoiceAssistant
+            core.voice = VoiceAssistant(core)
+            core.voice.start()
+        except Exception as e:
+            log.warning("Ses başlatılamadı: %s", e)
+    start_hotkeys(core)
+    if sys.platform == "win32":
+        from .tools.computer.tools import app_index
+        app_index()  # uygulama dizinini arka planda hazırla
+
+    if args.console:
+        console(core)
+        return
+
+    stop = threading.Event()
+    window_ref: dict = {}
+
+    def show():
+        w = window_ref.get("w")
+        if w is not None:
+            try:
+                w.show()
+                w.restore()
+                return
+            except Exception:
+                pass
+        webbrowser.open(url)
+
+    def quit_():
+        stop.set()
+        w = window_ref.get("w")
+        if w is not None:
+            try:
+                w.destroy()
+            except Exception:
+                pass
+
+    core.bus.subscribe(lambda ev: show() if ev["type"] == "show_window" else None)
+    tray = start_tray(core, url, quit_, show)
+    use_window = cfg.server.open_window and not args.no_window
+    if use_window:
+        try:
+            import webview  # type: ignore
+            w = webview.create_window("J.A.R.V.I.S.", url, width=1180, height=800,
+                                      min_size=(760, 520), background_color="#05080f",
+                                      text_select=True)
+            window_ref["w"] = w
+            # Pencere kapatılınca tepsiye küçül (tepsi varsa)
+            if tray is not None:
+                def on_closing():
+                    if stop.is_set():
+                        return True
+                    w.hide()
+                    return False
+                w.events.closing += on_closing
+            webview.start(private_mode=False)
+            if tray is None:
+                stop.set()
+        except Exception as e:
+            log.info("Masaüstü penceresi açılamadı (%s), tarayıcı kullanılıyor", e)
+            webbrowser.open(url)
+    elif not tray:
+        webbrowser.open(url)
+    try:
+        while not stop.is_set():
+            stop.wait(1)
+    except KeyboardInterrupt:
+        pass
+    if adv:
+        adv.stop()
+    if tray:
+        tray.stop()
+    server.should_exit = True
+
+
+if __name__ == "__main__":
+    main()

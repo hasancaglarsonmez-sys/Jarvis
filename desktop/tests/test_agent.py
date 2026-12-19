@@ -148,7 +148,7 @@ def test_schema_inference():
 
 
 @pytest.mark.asyncio
-async def test_fast_intents(tmp_path):
+async def test_fast_intents(tmp_path, monkeypatch):
     reg = Registry()
     calls = []
 
@@ -162,16 +162,12 @@ async def test_fast_intents(tmp_path):
         calls.append(("url", url))
         return "ok"
 
-    fi = FastIntents(reg)
     import jarvis.agent.intents as mod
-    mod.sys.platform = "win32"  # sadece kural eşleşmesini test ediyoruz
-    try:
-        fi2 = FastIntents(reg)
-        assert await fi2.try_handle("Sesi %35 yap", None) == "ses set 35"
-        assert await fi2.try_handle("sesi biraz kıs", None) == "ses down None"
-        out = await fi2.try_handle("google'da arduino servo ara", None)
-        assert "arduino servo" in out and calls[-1][1].endswith("arduino+servo")
-        assert await fi2.try_handle("bir python oyunu yaz ve çalıştır", None) is None
-    finally:
-        import sys as _s
-        mod.sys.platform = _s.platform
+    monkeypatch.setattr(mod.sys, "platform", "win32")  # sadece kural eşleşmesini test ediyoruz
+    fi2 = FastIntents(reg)
+    monkeypatch.undo()
+    assert await fi2.try_handle("Sesi %35 yap", None) == "ses set 35"
+    assert await fi2.try_handle("sesi biraz kıs", None) == "ses down None"
+    out = await fi2.try_handle("google'da arduino servo ara", None)
+    assert "arduino servo" in out and calls[-1][1].endswith("arduino+servo")
+    assert await fi2.try_handle("bir python oyunu yaz ve çalıştır", None) is None

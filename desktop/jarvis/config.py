@@ -80,6 +80,7 @@ class VoiceConfig(BaseModel):
     tts_voice: str = "tr-TR-AhmetNeural"
     tts_rate: str = "+10%"
     input_device: Optional[int] = None
+    speak_mode: Literal["voice_only", "always", "never"] = "voice_only"
     follow_up_seconds: float = 6.0  # cevaptan sonra wake word'süz dinleme süresi
     silence_seconds: float = 0.8
 
