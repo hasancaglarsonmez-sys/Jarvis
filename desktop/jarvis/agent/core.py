@@ -1,0 +1,310 @@
+"""Agent döngüsü: kullanıcı isteği -> (hızlı yerel komut | LLM + araçlar döngüsü) -> cevap."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Optional
+
+from ..llm import LLMError, LLMRouter, Message
+from ..llm.types import ImagePart
+from ..tools.registry import Registry, ToolResult
+from . import prompts
+from .events import EventBus
+from .memory import Memory
+
+if TYPE_CHECKING:
+    from ..config import Config
+
+log = logging.getLogger("jarvis.agent")
+
+ALWAYS_CATEGORIES = {"computer", "apps", "system", "web", "files", "memory", "meta"}
+
+KEYWORDS = {
+    "code": r"kod|program|script|betik|python|javascript|typescript|java\b|c\+\+|c#|html|css|"
+            r"react|flutter|swift|api|github|git\b|derle|debug|hata ayıkla|fonksiyon|class|"
+            r"uygulama (yaz|geliştir|yap)|web ?sitesi (yap|yaz)|proje oluştur|terminal|komut",
+    "arduino": r"arduino|esp32|esp8266|devre|sensör|sensor|led\b|servo|motor|breadboard|"
+               r"\bpin\b|röle|buzzer|ultrasonik|hc-sr04|lcd|oled|dht|wokwi|micropython|pico|"
+               r"lehim|direnç|transist|potansiyometre|seri port|serial|mikrodenetleyici|kart",
+    "pi": r"raspberry|\bpi\b|gpio|ssh|raspbian|pi os",
+    "browser": r"site|sayfa|tarayıcı|browser|form doldur|giriş yap|login|sipariş|bilet|"
+               r"rezervasyon|gmail|instagram|twitter|linkedin|amazon|trendyol|hepsiburada|"
+               r"youtube|google'?da",
+}
+KEYWORDS["circuit"] = KEYWORDS["arduino"]
+
+FAST_HINT = re.compile(
+    r"\b(aç|kapat|başlat|tıkla|yaz|git|ara|oynat|durdur|ses|pencere|küçült|büyüt|kaydır|"
+    r"geç|kopyala|yapıştır|open|close|click|type|play|pause|scroll|switch)\b", re.I)
+
+STOP_WORDS = re.compile(r"^\s*(dur|durdur|iptal|vazgeç|stop|cancel|bekle|yeter)[.!]*\s*$", re.I)
+
+
+@dataclass
+class ToolContext:
+    cfg: "Config"
+    bus: EventBus
+    agent: "Agent"
+    session: str = "default"
+    source: str = "ui"
+    loop: Optional[asyncio.AbstractEventLoop] = None
+    state: dict = field(default_factory=dict)
+
+    async def confirm(self, title: str, detail: str = "") -> bool:
+        if not self.cfg.safety.confirm_dangerous:
+            return True
+        return await self.bus.request_confirm(title, detail, self.cfg.safety.confirm_timeout)
+
+    def confirm_sync(self, title: str, detail: str = "") -> bool:
+        """Thread içinden onay iste."""
+        if self.loop is None:
+            return False
+        fut = asyncio.run_coroutine_threadsafe(self.confirm(title, detail), self.loop)
+        return bool(fut.result())
+
+    def emit(self, type_: str, **data):
+        self.bus.emit_threadsafe(type_, **data)
+
+
+def classify(text: str) -> tuple[str, set[str]]:
+    low = text.lower()
+    cats = set(ALWAYS_CATEGORIES)
+    for cat, pat in KEYWORDS.items():
+        if re.search(pat, low):
+            cats.add(cat)
+    heavy = cats & {"code", "arduino", "pi", "circuit"}
+    if heavy or len(text) > 220:
+        tier = "smart"
+    elif FAST_HINT.search(low):
+        tier = "fast"
+    else:
+        tier = "smart"
+    return tier, cats
+
+
+def _sig(call) -> str:
+    return call.name + json.dumps(call.args, sort_keys=True, ensure_ascii=False)[:300]
+
+
+class Agent:
+    def __init__(self, cfg: "Config", router: LLMRouter, registry: Registry, memory: Memory,
+                 bus: EventBus):
+        self.cfg = cfg
+        self.router = router
+        self.registry = registry
+        self.memory = memory
+        self.bus = bus
+        self._task: Optional[asyncio.Task] = None
+        self._inbox: list[tuple[str, list[ImagePart]]] = []
+        self.intents = None  # app.py tarafından atanır (FastIntents)
+        self.last_reply = ""
+
+    @property
+    def busy(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    def cancel(self) -> bool:
+        if self.busy:
+            self._task.cancel()
+            return True
+        return False
+
+    async def handle(self, text: str, *, images: list[ImagePart] | None = None,
+                     session: str = "default", source: str = "ui") -> str:
+        text = (text or "").strip()
+        if not text and not images:
+            return ""
+        if STOP_WORDS.match(text):
+            stopped = self.cancel()
+            reply = "Durdurdum, efendim." if stopped else "Şu an yürüyen bir görev yok."
+            await self.bus.emit("assistant_message", text=reply, session=session, final=True)
+            return reply
+        if self.busy:
+            # Görev sürerken gelen mesaj, bir sonraki adımda modele iletilir
+            self._inbox.append((text, list(images or [])))
+            await self.bus.emit("user_message", text=text, source=source, session=session,
+                                queued=True)
+            return ""
+        self._task = asyncio.create_task(self._run(text, images or [], session, source))
+        try:
+            return await self._task
+        except asyncio.CancelledError:
+            if self._task and self._task.cancelled():
+                return "Durduruldu."
+            raise
+
+    # ------------------------------------------------------------------ main
+    async def _run(self, text: str, images: list[ImagePart], session: str, source: str) -> str:
+        bus = self.bus
+        await bus.emit("user_message", text=text, source=source, session=session)
+        await bus.emit("status", state="thinking")
+        started = time.time()
+        try:
+            if self.cfg.agent.fast_intents and self.intents and not images:
+                handled = await self.intents.try_handle(text, self._ctx(session, source))
+                if handled is not None:
+                    await self._finish(session, text, handled, started, fast=True)
+                    return handled
+            reply = await self._llm_loop(text, images, session, source)
+            await self._finish(session, text, reply, started)
+            return reply
+        except asyncio.CancelledError:
+            await bus.emit("assistant_message", text="Görev durduruldu.", session=session,
+                           final=True)
+            await bus.emit("status", state="idle")
+            raise
+        except LLMError as e:
+            msg = f"Yapay zekâ servisine ulaşamadım: {e}"
+            await bus.emit("error", message=str(e))
+            await self._finish(session, text, msg, started)
+            return msg
+        except Exception as e:  # pragma: no cover - beklenmeyen hatalar
+            log.exception("agent hatası")
+            msg = f"Beklenmeyen bir hata oluştu: {type(e).__name__}: {e}"
+            await bus.emit("error", message=msg)
+            await self._finish(session, text, msg, started)
+            return msg
+        finally:
+            self._inbox.clear()
+
+    async def _finish(self, session: str, user_text: str, reply: str, started: float,
+                      fast: bool = False):
+        self.memory.add_message(session, "user", user_text)
+        self.memory.add_message(session, "assistant", reply)
+        self.last_reply = reply
+        await self.bus.emit("assistant_message", text=reply, session=session, final=True,
+                            elapsed=round(time.time() - started, 2), fast=fast,
+                            provider=self.router.last_provider, model=self.router.last_model)
+        await self.bus.emit("status", state="idle")
+
+    def _ctx(self, session: str, source: str) -> ToolContext:
+        return ToolContext(cfg=self.cfg, bus=self.bus, agent=self, session=session,
+                           source=source, loop=asyncio.get_running_loop())
+
+    def _build_messages(self, text, images, session, source, cats) -> list[Message]:
+        facts = [t for _, t in self.memory.facts(40)]
+        all_cats = set(self.registry.categories())
+        hidden = sorted(all_cats - cats - {"meta"})
+        system = prompts.build_system_prompt(
+            user_name=self.cfg.agent.user_name, facts=facts, source=source,
+            workspace=str(self.cfg.workspace_dir), hidden_categories=hidden)
+        msgs = [Message.system(system)]
+        for role, content in self.memory.history(session, self.cfg.agent.history_turns):
+            msgs.append(Message(role=role, content=content))
+        msgs.append(Message.user(text, images))
+        return msgs
+
+    def _trim(self, messages: list[Message]):
+        """Eski ekran görüntülerini ve uzun araç çıktılarını kırparak bağlamı küçük tutar."""
+        keep_imgs = self.cfg.agent.keep_screenshots
+        seen_imgs = 0
+        tool_seen = 0
+        for m in reversed(messages):
+            if m.images:
+                if seen_imgs >= keep_imgs and m.role == "tool":
+                    m.images = []
+                    m.content += "\n[eski ekran görüntüsü kaldırıldı]"
+                else:
+                    seen_imgs += 1
+            if m.role == "tool":
+                tool_seen += 1
+                if tool_seen > 4 and len(m.content) > 1500 and not m.raw.get("trimmed"):
+                    m.content = m.content[:1500] + "\n…[eski çıktı kısaltıldı]"
+                    m.raw["trimmed"] = True
+
+    async def _llm_loop(self, text, images, session, source) -> str:
+        tier, cats = classify(text)
+        if not self.cfg.computer.browser_automation:
+            cats.discard("browser")
+        messages = self._build_messages(text, images, session, source, cats)
+        ctx = self._ctx(session, source)
+        tools = self.registry.specs(cats)
+        prefer = None
+        repeats: dict[str, int] = {}
+        last_text = ""
+        for step in range(self.cfg.agent.max_steps):
+            while self._inbox:
+                t, imgs = self._inbox.pop(0)
+                messages.append(Message.user(f"[Kullanıcı görev sırasında ekledi]: {t}", imgs))
+            self._trim(messages)
+            await self.bus.emit("status", state="thinking", step=step)
+
+            async def on_text(delta: str, _step=step):
+                await self.bus.emit("text_delta", text=delta, step=_step, session=session)
+
+            resp = await self.router.chat(messages, tools, tier=tier, on_text=on_text,
+                                          prefer=prefer)
+            prefer = self.router.last_provider
+            messages.append(resp.to_message())
+            if resp.text:
+                last_text = resp.text
+                await self.bus.emit("assistant_step", text=resp.text, step=step,
+                                    session=session)
+            if not resp.tool_calls:
+                return resp.text or last_text or "Tamam."
+            await self.bus.emit("status", state="acting", step=step)
+            for call in resp.tool_calls:
+                sig = _sig(call)
+                repeats[sig] = repeats.get(sig, 0) + 1
+                if call.name == "load_tools":
+                    new = set(call.args.get("categories") or [])
+                    cats |= new & set(self.registry.categories())
+                    tools = self.registry.specs(cats)
+                    result = ToolResult(text="Yüklendi: " + ", ".join(sorted(new)) +
+                                        ". Artık bu araçları kullanabilirsin.")
+                else:
+                    await self.bus.emit("tool_start", id=call.id, name=call.name,
+                                        args=_preview_args(call.args), session=session)
+                    t0 = time.time()
+                    result = await self.registry.call(call.name, call.args, ctx)
+                    await self.bus.emit(
+                        "tool_end", id=call.id, name=call.name, ok=result.ok,
+                        result=result.text[:400], elapsed=round(time.time() - t0, 2),
+                        has_image=bool(result.images), session=session)
+                content = result.text
+                if repeats[sig] >= 3:
+                    content += ("\n\n[UYARI: Aynı eylemi 3 kez tekrarladın. Ekran durumunu "
+                                "yeniden değerlendir ve FARKLI bir yaklaşım dene.]")
+                messages.append(Message.tool(call, content, result.images))
+        return (last_text + "\n\n" if last_text else "") + \
+            "Adım sınırına ulaştım; görevin bir kısmı tamamlanmamış olabilir."
+
+
+def _preview_args(args: dict) -> dict:
+    out = {}
+    for k, v in args.items():
+        s = v if isinstance(v, (int, float, bool)) else json.dumps(v, ensure_ascii=False) \
+            if not isinstance(v, str) else v
+        if isinstance(s, str) and len(s) > 300:
+            s = s[:300] + "…"
+        out[k] = s
+    return out
+
+
+def register_meta_tools(registry: Registry, memory: Memory):
+    @registry.tool("Ek araç gruplarını yükler. Gruplar: code (kodlama/terminal), arduino, "
+                   "circuit (devre şeması), pi (Raspberry Pi), browser (web otomasyonu).",
+                   category="meta", thread="loop")
+    def load_tools(categories: list[str]) -> str:  # agent döngüsü özel olarak işler
+        return "ok"
+
+    @registry.tool("Kullanıcı hakkında kalıcı bir bilgi/tercih kaydet (ör. 'Kullanıcının adı "
+                   "Çağlar', 'Arduino Uno'su var'). Kullanıcı 'unutma/hatırla' dediğinde kullan.",
+                   category="memory", thread="loop")
+    def remember(fact: str) -> str:
+        fid = memory.add_fact(fact)
+        return f"Kaydedildi (#{fid})."
+
+    @registry.tool("Hafızada kayıtlı bilgileri arar.", category="memory", thread="loop")
+    def recall(query: str) -> str:
+        rows = memory.search_facts(query) or memory.facts(20)
+        return "\n".join(f"#{i}: {t}" for i, t in rows) or "Kayıtlı bilgi yok."
+
+    @registry.tool("Hafızadaki bir bilgiyi siler (id ile).", category="memory", thread="loop")
+    def forget(fact_id: int) -> str:
+        return "Silindi." if memory.delete_fact(fact_id) else "Bulunamadı."
