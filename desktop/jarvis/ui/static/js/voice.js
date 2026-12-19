@@ -1,0 +1,75 @@
+// Cihaz üzerinde ses: konuşma tanıma (Web Speech API) + seslendirme (speechSynthesis), cümle cümle.
+export class DeviceVoice {
+  constructor({ lang = "tr-TR", onState = () => {}, onText = () => {}, onPartial = () => {} } = {}) {
+    this.lang = lang; this.onState = onState; this.onText = onText; this.onPartial = onPartial;
+    this.rec = null; this.listening = false; this.buf = ""; this.queue = []; this.speaking = false;
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    this.sttAvailable = !!SR;
+    this.ttsAvailable = "speechSynthesis" in window;
+    this.SR = SR;
+    if (this.ttsAvailable) speechSynthesis.onvoiceschanged = () => (this._voice = null);
+  }
+
+  listen() {
+    if (!this.SR) { this.onState("unsupported"); return false; }
+    if (this.listening) { this.rec?.stop(); return true; }
+    this.cancelSpeech();
+    const rec = new this.SR();
+    rec.lang = this.lang; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+    let finalText = "";
+    rec.onresult = (e) => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript;
+      }
+      this.onPartial(finalText + interim);
+    };
+    rec.onerror = (e) => { if (e.error === "not-allowed") this.onState("denied"); };
+    rec.onend = () => {
+      this.listening = false; this.rec = null; this.onState("idle");
+      const t = finalText.trim();
+      if (t) this.onText(t);
+    };
+    try { rec.start(); } catch { return false; }
+    this.rec = rec; this.listening = true; this.onState("listening");
+    return true;
+  }
+  stopListening() { this.rec?.stop(); }
+
+  get voice() {
+    if (this._voice !== undefined && this._voice !== null) return this._voice;
+    const vs = speechSynthesis.getVoices();
+    const base = this.lang.split("-")[0];
+    this._voice = vs.find((v) => v.lang === this.lang && /enhanced|premium|neural|yelda|cem/i.test(v.name)) ||
+      vs.find((v) => v.lang === this.lang) || vs.find((v) => v.lang.startsWith(base)) || null;
+    return this._voice;
+  }
+  static clean(t) {
+    return String(t).replace(/```[\s\S]*?```/g, " (kod ekranda) ").replace(/`([^`]+)`/g, "$1").replace(/[*_#>|]/g, " ")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "bağlantı").replace(/\s+/g, " ").trim();
+  }
+  /** Akan metni biriktirip tamamlanan cümleleri seslendirir. */
+  feed(delta) {
+    this.buf += delta;
+    const parts = this.buf.split(/(?<=[.!?…:])\s+|\n{2,}/);
+    if (parts.length > 1) { this.buf = parts.pop(); parts.forEach((p) => this.say(p)); }
+  }
+  flush(fullText) {
+    if (fullText != null && !this.spokeAny) this.say(fullText);
+    else if (this.buf.trim()) this.say(this.buf);
+    this.buf = ""; this.spokeAny = false;
+  }
+  say(text) {
+    if (!this.ttsAvailable) return;
+    const t = DeviceVoice.clean(text);
+    if (!t) return;
+    this.spokeAny = true;
+    const u = new SpeechSynthesisUtterance(t);
+    u.lang = this.lang; if (this.voice) u.voice = this.voice; u.rate = 1.05;
+    u.onstart = () => { this.speaking = true; this.onState("speaking"); };
+    u.onend = u.onerror = () => { if (!speechSynthesis.speaking) { this.speaking = false; this.onState("idle"); } };
+    speechSynthesis.speak(u);
+  }
+  cancelSpeech() { this.buf = ""; this.spokeAny = false; if (this.ttsAvailable) speechSynthesis.cancel(); this.speaking = false; }
+}

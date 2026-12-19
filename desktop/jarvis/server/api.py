@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, WebSocket, \
     WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -76,6 +76,11 @@ class ConfirmIn(BaseModel):
     approved: bool
 
 
+class ToolCallIn(BaseModel):
+    name: str
+    args: dict[str, Any] = {}
+
+
 class InputIn(BaseModel):
     type: str  # tap | double_tap | right_click | move | scroll | key | text | drag
     x: float | None = None  # 0..1 (ekran genişliğine oranla)
@@ -110,6 +115,14 @@ def create_app(core: "JarvisCore") -> FastAPI:
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                        allow_headers=["*"], max_age=3600)
 
+    @app.middleware("http")
+    async def private_network(request: Request, call_next):
+        # Chrome: herkese açık siteden (GitHub Pages) yerel ağdaki PC'ye ön kontrol izni.
+        resp = await call_next(request)
+        if request.headers.get("access-control-request-private-network"):
+            resp.headers["Access-Control-Allow-Private-Network"] = "true"
+        return resp
+
     # ----------------------------------------------------------------- auth
     def _token_ok(token: str | None) -> bool:
         if not token:
@@ -131,14 +144,6 @@ def create_app(core: "JarvisCore") -> FastAPI:
         if not is_trusted_local(request):
             raise HTTPException(403, "Bu işlem yalnızca bilgisayardan yapılabilir")
         return "local"
-
-    # ---------------------------------------------------------------- pages
-    @app.get("/")
-    async def index():
-        return FileResponse(STATIC / "index.html")
-
-    if STATIC.exists():
-        app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
     @app.get("/api/health")
     async def health():
@@ -313,6 +318,58 @@ def create_app(core: "JarvisCore") -> FastAPI:
         return {"ok": True, "result": await asyncio.to_thread(core.remote_input,
                                                                body.model_dump())}
 
+    @app.get("/api/stats", dependencies=[Depends(auth)])
+    async def stats():
+        return await asyncio.to_thread(system_stats, core)
+
+    # ------------------------------------------- uzak araçlar (telefon Canlı Mod)
+    @app.get("/api/tools/specs", dependencies=[Depends(auth)])
+    async def tool_specs():
+        """Telefondaki Canlı Mod'un PC'yi yönetmesi için araç tanımları + sistem talimatı."""
+        specs = core.live.tool_specs(remote=True)
+        prompt = core.live.system_prompt() + (
+            "\n\n## Uzaktan kullanım\nKullanıcı şu an iPhone/iPad'inden konuşuyor; bilgisayarın "
+            "başında olmayabilir. PC ekranını sana canlı gönderiyorum. Her eylemden sonra "
+            "sonucu ekrandan doğrula ve kısaca söyle.")
+        return {"tools": [{"name": t.name, "description": t.description,
+                           "parameters": t.parameters} for t in specs], "prompt": prompt}
+
+    remote_state: dict = {}  # uzaktan çağrılar arasında kalıcı (ör. show_plan → update_plan)
+
+    @app.post("/api/tools/call", dependencies=[Depends(auth)])
+    async def tool_call(body: ToolCallIn):
+        from ..agent.core import ToolContext
+        if body.name == "delegate_task":
+            text = await core.agent.handle(str(body.args.get("task", "")), session="live-task",
+                                           source="ios")
+            return {"ok": True, "text": text, "images": []}
+        if body.name not in {t.name for t in core.live.tool_specs(remote=True)}:
+            raise HTTPException(404, f"'{body.name}' uzaktan kullanılamaz")
+        ctx = ToolContext(core.cfg, core.bus, core.agent, session="remote-live", source="ios",
+                          loop=asyncio.get_running_loop(), state=remote_state)
+        try:
+            res = await core.registry.call(body.name, body.args, ctx)
+        except Exception as e:  # araç hatası istemciye metin olarak döner
+            return {"ok": False, "text": f"{type(e).__name__}: {e}", "images": []}
+        return {"ok": res.ok, "text": res.text,
+                "images": [{"data": base64.b64encode(i.data).decode(), "mime": i.mime}
+                           for i in res.images[-1:]]}
+
+    # ------------------------------------------------------------ projeler
+    @app.get("/api/projects", dependencies=[Depends(auth)])
+    async def projects():
+        return await asyncio.to_thread(list_projects, core.cfg.workspace_dir)
+
+    @app.get("/api/projects/file", dependencies=[Depends(auth)])
+    async def project_file(path: str):
+        root = core.cfg.workspace_dir.resolve()
+        target = (root / path).resolve()
+        if root not in target.parents or not target.is_file():
+            raise HTTPException(404, "Dosya yok")
+        if target.stat().st_size > 2_000_000:
+            raise HTTPException(413, "Dosya çok büyük")
+        return Response(target.read_bytes(), media_type="text/plain; charset=utf-8")
+
     # ------------------------------------------------------------ websocket
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
@@ -406,4 +463,66 @@ def create_app(core: "JarvisCore") -> FastAPI:
             if screen_task:
                 screen_task.cancel()
 
+    # Arayüz (PWA ile aynı dosyalar) kökten sunulur — en sonda, API yollarını gölgelemesin.
+    if STATIC.exists():
+        app.mount("/", NoCacheStatic(directory=str(STATIC), html=True), name="ui")
     return app
+
+
+class NoCacheStatic(StaticFiles):
+    """Güncellemeden sonra eski arayüz dosyaları önbellekte kalmasın."""
+
+    async def get_response(self, path, scope):
+        resp = await super().get_response(path, scope)
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+
+def system_stats(core) -> dict:
+    import psutil
+    vm = psutil.virtual_memory()
+    try:
+        disk = psutil.disk_usage(str(core.cfg.workspace_dir.anchor or "/")).percent
+    except Exception:
+        disk = None
+    bat = psutil.sensors_battery() if hasattr(psutil, "sensors_battery") else None
+    return {
+        "cpu": psutil.cpu_percent(interval=None), "ram": vm.percent,
+        "ram_total_gb": round(vm.total / 2**30, 1), "disk": disk,
+        "battery": None if bat is None else {"percent": round(bat.percent),
+                                             "plugged": bool(bat.power_plugged)},
+        "uptime": int(time.time() - core.started), "host": socket.gethostname(),
+        "live": core.live.status(), "busy": core.agent.busy,
+    }
+
+
+def list_projects(workspace: Path) -> list[dict]:
+    """Çalışma klasöründeki projeler (arduino/<ad>/ ve diğer üst klasörler)."""
+    out: list[dict] = []
+    if not workspace.exists():
+        return out
+    dirs: list[tuple[Path, str]] = []
+    ard = workspace / "arduino"
+    if ard.is_dir():
+        dirs += [(d, "arduino") for d in ard.iterdir() if d.is_dir()]
+    dirs += [(d, "klasör") for d in workspace.iterdir()
+             if d.is_dir() and d.name != "arduino" and not d.name.startswith(".")]
+    for d, kind in sorted(dirs, key=lambda x: -x[0].stat().st_mtime)[:60]:
+        meta: dict = {}
+        pj = d / "project.json"
+        if pj.is_file():
+            try:
+                meta = json.loads(pj.read_text(encoding="utf-8"))
+            except Exception:
+                meta = {}
+        files = [f for f in sorted(d.rglob("*")) if f.is_file() and f.stat().st_size < 2_000_000
+                 and not any(p.startswith(".") or p in ("build", "__pycache__", "node_modules")
+                             for p in f.relative_to(d).parts)][:80]
+        out.append({
+            "name": meta.get("name") or d.name, "board": meta.get("board", ""), "kind": kind,
+            "description": meta.get("description", ""),
+            "path": d.relative_to(workspace).as_posix(),
+            "files": [{"name": f.relative_to(d).as_posix(),
+                       "path": f.relative_to(workspace).as_posix()} for f in files],
+        })
+    return out

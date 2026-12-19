@@ -118,3 +118,46 @@ def test_proxy_and_foreign_origin_not_trusted(core):
     r = local.options("/api/chat", headers={"origin": "https://example.github.io",
                                             "access-control-request-method": "POST"})
     assert r.status_code == 200
+
+
+def test_ui_served_from_root_and_api_not_shadowed(core):
+    from jarvis.server.api import create_app
+    c = TestClient(create_app(core), base_url="http://127.0.0.1:8765")
+    r = c.get("/")
+    assert r.status_code == 200 and "J.A.R.V.I.S." in r.text and 'src="js/main.js"' in r.text
+    assert c.get("/js/main.js").status_code == 200
+    assert c.get("/manifest.webmanifest").json()["short_name"] == "Jarvis"
+    assert c.get("/api/health").json()["name"] == "Jarvis"
+    assert c.get("/api/nope").status_code == 404
+
+
+def test_stats_projects_and_remote_tools(core):
+    from jarvis.server.api import create_app
+    c = TestClient(create_app(core), base_url="http://127.0.0.1:8765")
+    s = c.get("/api/stats").json()
+    assert 0 <= s["ram"] <= 100 and "cpu" in s and s["live"]["active"] is False
+
+    ws = core.cfg.workspace_dir
+    proj = ws / "arduino" / "Park"
+    proj.mkdir(parents=True)
+    (proj / "project.json").write_text('{"name": "Park sensörü", "board": "uno"}', encoding="utf-8")
+    (proj / "Park.ino").write_text("void setup(){}\nvoid loop(){}\n", encoding="utf-8")
+    plist = c.get("/api/projects").json()
+    assert plist[0]["name"] == "Park sensörü" and plist[0]["board"] == "uno"
+    assert {f["name"] for f in plist[0]["files"]} == {"project.json", "Park.ino"}
+    assert "void loop" in c.get("/api/projects/file", params={"path": "arduino/Park/Park.ino"}).text
+    assert c.get("/api/projects/file", params={"path": "../config.yaml"}).status_code == 404
+
+    specs = c.get("/api/tools/specs").json()
+    names = {t["name"] for t in specs["tools"]}
+    assert "current_time" in names and "delegate_task" in names and "end_live" not in names
+    assert "Uzaktan kullanım" in specs["prompt"]
+    r = c.post("/api/tools/call", json={"name": "current_time", "args": {}}).json()
+    assert r["ok"] and r["text"]
+    r = c.post("/api/tools/call", json={"name": "delegate_task", "args": {"task": "selam"}}).json()
+    assert r["text"] == "Yankı: selam"
+    assert c.post("/api/tools/call", json={"name": "run_shell", "args": {}}).status_code == 404
+
+    remote = TestClient(create_app(core), client=("192.168.1.50", 5000))
+    assert remote.get("/api/tools/specs").status_code == 401
+    assert remote.get("/api/projects").status_code == 401

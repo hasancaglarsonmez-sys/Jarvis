@@ -1,0 +1,819 @@
+// Arayüz katmanı: sohbet, plan, reaktör, onay, ekran, ayarlar, eşleştirme, projeler.
+// main.js'ten gelen `app` nesnesi eylemleri sağlar; burada yalnızca DOM işleri vardır.
+import { buildCore, blip, sweepSound, soundsOn, setSounds } from "./hud.js";
+import { DEFAULT_PROVIDERS, fs, memory } from "./store.js";
+import { GeminiProvider, OpenAIProvider } from "./llm.js";
+import { makeZip } from "./zip.js";
+
+export const $ = (s, r = document) => r.querySelector(s);
+export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// ------------------------------------------------------------- markdown
+function inline(s) {
+  return s
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/(^|\s)(https?:\/\/[^\s<]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+}
+export function md(text) {
+  const parts = String(text || "").split(/```/);
+  let html = "";
+  parts.forEach((p, i) => {
+    if (i % 2 === 1) {
+      const nl = p.indexOf("\n");
+      const lang = nl > 0 ? p.slice(0, nl).trim() : "";
+      const code = nl > 0 ? p.slice(nl + 1) : p;
+      html += `<pre><button class="copy">kopyala</button><code data-lang="${esc(lang)}">${esc(code.replace(/\n$/, ""))}</code></pre>`;
+      return;
+    }
+    if (parts.length > 1) p = p.replace(i > 0 ? /^\n+/ : /$^/, "").replace(i < parts.length - 1 ? /\n+$/ : /$^/, "");
+    const lines = esc(p).split("\n");
+    let inList = false, inTable = false;
+    for (const line of lines) {
+      if (/^\s*\|.*\|\s*$/.test(line)) {
+        if (/^\s*\|[\s\-:|]+\|\s*$/.test(line)) continue;
+        if (!inTable) { html += "<table>"; inTable = true; }
+        html += "<tr>" + line.trim().slice(1, -1).split("|").map((c) => `<td>${inline(c.trim())}</td>`).join("") + "</tr>";
+        continue;
+      } else if (inTable) { html += "</table>"; inTable = false; }
+      const li = line.match(/^\s*(?:[-*•]|\d+\.)\s+(.*)/);
+      if (li) {
+        if (!inList) { html += "<ul>"; inList = true; }
+        html += `<li>${inline(li[1])}</li>`;
+        continue;
+      } else if (inList) { html += "</ul>"; inList = false; }
+      const h = line.match(/^(#{1,4})\s+(.*)/);
+      if (h) { html += `<h${h[1].length + 2}>${inline(h[2])}</h${h[1].length + 2}>`; continue; }
+      html += line.trim() ? inline(line) + "<br>" : "<br>";
+    }
+    if (inList) html += "</ul>";
+    if (inTable) html += "</table>";
+  });
+  return html.replace(/(<br>){3,}/g, "<br><br>");
+}
+/** Yalnızca güvenli SVG öğeleri (bağlantı şeması): script/olay/yabancı nesne yok. */
+export function safeSvg(svg) {
+  const doc = new DOMParser().parseFromString(String(svg), "image/svg+xml");
+  const root = doc.documentElement;
+  if (!root || root.nodeName !== "svg") return null;
+  const bad = /^(script|foreignObject|iframe|image|use|a|animate|set)$/i;
+  (function walk(n) {
+    for (const c of [...n.children]) {
+      if (bad.test(c.nodeName)) { c.remove(); continue; }
+      for (const at of [...c.attributes]) if (/^on/i.test(at.name) || /href/i.test(at.name)) c.removeAttribute(at.name);
+      walk(c);
+    }
+  })(root);
+  for (const at of [...root.attributes]) if (/^on/i.test(at.name)) root.removeAttribute(at.name);
+  root.classList.add("wiring");
+  return document.importNode(root, true);
+}
+
+const STATE_LABEL = { idle: "HAZIR", thinking: "DÜŞÜNÜYOR", acting: "UYGULUYOR", listening: "DİNLİYOR", speaking: "KONUŞUYOR",
+  transcribing: "ANLIYOR", processing: "İŞLİYOR", offline: "BAĞLANTI YOK", connecting: "BAĞLANIYOR", error: "HATA", live: "CANLI" };
+const SRC_LABEL = { voice: "🎤 sesli", ios: "📱 iPhone/iPad", live: "◉ canlı", tray: "tepsi", hotkey: "kısayol" };
+const WOKWI_NEW = { uno: "arduino-uno", leonardo: "arduino-uno", nano: "arduino-nano", mega: "arduino-mega", esp32: "esp32", esp32s3: "esp32-s3", esp8266: "esp32", pico: "pi-pico" };
+const QUICK = [
+  ["Ekranda ne var?", "Ekranımda ne var? Kısaca anlat."], ["Hava durumu", "Bugün hava nasıl?"],
+  ["Arduino projesi", "Arduino Uno ile ultrasonik sensörlü mesafe ölçer projesi yap: kod, bağlantı şeması ve malzeme listesi."],
+  ["Python oyunu", "Python ile basit bir yılan oyunu yaz ve kaydet."], ["Spotify'ı aç", "Spotify'ı aç ve müzik çal."],
+  ["Pi durumu", "Raspberry Pi durumunu göster."], ["Sistem bilgisi", "Bilgisayarın CPU, RAM ve disk durumu nedir?"],
+];
+
+export function initUI(app) {
+  const messages = $("#messages"), activity = $("#activity"), input = $("#input");
+  const core = buildCore($("#core"));
+  const S = { status: "idle", voice: "idle", live: null, conn: "connecting", current: null, step: -1, attachments: [],
+    confirm: null, livePartial: { user: null, assistant: null }, screenOn: false, plan: null, lastFrame: 0 };
+
+  // ---------------------------------------------------------- reaktör
+  function refreshCore() {
+    let st = S.status;
+    const lv = S.live?.active ? S.live.state : null;
+    if (S.conn === "offline") st = "offline";
+    else if (lv && lv !== "off" && st === "idle") st = lv === "connecting" ? "thinking" : lv;
+    else if (["listening", "transcribing"].includes(S.voice)) st = "listening";
+    else if (S.voice === "speaking" && st === "idle") st = "speaking";
+    const wrap = $("#core-wrap");
+    wrap.dataset.state = st;
+    wrap.classList.toggle("live", !!S.live?.active);
+    core.setMode(st);
+    $("#status-text").textContent = S.live?.active && st !== "offline" ? "CANLI · " + (STATE_LABEL[st] || st) : STATE_LABEL[st] || st;
+    $("#btn-stop").classList.toggle("hidden", !(S.status === "thinking" || S.status === "acting" || S.voice === "speaking" || S.live?.state === "speaking"));
+    $("#btn-mic").classList.toggle("on", S.voice === "listening");
+    const lb = $("#btn-live");
+    lb.classList.toggle("on", !!S.live?.active && S.live.state !== "connecting");
+    lb.classList.toggle("busy", S.live?.state === "connecting");
+    $("#live-tele").textContent = S.live?.active ? (S.live.where === "device" ? "CİHAZDA · " : "PC · ") + (STATE_LABEL[S.live.state] || S.live.state).toUpperCase() : "KAPALI";
+  }
+  const sub = (t) => ($("#status-sub").textContent = t || "");
+
+  // -------------------------------------------------------------- sohbet
+  const chatBox = $("#chat");
+  const scroll = () => { chatBox.scrollTop = chatBox.scrollHeight; };
+  function addMsg(role, text, extra = {}) {
+    $("#welcome").classList.add("hidden");
+    const el = document.createElement("div");
+    el.className = `msg ${role}`;
+    const src = extra.source && !["ui", "local"].includes(extra.source) ? SRC_LABEL[extra.source] || extra.source : "";
+    if (src) el.innerHTML = `<div class="src">${esc(src)}</div>`;
+    const body = document.createElement("div");
+    body.className = "body";
+    body.innerHTML = md(text);
+    el.appendChild(body);
+    el._raw = text;
+    messages.appendChild(el);
+    while (messages.children.length > 200) messages.firstChild.remove();
+    scroll();
+    return el;
+  }
+  const sys = (t) => addMsg("system", t);
+  function ensureAssistant() {
+    if (!S.current) { S.current = addMsg("assistant", ""); S.current._raw = ""; S.current.classList.add("typing"); }
+    return S.current;
+  }
+  function setText(el, text) { el._raw = text; el.querySelector(".body").innerHTML = md(text); scroll(); }
+  messages.addEventListener("click", (e) => {
+    if (e.target.classList.contains("copy")) {
+      navigator.clipboard?.writeText(e.target.nextElementSibling.textContent);
+      e.target.textContent = "kopyalandı ✓";
+      setTimeout(() => (e.target.textContent = "kopyala"), 1500);
+    }
+  });
+  function livePartial(role, text) {
+    let el = S.livePartial[role];
+    if (!el) { el = S.livePartial[role] = addMsg(role, "", { source: role === "user" ? "live" : "" }); el.classList.add("live-partial"); el._raw = ""; }
+    setText(el, el._raw + text);
+  }
+  function liveFinal(role, ev) {
+    const el = S.livePartial[role];
+    S.livePartial[role] = null;
+    if (el) { el.classList.remove("live-partial"); setText(el, ev.text); return el; }
+    return addMsg(role, ev.text, { source: ev.source });
+  }
+
+  function welcome(info) {
+    const w = $("#welcome");
+    w.innerHTML = `<h2 style="font:600 14px var(--mono);letter-spacing:.3em;color:var(--ice)">İYİ GÜNLER EFENDİM</h2>
+      <p>${esc(info)}</p><div class="row" style="justify-content:center;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn primary" data-w="settings">Ayarları aç</button>${app.mode === "device" ? '<button class="btn" data-w="pair">PC\'ye bağlan</button>' : ""}</div>`;
+    w.classList.remove("hidden");
+    w.querySelector('[data-w="settings"]').onclick = () => openSettings();
+    const p = w.querySelector('[data-w="pair"]'); if (p) p.onclick = () => openPair();
+  }
+
+  // ----------------------------------------------------------- aktivite
+  function actStart(ev) {
+    const el = document.createElement("div");
+    el.className = "act run";
+    el.id = "act-" + ev.id;
+    const args = Object.entries(ev.args || {}).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n");
+    el.innerHTML = `<div class="name">${esc(ev.name)}<span class="t"></span></div><div class="args">${esc(args)}</div>`;
+    activity.prepend(el);
+    while (activity.children.length > 80) activity.lastChild.remove();
+    sub("› " + ev.name.replace(/_/g, " "));
+  }
+  function actEnd(ev) {
+    const el = document.getElementById("act-" + ev.id);
+    if (!el) return;
+    el.className = "act " + (ev.ok ? "ok" : "fail");
+    el.querySelector(".name").innerHTML = `${ev.ok ? "✓" : "✗"} ${esc(ev.name)}<span class="t">${ev.elapsed ?? ""}s</span>`;
+    el.title = ev.result || "";
+    if (!ev.ok) blip(220, .09, .035, "square");
+  }
+
+  // ---------------------------------------------------------------- plan
+  function renderPlan(p) {
+    S.plan = p;
+    const box = $("#plan");
+    if (!p?.steps?.length) { box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    $("#plan-title").textContent = p.title || "";
+    const label = { pending: "BEKLİYOR", active: "SÜRÜYOR", done: "TAMAM", failed: "HATA", skipped: "ATLANDI" };
+    $("#plan-list").innerHTML = p.steps.map((s) => `<li class="${esc(s.status)}"><span>${esc(s.text)}${s.note ? `<span class="note">${esc(s.note)}</span>` : ""}</span><span class="st">${label[s.status] || ""}</span></li>`).join("");
+    const act = $("#plan-list li.active"); act?.scrollIntoView({ block: "nearest" });
+    if (p.steps.every((s) => ["done", "skipped", "failed"].includes(s.status))) setTimeout(() => { if (S.plan === p) box.classList.add("hidden"); }, 12000);
+  }
+
+  // -------------------------------------------------------------- onay
+  function showConfirm(ev) {
+    S.confirm = ev;
+    $("#confirm-title").textContent = ev.title || "Bu işlemi yapayım mı?";
+    $("#confirm-detail").textContent = ev.detail || "";
+    $("#confirm").classList.remove("hidden");
+    blip(660, .12, .05, "triangle"); setTimeout(() => blip(880, .12, .05, "triangle"), 140);
+    navigator.vibrate?.(60);
+  }
+  function hideConfirm() { $("#confirm").classList.add("hidden"); S.confirm = null; }
+  $("#confirm-yes").onclick = () => { if (S.confirm) app.confirm(S.confirm.id, true); hideConfirm(); };
+  $("#confirm-no").onclick = () => { if (S.confirm) app.confirm(S.confirm.id, false); hideConfirm(); };
+
+  // -------------------------------------------------------- sağlayıcılar
+  function renderProviders(list = [], last = "", lastModel = "") {
+    const on = list.filter((p) => p.configured);
+    $("#providers").innerHTML = list.map((p) => `<div class="prov"><span class="dot ${p.cooldown ? "cool" : p.configured ? "on" : ""}"></span>${esc(p.name)}<span class="m">${esc(p.cooldown ? `bekleme ${p.cooldown}s` : p.configured ? (p.models?.fast || p.model || "") : "anahtar yok")}</span></div>`).join("") || '<div class="muted">Sağlayıcı yok</div>';
+    const b = $("#brain");
+    b.textContent = last ? `${last} · ${lastModel || ""}` : on.length ? on.map((p) => p.name).join(" › ") : "YAPAY ZEKÂ YOK";
+    b.className = "chip " + (on.length ? "" : "warn");
+    return on.length;
+  }
+
+  // --------------------------------------------------------- telemetri
+  function renderTelemetry(rows) {
+    $("#telemetry").innerHTML = rows.map(([k, v, pct, hot = pct > 85]) => `<span class="k">${esc(k)}</span>${pct == null ? "<span></span>" : `<span class="bar ${hot ? "hot" : ""}"><i style="width:${Math.max(2, Math.min(100, pct))}%"></i></span>`}<span class="v">${esc(v)}</span>`).join("");
+  }
+
+  // ------------------------------------------------------------ bağlantı
+  function setConn(state, label) {
+    S.conn = state;
+    const c = $("#conn");
+    c.textContent = label || { online: "ÇEVRİMİÇİ", offline: "ÇEVRİMDIŞI", connecting: "BAĞLANIYOR" }[state] || state;
+    c.className = "chip click " + (state === "online" ? "ok" : state === "offline" ? "bad" : "warn");
+    refreshCore();
+  }
+  $("#conn").onclick = () => openPair();
+
+  // ---------------------------------------------------------- olaylar
+  function handle(ev) {
+    switch (ev.type) {
+      case "hello":
+        messages.innerHTML = "";
+        S.current = null; S.livePartial = { user: null, assistant: null };
+        (ev.history || []).slice(-30).forEach((h) => addMsg(h.role === "user" ? "user" : "assistant", h.text));
+        S.status = ev.busy ? "thinking" : "idle";
+        if (ev.voice) S.voice = ev.voice.state;
+        if (ev.live) S.live = { ...ev.live, where: ev.local ? "device" : "pc" };
+        if (ev.step_confirm !== undefined) setStepBtn(ev.step_confirm);
+        if (ev.providers && !renderProviders(ev.providers, ev.last_provider, ev.last_model)) {
+          welcome(app.mode === "host" ? "Başlamak için Ayarlar'dan bir yapay zekâ anahtarı girin (Gemini ücretsiz)." :
+            "Bu cihazda çalışmam için Ayarlar'a Gemini (ücretsiz), Abacus RouteLLM veya FreeLLMAPI anahtarı girin. Ya da bilgisayardaki Jarvis'e bağlanın.");
+        } else if (!messages.children.length) welcome(app.mode === "host" ? "Yazın, “Jarvis” deyin ya da CANLI düğmesiyle ekranı birlikte görelim." : "Yazın, mikrofona dokunun ya da CANLI ile sürekli sohbet edin.");
+        (ev.confirms || []).forEach(showConfirm);
+        refreshCore();
+        break;
+      case "providers": renderProviders(ev.providers); break;
+      case "user_message":
+        S.current = null; S.step = -1;
+        if (ev.source === "live" || ev.session === "live") liveFinal("user", ev);
+        else addMsg("user", ev.text + (ev.queued ? "\n\n_(sırada — görev sürerken eklendi)_" : ""), { source: ev.source });
+        break;
+      case "text_delta": {
+        const el = ensureAssistant();
+        let t = el._raw;
+        if (ev.step !== S.step && t) t += "\n\n";
+        S.step = ev.step;
+        setText(el, t + ev.text);
+        app.onDelta?.(ev.text);
+        break;
+      }
+      case "assistant_message": {
+        if (!ev.final) break;
+        let el;
+        if (ev.session === "live" || ev.provider === "gemini-live") el = liveFinal("assistant", ev);
+        else {
+          el = ensureAssistant();
+          if (!el._raw.trim() || !el._raw.includes(ev.text.slice(0, 40))) setText(el, (el._raw.trim() ? el._raw + "\n\n" : "") + ev.text);
+        }
+        el.classList.remove("typing");
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        meta.textContent = [ev.fast ? "⚡ yerel komut" : ev.provider ? `${ev.provider} · ${ev.model || ""}` : "", ev.elapsed != null ? `${ev.elapsed} sn` : ""].filter(Boolean).join(" · ");
+        if (meta.textContent) el.appendChild(meta);
+        S.current = null; S.step = -1;
+        if (ev.provider && ev.provider !== "gemini-live") { const b = $("#brain"); b.textContent = `${ev.provider} · ${ev.model || ""}`; }
+        app.onFinal?.(ev);
+        break;
+      }
+      case "status": S.status = ev.state; if (ev.state === "idle") sub(""); refreshCore(); break;
+      case "voice_state": S.voice = ev.state; refreshCore(); break;
+      case "voice_transcript": if (ev.text) sub("“" + ev.text + "”"); break;
+      case "tool_start": actStart(ev); break;
+      case "tool_end": actEnd(ev); break;
+      case "plan": renderPlan(ev); break;
+      case "confirm_request": showConfirm(ev); break;
+      case "confirm_timeout": if (S.confirm?.id === ev.id) hideConfirm(); break;
+      case "error": addMsg("error", "⚠ " + ev.message); blip(200, .15, .04, "square"); break;
+      case "reminder":
+        addMsg("assistant", "⏰ **Hatırlatma:** " + ev.text);
+        blip(880, .2, .06); setTimeout(() => blip(1100, .25, .06), 260);
+        app.say?.("Hatırlatma: " + ev.text);
+        if (window.Notification && Notification.permission === "granted") new Notification("Jarvis", { body: ev.text });
+        break;
+      case "artifact":
+        if (ev.kind === "svg" && ev.svg) {
+          const node = safeSvg(ev.svg);
+          if (node) { const el = addMsg("assistant", `**${ev.title || "Bağlantı şeması"}**`); el.appendChild(node); scroll(); }
+        }
+        break;
+      case "files_changed": if (!$("#projects").classList.contains("hidden")) openProjects(); break;
+      case "device_paired": sys(`📱 ${ev.name} eşleştirildi`); if (!$("#pair").classList.contains("hidden")) openPair(); break;
+      case "settings_changed": app.refreshState?.(); break;
+      case "live_state": {
+        const was = S.live?.active;
+        S.live = { ...ev, where: ev.where || "pc" };
+        if (!was && ev.active) { sweepSound(true); sys("◉ Canlı Mod açıldı — konuşabilirsiniz" + (ev.where === "device" ? "" : "; ekranınızı canlı görüyorum")); }
+        if (was && !ev.active) { sweepSound(false); sys("○ Canlı Mod kapandı"); S.livePartial = { user: null, assistant: null }; }
+        if (ev.note) sub(ev.note);
+        refreshCore();
+        break;
+      }
+      case "live_transcript": livePartial(ev.role === "user" ? "user" : "assistant", ev.text); break;
+      case "live_level": core.setLevel(Math.min(1, Math.max(ev.mic || 0, ev.out || 0) / 6000)); break;
+      case "live_camera": break;
+      case "screen": showFrame(ev.data); break;
+      case "screen_error": $("#screen-hint").textContent = "Ekran alınamadı: " + ev.message; $("#screen-hint").classList.remove("hidden"); break;
+      case "online": setConn("online", ev.label); break;
+      case "offline": setConn("offline", ev.label); break;
+      case "unauthorized": setConn("offline", "EŞLEŞTİRME GEREKLİ"); break;
+    }
+  }
+
+  // ------------------------------------------------------------ yazma
+  function submit(text) {
+    text = (text ?? input.value).trim();
+    if (!text && !S.attachments.length) return;
+    app.send(text || "Bu görsele bak.", S.attachments);
+    input.value = ""; S.attachments = []; $("#attach-preview").classList.add("hidden"); autosize();
+    blip(990, .04, .03);
+  }
+  function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 180) + "px"; }
+  input.addEventListener("input", autosize);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
+  $("#btn-send").onclick = () => submit();
+  $("#btn-stop").onclick = () => app.stop();
+  $("#btn-mic").onclick = () => app.mic();
+  $("#btn-live").onclick = () => app.toggleLive();
+  $("#btn-attach").onclick = () => $("#file").click();
+  async function addImage(file) {
+    const img = await createImageBitmap(file).catch(() => null);
+    if (!img) return;
+    const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const url = c.toDataURL("image/jpeg", 0.82);
+    S.attachments.push({ data: url.split(",")[1], mime: "image/jpeg" });
+    const p = $("#attach-preview");
+    p.classList.remove("hidden");
+    p.innerHTML = S.attachments.map((a) => `<img src="data:${a.mime};base64,${a.data}">`).join("");
+  }
+  $("#file").onchange = (e) => { [...e.target.files].forEach(addImage); e.target.value = ""; };
+  input.addEventListener("paste", (e) => { for (const it of e.clipboardData?.items || []) if (it.type.startsWith("image/")) addImage(it.getAsFile()); });
+  $("#quick").innerHTML = QUICK.map(([l, q]) => `<button data-q="${esc(q)}">${esc(l)}</button>`).join("");
+  $$("#quick button").forEach((b) => (b.onclick = () => { submit(b.dataset.q); setTab("chat"); }));
+
+  // ---------------------------------------------------------- modlar
+  function setStepBtn(on) { S.stepMode = !!on; const b = $("#btn-step"); b.textContent = on ? "AÇIK" : "KAPALI"; b.classList.toggle("on", !!on); }
+  $("#btn-step").onclick = async () => {
+    try { const r = await app.setStepMode(!S.stepMode); setStepBtn(r ?? !S.stepMode); sys(S.stepMode ? "Adım onayı açık: PC'de her eylemden önce soracağım" : "Adım onayı kapalı"); }
+    catch (e) { addMsg("error", "⚠ " + e.message); }
+  };
+  function setSpeakBtn() { $("#btn-speak").textContent = app.speakOn() ? "AÇIK" : "KAPALI"; }
+  $("#btn-speak").onclick = () => { app.setSpeak(!app.speakOn()); setSpeakBtn(); };
+  setSpeakBtn();
+
+  // ---------------------------------------------------------- sekmeler
+  function setTab(t) {
+    document.body.dataset.tab = t;
+    $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+    if (t === "projects") { openProjects(); document.body.dataset.tab = "chat"; $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === "chat")); }
+    if (t === "screen" && !S.screenOn && app.canScreen()) toggleScreen(true);
+  }
+  $$("#tabs button").forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+
+  // ------------------------------------------------------------- saat
+  const clock = () => ($("#clock").textContent = new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+  clock(); setInterval(clock, 1000);
+
+  // ------------------------------------------------- uzak ekran + dokunma
+  const img = $("#screen-img"), wrap = $("#screen-wrap");
+  let frameUrl = null;
+  function showFrame(b64) {
+    if (!S.screenOn) return;
+    const bin = atob(b64), u = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([u], { type: "image/jpeg" }));
+    img.onload = () => { if (frameUrl) URL.revokeObjectURL(frameUrl); frameUrl = url; };
+    img.src = url;
+    $("#screen-hint").classList.add("hidden");
+  }
+  function toggleScreen(on = !S.screenOn) {
+    if (on && !app.canScreen()) { sys("Ekran için PC bağlantısı gerekli"); return; }
+    S.screenOn = on;
+    app.screen(on);
+    $("#btn-screen").textContent = on ? "KAPAT" : "AÇ";
+    if (!on) { img.removeAttribute("src"); $("#screen-hint").classList.remove("hidden"); $("#screen-hint").innerHTML = "PC ekranı burada canlı görünür.<br>Dokun = tıkla · basılı tut = sağ tık · iki parmak = kaydır"; }
+    else $("#screen-hint").textContent = "Görüntü bekleniyor…";
+  }
+  $("#btn-screen").onclick = () => toggleScreen();
+  $("#btn-screen-full").onclick = () => { document.body.classList.toggle("screen-full"); if (matchMedia("(max-width: 760px)").matches) setTab("screen"); };
+  function norm(cx, cy) {
+    const r = img.getBoundingClientRect(), nw = img.naturalWidth || 16, nh = img.naturalHeight || 9;
+    const s = Math.min(r.width / nw, r.height / nh), w = nw * s, h = nh * s;
+    const ox = r.left + (r.width - w) / 2, oy = r.top + (r.height - h) / 2;
+    const x = (cx - ox) / w, y = (cy - oy) / h;
+    return x < 0 || y < 0 || x > 1 || y > 1 ? null : { x: +x.toFixed(4), y: +y.toFixed(4) };
+  }
+  function ripple(cx, cy) {
+    const r = wrap.getBoundingClientRect(), d = document.createElement("div");
+    d.className = "tap"; d.style.left = cx - r.left + "px"; d.style.top = cy - r.top + "px";
+    wrap.appendChild(d); setTimeout(() => d.remove(), 600);
+  }
+  const ptrs = new Map();
+  let gesture = null;
+  wrap.addEventListener("pointerdown", (e) => {
+    if (!S.screenOn || !img.src) return;
+    wrap.setPointerCapture?.(e.pointerId);
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (ptrs.size === 1) {
+      gesture = { kind: "tap", x0: e.clientX, y0: e.clientY, t0: Date.now(), lastY: e.clientY };
+      gesture.timer = setTimeout(() => { if (gesture?.kind === "tap") { gesture.kind = "right"; navigator.vibrate?.(30); } }, 550);
+    } else if (ptrs.size === 2 && gesture) { gesture.kind = "scroll"; clearTimeout(gesture.timer); gesture.lastY = [...ptrs.values()].reduce((a, p) => a + p.y, 0) / 2; gesture.acc = 0; }
+  });
+  wrap.addEventListener("pointermove", (e) => {
+    if (!gesture || !ptrs.has(e.pointerId)) return;
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (gesture.kind === "scroll") {
+      const y = [...ptrs.values()].reduce((a, p) => a + p.y, 0) / ptrs.size;
+      gesture.acc += y - gesture.lastY; gesture.lastY = y;
+      if (Math.abs(gesture.acc) > 36) {
+        const c = norm(gesture.x0, gesture.y0) || { x: .5, y: .5 };
+        app.input({ type: "scroll", ...c, dy: Math.round(gesture.acc / 36) });
+        gesture.acc %= 36;
+      }
+    } else if (Math.hypot(e.clientX - gesture.x0, e.clientY - gesture.y0) > 14 && gesture.kind !== "drag") { gesture.kind = "drag"; clearTimeout(gesture.timer); }
+  });
+  const endPtr = (e) => {
+    if (!ptrs.has(e.pointerId)) return;
+    const p = ptrs.get(e.pointerId);
+    ptrs.delete(e.pointerId);
+    if (!gesture || ptrs.size) return;
+    clearTimeout(gesture.timer);
+    const a = norm(gesture.x0, gesture.y0);
+    if (a) {
+      if (gesture.kind === "tap") { app.input({ type: "tap", ...a }); ripple(gesture.x0, gesture.y0); }
+      else if (gesture.kind === "right") { app.input({ type: "right_click", ...a }); ripple(gesture.x0, gesture.y0); }
+      else if (gesture.kind === "drag") { const b = norm(p.x, p.y); if (b) app.input({ type: "drag", x: a.x, y: a.y, x2: b.x, y2: b.y }); }
+    }
+    gesture = null;
+  };
+  wrap.addEventListener("pointerup", endPtr);
+  wrap.addEventListener("pointercancel", (e) => { ptrs.delete(e.pointerId); gesture = null; });
+  wrap.addEventListener("contextmenu", (e) => e.preventDefault());
+  wrap.addEventListener("wheel", (e) => { if (!S.screenOn) return; e.preventDefault(); const c = norm(e.clientX, e.clientY); if (c) app.input({ type: "scroll", ...c, dy: e.deltaY > 0 ? -2 : 2 }); }, { passive: false });
+  $$("#screen-keys [data-k]").forEach((b) => (b.onclick = () => app.input({ type: "key", keys: b.dataset.k })));
+  $("#screen-text").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.value) { app.input({ type: "text", text: e.target.value }); e.target.value = ""; }
+  });
+
+  // ---------------------------------------------------------- modallar
+  const closeOnBg = (id, onClose) => $(id).addEventListener("click", (e) => { if (e.target.id === id.slice(1)) { $(id).classList.add("hidden"); onClose?.(); } });
+  let pairTimer = null;
+  closeOnBg("#pair", () => clearInterval(pairTimer));
+  closeOnBg("#projects");
+  $("#btn-pair").onclick = () => openPair();
+  $("#btn-projects").onclick = () => openProjects();
+  $("#btn-settings").onclick = () => openSettings();
+  $("#settings-close").onclick = $("#settings-cancel").onclick = () => $("#settings").classList.add("hidden");
+  $("#settings").addEventListener("click", (e) => { if (e.target.id === "settings") $("#settings").classList.add("hidden"); });
+
+  // ------------------------------------------------------------ eşleştir
+  async function openPair() {
+    const body = $("#pair-body");
+    $("#pair").classList.remove("hidden");
+    clearInterval(pairTimer);
+    if (app.mode === "host") {
+      const render = async () => {
+        let d;
+        try { d = await app.api("/api/pair/code"); } catch (e) { body.innerHTML = `<h2>EŞLEŞTİRME</h2><p class="muted">${esc(e.message)}</p>`; return; }
+        const ts = d.tailscale || {};
+        const lan = d.ips.map((ip) => `http://${ip}:${d.port}`);
+        body.innerHTML = `<h2>iPHONE / iPAD EŞLEŞTİR</h2>
+          <p class="muted">Telefonda Jarvis uygulamasını açın → ⇄ → PC adresi + bu kod.</p>
+          <div class="code-big">${esc(d.code)}</div>
+          <p class="muted" style="text-align:center">Kalan süre ${Math.floor(d.expires_in / 60)}:${String(d.expires_in % 60).padStart(2, "0")}</p>
+          <fieldset><legend>PC adresi</legend>
+            ${ts.url ? `<div class="kv">🔒 ${esc(ts.url)}</div><p class="muted">Tailscale HTTPS — her yerden çalışır (önerilen; telefon uygulaması HTTPS ister).</p>` :
+              `<p class="muted">${ts.installed ? "Tailscale kurulu; HTTPS adresi için açın:" : "Telefon uygulaması (HTTPS) için <a href='https://tailscale.com/download' target='_blank'>Tailscale</a> kurun (ücretsiz), sonra:"}</p>
+               <button class="btn gold" id="ts-on" ${ts.installed ? "" : "disabled"}>Tailscale ile HTTPS aç</button>`}
+            <p class="muted" style="margin-top:10px">Aynı Wi-Fi (yalnızca tarayıcıda http ile açınca):</p>${lan.map((u) => `<div class="kv">${esc(u)}</div>`).join("")}
+          </fieldset>
+          <fieldset><legend>Eşleşmiş cihazlar</legend><div id="devices"><span class="muted">yükleniyor…</span></div></fieldset>
+          <div class="row"><button class="btn" id="pair-close">Kapat</button></div>`;
+        $("#pair-close").onclick = () => { $("#pair").classList.add("hidden"); clearInterval(pairTimer); };
+        const t = $("#ts-on");
+        if (t) t.onclick = async () => { t.textContent = "açılıyor…"; try { const r = await app.api("/api/tunnel/tailscale", { method: "POST" }); if (!r.ok) alert(r.error || "Açılamadı"); } catch (e) { alert(e.message); } render(); };
+        const list = await app.api("/api/devices").catch(() => []);
+        const dv = $("#devices");
+        if (!dv) return;
+        dv.innerHTML = list.length ? "" : '<span class="muted">Henüz yok.</span>';
+        list.forEach((x) => {
+          const row = document.createElement("div");
+          row.className = "field";
+          row.innerHTML = `<label>📱 ${esc(x.name)}</label><div><button class="mini">KALDIR</button></div>`;
+          row.querySelector("button").onclick = async () => { await app.api(`/api/devices/${encodeURIComponent(x.name)}`, { method: "DELETE" }); render(); };
+          dv.appendChild(row);
+        });
+      };
+      await render();
+      pairTimer = setInterval(() => { const ttl = body.querySelector(".code-big + p"); if (ttl && !document.hidden) render(); }, 15000);
+      return;
+    }
+    // cihaz modu: PC'ye bağlan
+    const s = app.settings;
+    const connected = app.pcConnected();
+    body.innerHTML = `<h2>PC BAĞLANTISI</h2>
+      ${connected ? `<p>✓ <b>${esc(s.pc.name || "PC")}</b> bağlı · <span class="kv">${esc(s.pc.url)}</span></p>` : s.pc.token ? `<p class="muted">Kayıtlı PC: <span class="kv">${esc(s.pc.url)}</span> — şu an ulaşılamıyor. PC'de Jarvis açık mı?</p>` : '<p class="muted">PC\'de Jarvis → ⇄ düğmesi kodu ve adresi gösterir. PC yokken de çalışırım; bağlanınca PC\'yi uzaktan yönetirim.</p>'}
+      <div class="field"><label>PC adresi</label><input type="url" id="pc-url" value="${esc(s.pc.url)}" placeholder="https://pc-adi.tail1234.ts.net"></div>
+      <div class="field"><label>6 haneli kod</label><input type="text" id="pc-code" inputmode="numeric" maxlength="6" placeholder="123456"></div>
+      <div class="field"><label>Bu cihazın adı</label><input type="text" id="pc-dev" value="${esc(deviceName())}"></div>
+      <div class="test-result" id="pc-res"></div>
+      <div class="row">${s.pc.token ? '<button class="btn danger" id="pc-forget">Unut</button>' : ""}<button class="btn" id="pc-close">Kapat</button><button class="btn primary" id="pc-go">Eşleştir</button></div>`;
+    $("#pc-close").onclick = () => $("#pair").classList.add("hidden");
+    const f = $("#pc-forget"); if (f) f.onclick = () => { app.forgetPC(); $("#pair").classList.add("hidden"); };
+    $("#pc-go").onclick = async () => {
+      const res = $("#pc-res");
+      res.textContent = "bağlanılıyor…";
+      try { await app.pairPC($("#pc-url").value.trim(), $("#pc-code").value.trim(), $("#pc-dev").value.trim() || deviceName()); res.textContent = "✓ eşleşti"; setTimeout(() => $("#pair").classList.add("hidden"), 700); }
+      catch (e) { res.textContent = "✗ " + e.message; }
+    };
+  }
+
+  // ------------------------------------------------------------ projeler
+  async function openProjects() {
+    const body = $("#projects-body");
+    $("#projects").classList.remove("hidden");
+    body.innerHTML = `<h2>PROJELER</h2><p class="muted">yükleniyor…</p>`;
+    let projects = [];
+    try { projects = await app.projects(); } catch (e) { body.innerHTML = `<h2>PROJELER</h2><p class="muted">${esc(e.message)}</p>`; return; }
+    body.innerHTML = `<h2>PROJELER <span class="muted" style="letter-spacing:0;font-family:var(--sans)">${esc(app.projectsWhere())}</span></h2>
+      ${projects.length ? `<div class="proj-list">${projects.map((p, i) => `<div class="proj" data-i="${i}"><b>${esc(p.name)}</b> <span class="badge">${esc(p.board || p.kind || "")}</span><div class="muted">${esc(p.description || p.path)} · ${p.files.length} dosya</div></div>`).join("")}</div>` : '<p class="muted">Henüz proje yok. “Arduino ile park sensörü yap” deyin.</p>'}
+      <div class="proj-view" id="proj-view"></div><div class="row"><button class="btn" id="proj-close">Kapat</button></div>`;
+    $("#proj-close").onclick = () => $("#projects").classList.add("hidden");
+    $$(".proj", body).forEach((d) => (d.onclick = () => viewProject(projects[+d.dataset.i])));
+  }
+  async function viewProject(p) {
+    const v = $("#proj-view");
+    const files = p.files;
+    v.innerHTML = `<div class="proj-tabs">${files.map((f, i) => `<button class="mini" data-f="${i}">${esc(f.name)}</button>`).join("")}<button class="mini" id="proj-zip">⇩ ZIP</button>
+      ${p.board ? `<a class="mini" href="https://wokwi.com/projects/new/${WOKWI_NEW[p.board] || "arduino-uno"}" target="_blank" rel="noopener" style="text-decoration:none;padding:2px 8px">WOKWI ↗</a>` : ""}</div><div id="proj-file"></div>`;
+    const show = async (i) => {
+      const f = files[i], out = $("#proj-file");
+      const content = await app.readProjectFile(p, f);
+      out.innerHTML = "";
+      if (f.name.endsWith(".svg")) { const n = safeSvg(content); if (n) out.appendChild(n); }
+      else if (f.name.endsWith(".md")) { out.className = "msg assistant"; out.style.maxWidth = "100%"; out.innerHTML = md(content); }
+      else { out.className = ""; const pre = document.createElement("pre"); pre.textContent = content; out.appendChild(pre); }
+    };
+    $$("[data-f]", v).forEach((b) => (b.onclick = () => show(+b.dataset.f)));
+    $("#proj-zip").onclick = async () => {
+      const entries = [];
+      for (const f of files) entries.push({ name: `${p.name}/${f.name}`, content: await app.readProjectFile(p, f) });
+      const blob = new Blob([makeZip(entries)], { type: "application/zip" });
+      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `${p.name}.zip` });
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    };
+    const first = files.findIndex((f) => f.name.endsWith(".svg"));
+    show(first >= 0 ? first : 0);
+  }
+
+  // ------------------------------------------------------------- ayarlar
+  const fld = (label, html, help = "") => `<div class="field"><label>${label}</label><div>${html}${help ? `<div class="muted" style="font-size:11px">${help}</div>` : ""}</div></div>`;
+  const txt = (path, val, type = "text", ph = "") => `<input type="${type}" data-path="${path}" value="${esc(val ?? "")}" placeholder="${esc(ph)}" autocomplete="off" autocapitalize="off" spellcheck="false">`;
+  const chk = (path, val) => `<input type="checkbox" data-path="${path}" ${val ? "checked" : ""}>`;
+  const sel = (path, val, opts) => `<select data-path="${path}">${opts.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${String(v) === String(val) ? "selected" : ""}>${esc(l)}</option>`; }).join("")}</select>`;
+  const LIVE_VOICES = ["Charon", "Puck", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr"];
+  const HELP = {
+    gemini: 'Ücretsiz anahtar: <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a> — Canlı Mod ve web araması için gerekli.',
+    abacus: 'RouteLLM anahtarı: <a href="https://routellm.abacus.ai" target="_blank">routellm.abacus.ai</a> (model: route-llm).',
+    freellmapi: '<a href="https://github.com/tashfeenahmed/freellmapi" target="_blank">FreeLLMAPI</a> sunucunuzun adresi + Keys sayfasındaki anahtar.',
+    openrouter: '<a href="https://openrouter.ai/keys" target="_blank">openrouter.ai/keys</a>', ollama: "Yerel Ollama (anahtar gerekmez).",
+  };
+  let hostSettings = null;
+
+  function collect(root, base) {
+    const out = structuredClone(base);
+    $$("[data-path]", root).forEach((el) => {
+      const path = el.dataset.path.split(".");
+      let val = el.type === "checkbox" ? el.checked : el.value;
+      if (el.type === "number") val = val === "" ? 0 : Number(val);
+      let o = out;
+      for (let i = 0; i < path.length - 1; i++) o = o[path[i]] = o[path[i]] ?? (/^\d+$/.test(path[i + 1]) ? [] : {});
+      o[path[path.length - 1]] = val;
+    });
+    return out;
+  }
+
+  async function openSettings() {
+    const body = $("#settings-body");
+    $("#settings").classList.remove("hidden");
+    if (app.mode === "host") {
+      body.innerHTML = '<p class="muted">yükleniyor…</p>';
+      try { hostSettings = await app.api("/api/settings"); } catch (e) { body.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+      renderHostSettings();
+    } else renderDeviceSettings();
+  }
+
+  function renderHostSettings() {
+    const s = hostSettings, b = $("#settings-body");
+    let html = `<fieldset><legend>Genel</legend>
+      ${fld("Adınız", txt("agent.user_name", s.agent.user_name))}
+      ${fld("Çalışma klasörü", txt("workspace", s.workspace, "text", "~/JarvisProjects"))}
+      ${fld("Hızlı yerel komutlar", chk("agent.fast_intents", s.agent.fast_intents))}
+      ${fld("Adım onayı", chk("agent.step_confirm", s.agent.step_confirm), "PC'de her eylemden önce sorar (adım adım kontrol).")}
+      ${fld("Maks. adım", txt("agent.max_steps", s.agent.max_steps, "number"))}
+      ${fld("Arayüz sesleri", `<input type="checkbox" id="ui-sounds" ${soundsOn ? "checked" : ""}>`)}
+    </fieldset><fieldset><legend>Yapay zekâ (sırayla denenir)</legend>
+      ${fld("Sıra", txt("llm.order", s.llm.order.join(", ")))}`;
+    s.llm.providers.forEach((p, i) => {
+      html += `<div class="card"><div class="prov-head"><b>${esc(p.name)}</b><span class="badge ${p.api_key_set ? "on" : ""}">${p.api_key_set ? "anahtar var" : "anahtar yok"}</span>
+          <label style="margin-left:auto">${chk(`llm.providers.${i}.enabled`, p.enabled)} etkin</label></div>
+        <div class="muted">${HELP[p.name] || ""}</div>
+        ${fld("API anahtarı", txt(`llm.providers.${i}.api_key`, "", "password", p.api_key || "anahtarı yapıştırın"))}
+        ${p.type === "openai" ? fld("Base URL", txt(`llm.providers.${i}.base_url`, p.base_url)) : ""}
+        ${fld("Hızlı model", txt(`llm.providers.${i}.models.fast`, p.models.fast))}
+        ${fld("Zeki model", txt(`llm.providers.${i}.models.smart`, p.models.smart))}
+        ${fld("Araç modu", sel(`llm.providers.${i}.tools_mode`, p.tools_mode, ["native", "prompt"]))}
+        <div class="prov-actions"><button data-test="${esc(p.name)}">Test et</button><button data-models="${esc(p.name)}">Modelleri listele</button></div>
+        <div class="test-result" id="tr-${esc(p.name)}"></div></div>`;
+    });
+    const lv = s.live || {};
+    html += `</fieldset><fieldset><legend>Canlı Mod (ekranı canlı görür, sürekli dinler)</legend>
+      ${fld("Model", txt("live.model", lv.model), "Gemini Live modeli. Kabul edilmezse yedek modeller denenir.")}
+      ${fld("Ses", sel("live.voice", lv.voice, LIVE_VOICES.includes(lv.voice) ? LIVE_VOICES : [lv.voice, ...LIVE_VOICES]))}
+      ${fld("Ekranı gönder", chk("live.send_screen", lv.send_screen))}
+      ${fld("Kare/sn", txt("live.fps", lv.fps, "number"))}
+      ${fld("Kare genişliği", txt("live.frame_width", lv.frame_width, "number"))}
+      ${fld("Ses çıkışı", sel("live.audio_mode", lv.audio_mode, [["speaker", "Hoparlör (yankı koruması)"], ["headphones", "Kulaklık (en hızlı)"]]))}
+      ${fld("Söz kesme eşiği", txt("live.barge_in_level", lv.barge_in_level, "number"), "Hoparlörde Jarvis konuşurken sözünü kesmek için gereken ses yüksekliği.")}
+      ${fld("Sessizlik (ms)", txt("live.silence_ms", lv.silence_ms, "number"))}
+      ${fld("Açılışta başlat", chk("live.auto_start", lv.auto_start))}
+    </fieldset><fieldset><legend>Ses</legend>
+      ${fld("Ses etkin", chk("voice.enabled", s.voice.enabled))}
+      ${fld("Uyandırma", sel("voice.wake_engine", s.voice.wake_engine, ["openwakeword", "none"]))}
+      ${fld("Hassasiyet (0-1)", txt("voice.wake_threshold", s.voice.wake_threshold, "number"))}
+      ${fld("Konuşma tanıma", sel("voice.stt_engine", s.voice.stt_engine, ["auto", "whisper", "gemini"]))}
+      ${fld("Whisper modeli", sel("voice.whisper_model", s.voice.whisper_model, ["base", "small", "medium", "large-v3-turbo"]))}
+      ${fld("Dil", sel("voice.language", s.voice.language, ["tr", "en", "auto"]))}
+      ${fld("Seslendirme", sel("voice.tts_engine", s.voice.tts_engine, ["edge", "sapi", "none"]))}
+      ${fld("Ses", txt("voice.tts_voice", s.voice.tts_voice), "ör. tr-TR-AhmetNeural, en-GB-RyanNeural")}
+      ${fld("Hız", txt("voice.tts_rate", s.voice.tts_rate))}
+      ${fld("Ne zaman konuşsun", sel("voice.speak_mode", s.voice.speak_mode, [["voice_only", "sesli komutta"], ["always", "her zaman"], ["never", "asla"]]))}
+    </fieldset><fieldset><legend>PC kontrolü</legend>
+      ${fld("Monitör", txt("computer.monitor", s.computer.monitor, "number"))}
+      ${fld("Görüntü genişliği", txt("computer.screenshot_max_width", s.computer.screenshot_max_width, "number"))}
+      ${fld("Maks. öğe", txt("computer.uia_max_elements", s.computer.uia_max_elements, "number"))}
+      ${fld("Web otomasyonu", chk("computer.browser_automation", s.computer.browser_automation))}
+      ${fld("Tarayıcı", sel("computer.browser_channel", s.computer.browser_channel, ["msedge", "chrome"]))}
+    </fieldset><fieldset><legend>Güvenlik</legend>
+      ${fld("Tehlikeli işlemde onay", chk("safety.confirm_dangerous", s.safety.confirm_dangerous))}
+      ${fld("Terminal onayı", sel("safety.shell_confirm", s.safety.shell_confirm, [["dangerous", "tehlikeliyse"], ["always", "her zaman"], ["never", "asla"]]))}
+    </fieldset><fieldset><legend>Raspberry Pi</legend>
+      ${fld("Adres", txt("pi.host", s.pi.host))}
+      ${fld("Kullanıcı", txt("pi.username", s.pi.username))}
+      ${fld("Şifre", txt("pi.password", s.pi.password, "password"))}
+      ${fld("Pi Agent URL", txt("pi.agent_url", s.pi.agent_url, "text", "http://raspberrypi.local:8770"))}
+      ${fld("Pi Agent token", txt("pi.agent_token", s.pi.agent_token, "password"))}
+    </fieldset><fieldset><legend>Arduino</legend>
+      ${fld("arduino-cli yolu", txt("arduino.cli_path", s.arduino.cli_path))}
+      ${fld("Varsayılan kart (FQBN)", txt("arduino.default_fqbn", s.arduino.default_fqbn))}
+    </fieldset><fieldset><legend>Uzaktan erişim (iPhone/iPad)</legend>
+      ${fld("Ağdan erişime izin ver", chk("server.remote_enabled", s.server.remote_enabled))}
+      ${fld("Port", txt("server.port", s.server.port, "number"))}
+      <p class="muted">Port/uzaktan erişim değişiklikleri yeniden başlatınca geçerli olur.</p>
+    </fieldset>`;
+    const b2 = b; b2.innerHTML = html;
+    $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
+    $$("[data-test]", b).forEach((btn) => (btn.onclick = async () => {
+      const out = $("#tr-" + btn.dataset.test);
+      out.textContent = "test ediliyor…";
+      await saveHost(false);
+      const r = await app.api("/api/test_provider", { method: "POST", body: { name: btn.dataset.test } }).catch((e) => ({ ok: false, error: e.message }));
+      $("#tr-" + btn.dataset.test).textContent = r.ok ? `✓ ${r.model} (${r.ms} ms): ${r.reply}` : `✗ ${r.error}`;
+    }));
+    $$("[data-models]", b).forEach((btn) => (btn.onclick = async () => {
+      const out = $("#tr-" + btn.dataset.models);
+      out.textContent = "alınıyor…";
+      const r = await app.api(`/api/models?provider=${encodeURIComponent(btn.dataset.models)}`).catch(() => ({ models: [] }));
+      out.textContent = r.models.length ? r.models.join(", ") : "liste alınamadı (sağlayıcı etkin ve anahtarlı mı?)";
+    }));
+    $("#settings-save").onclick = () => saveHost(true);
+  }
+  async function saveHost(close) {
+    const c = collect($("#settings-body"), hostSettings);
+    c.llm.order = String(c.llm.order).split(",").map((x) => x.trim()).filter(Boolean);
+    c.llm.providers = c.llm.providers.map((p) => { const o = { ...p }; if (!o.api_key) delete o.api_key; delete o.api_key_set; return o; });
+    delete c.server.devices;
+    try {
+      hostSettings = await app.api("/api/settings", { method: "PUT", body: c });
+      if (close) $("#settings").classList.add("hidden"); else renderHostSettings();
+      app.refreshState?.();
+      sys("Ayarlar kaydedildi");
+    } catch (e) { alert("Kaydedilemedi: " + e.message); }
+  }
+
+  function renderDeviceSettings() {
+    const s = app.settings, b = $("#settings-body");
+    let html = `<fieldset><legend>Genel</legend>
+      ${fld("Adınız", txt("userName", s.userName))}
+      ${fld("Çalışma şekli", sel("mode", s.mode, [["auto", "Otomatik (PC varsa PC, yoksa bu cihaz)"], ["pc", "Her zaman PC"], ["local", "Her zaman bu cihaz"]]))}
+      ${fld("Arayüz sesleri", `<input type="checkbox" id="ui-sounds" ${soundsOn ? "checked" : ""}>`)}
+    </fieldset><fieldset><legend>Yapay zekâ (bu cihaz — sırayla denenir)</legend>
+      <p class="muted">Anahtarlar yalnızca bu cihazda saklanır ve doğrudan sağlayıcıya gönderilir.</p>`;
+    s.providers.forEach((p, i) => {
+      html += `<div class="card"><div class="prov-head"><b>${esc(p.name)}</b><span class="badge ${p.apiKey ? "on" : ""}">${p.apiKey ? "anahtar var" : "anahtar yok"}</span>
+        <label style="margin-left:auto">${chk(`providers.${i}.enabled`, p.enabled)} etkin</label></div>
+        <div class="muted">${HELP[p.name] || ""}</div>
+        ${fld("API anahtarı", txt(`providers.${i}.apiKey`, p.apiKey, "password"))}
+        ${p.kind === "openai" ? fld("Base URL", txt(`providers.${i}.baseURL`, p.baseURL, "url", p.name === "freellmapi" ? "https://freellm.ornek.com/v1" : "")) : ""}
+        ${fld("Hızlı model", txt(`providers.${i}.fast`, p.fast))}
+        ${fld("Zeki model", txt(`providers.${i}.smart`, p.smart))}
+        <div class="prov-actions"><button data-test="${i}">Test et</button><button data-models="${i}">Modelleri listele</button></div>
+        <div class="test-result" id="tr-${i}"></div></div>`;
+    });
+    html += `<p class="muted">Not: Tarayıcıdan doğrudan erişimde sağlayıcının CORS'a izin vermesi gerekir (Gemini izin verir). İzin vermeyen sağlayıcılar PC'ye bağlıyken PC üzerinden çalışır.</p>
+      </fieldset><fieldset><legend>Canlı Mod (bu cihaz)</legend>
+      ${fld("Model", txt("live.model", s.live.model))}
+      ${fld("Ses", sel("live.voice", s.live.voice, LIVE_VOICES))}
+      ${fld("Kamera", chk("live.camera", s.live.camera), "PC bağlı değilken kamerayı Jarvis'e göster (PC bağlıyken PC ekranı gösterilir).")}
+    </fieldset><fieldset><legend>Ses</legend>
+      ${fld("Yanıtları seslendir", chk("voice.speak", s.voice.speak))}
+      ${fld("Dil", sel("voice.lang", s.voice.lang, [["tr-TR", "Türkçe"], ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["de-DE", "Deutsch"]]))}
+    </fieldset><fieldset><legend>PC</legend>
+      <p class="muted">${app.pcConnected() ? "✓ Bağlı: " + esc(s.pc.url) : s.pc.token ? "Kayıtlı: " + esc(s.pc.url) + " (şu an ulaşılamıyor)" : "Eşleşmiş PC yok."}</p>
+      <div class="prov-actions"><button id="set-pair">PC eşleştir / bağlantı</button></div>
+    </fieldset><fieldset><legend>Raspberry Pi (Pi Agent)</legend>
+      ${fld("Adres", txt("pi.url", s.pi.url, "url", "https://raspberrypi.tail1234.ts.net"))}
+      ${fld("Token", txt("pi.token", s.pi.token, "password"))}
+    </fieldset><fieldset><legend>Veriler</legend>
+      <div class="prov-actions"><button id="clr-hist">Sohbet geçmişini sil</button><button id="clr-mem">Hafızayı göster</button></div><div class="test-result" id="mem-out"></div>
+    </fieldset><p class="muted" style="text-align:center">J.A.R.V.I.S. web uygulaması · ${location.protocol === "https:" ? "güvenli bağlantı" : "http"}</p>`;
+    b.innerHTML = html;
+    $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
+    $("#set-pair").onclick = () => { $("#settings").classList.add("hidden"); openPair(); };
+    $("#clr-hist").onclick = () => { memory.clearHistory(); messages.innerHTML = ""; sys("Sohbet geçmişi silindi"); };
+    $("#clr-mem").onclick = () => {
+      const out = $("#mem-out"), f = memory.facts();
+      out.innerHTML = f.length ? f.map((x) => `<div>#${x.id} ${esc(x.text)} <button class="mini" data-forget="${x.id}">sil</button></div>`).join("") : "Hafıza boş.";
+      $$("[data-forget]", out).forEach((bt) => (bt.onclick = () => { memory.remove(+bt.dataset.forget); $("#clr-mem").click(); }));
+    };
+    const providerFor = (i) => { const cfg = collect(b, app.settings).providers[i]; return cfg.kind === "gemini" ? new GeminiProvider(cfg) : new OpenAIProvider(cfg); };
+    $$("[data-test]", b).forEach((btn) => (btn.onclick = async () => {
+      const out = $("#tr-" + btn.dataset.test);
+      out.textContent = "test ediliyor…";
+      const t0 = performance.now();
+      try {
+        const r = await providerFor(+btn.dataset.test).chat([{ role: "user", text: "Sadece 'hazır' yaz." }], { tier: "fast" });
+        out.textContent = `✓ ${r.model || ""} (${Math.round(performance.now() - t0)} ms): ${r.text.slice(0, 60)}`;
+      } catch (e) { out.textContent = "✗ " + (e.message || e); }
+    }));
+    $$("[data-models]", b).forEach((btn) => (btn.onclick = async () => {
+      const out = $("#tr-" + btn.dataset.models);
+      out.textContent = "alınıyor…";
+      try { const m = await providerFor(+btn.dataset.models).listModels(); out.textContent = m.length ? m.join(", ") : "liste boş"; }
+      catch (e) { out.textContent = "✗ " + (e.message || e); }
+    }));
+    $("#settings-save").onclick = () => {
+      const c = collect(b, app.settings);
+      for (const def of DEFAULT_PROVIDERS) { const p = c.providers.find((x) => x.name === def.name); if (p) p.apiKey = String(p.apiKey || "").trim(); }
+      app.saveSettings(c);
+      $("#settings").classList.add("hidden");
+      sys("Ayarlar kaydedildi");
+    };
+  }
+
+  return {
+    handle, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen,
+    setStepBtn, setSpeakBtn, core, state: S,
+    setPartial(t) { sub(t ? "“" + t + "”" : ""); },
+    setVoice(v) { S.voice = v; refreshCore(); },
+  };
+}
+
+export function deviceName() {
+  const ua = navigator.userAgent;
+  if (/iPad|Macintosh.*Mobile|Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return "iPad";
+  if (/iPhone/.test(ua)) return "iPhone";
+  if (/Android/.test(ua)) return "Android";
+  return "Tarayıcı";
+}
+
+/** Projeler: cihazdaki sanal dosya sisteminden gruplar. */
+export async function localProjects() {
+  const all = await fs.list("");
+  const groups = new Map();
+  for (const f of all) {
+    const parts = f.path.split("/");
+    const key = parts.length > 2 && parts[0] === "arduino" ? parts.slice(0, 2).join("/") : parts.length > 1 ? parts[0] : "(kök)";
+    if (!groups.has(key)) groups.set(key, { path: key, name: key.split("/").pop(), files: [], kind: parts[0] === "arduino" ? "arduino" : "dosya" });
+    groups.get(key).files.push({ name: f.path.slice(key === "(kök)" ? 0 : key.length + 1), path: f.path });
+  }
+  for (const g of groups.values()) {
+    const pj = g.files.find((f) => f.name === "project.json");
+    if (pj) { try { Object.assign(g, (({ name, board, description }) => ({ name, board, description }))(JSON.parse(await fs.read(pj.path)))); } catch { /* */ } }
+  }
+  return [...groups.values()];
+}

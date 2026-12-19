@@ -1,106 +1,129 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="tr">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>J.A.R.V.I.S.</title>
-<link rel="stylesheet" href="/static/style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <meta name="theme-color" content="#01050a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Jarvis">
+  <meta name="description" content="J.A.R.V.I.S. — kişisel yapay zekâ asistanı">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <title>J.A.R.V.I.S.</title>
+  <link rel="stylesheet" href="css/hud.css">
 </head>
-<body>
-<div id="app">
-  <header>
-    <div class="reactor" id="reactor" title="Durum">
-      <div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div>
-      <div class="core"></div>
-    </div>
-    <div class="brand">
-      <h1>J.A.R.V.I.S.</h1>
-      <div class="sub"><span id="status-text">Bağlanıyor…</span> · <span id="provider-text">—</span></div>
-    </div>
-    <div class="header-actions">
-      <button class="icon" id="btn-pair" title="iPhone / iPad bağla">📱</button>
-      <button class="icon" id="btn-mute" title="Mikrofonu sustur">🎙️</button>
-      <button class="icon" id="btn-settings" title="Ayarlar">⚙️</button>
-    </div>
-  </header>
+<body data-tab="chat">
+  <div id="bg"><canvas id="fx"></canvas></div>
 
-  <main>
-    <section id="chat">
-      <div id="welcome" class="card hidden">
-        <h2>Hoş geldiniz, efendim.</h2>
-        <p>Başlamak için bir yapay zekâ sağlayıcısı ekleyin. En kolayı ücretsiz <b>Gemini</b> anahtarı:
-          <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a></p>
-        <p>Alternatifler: <b>Abacus.AI RouteLLM</b> anahtarı veya bilgisayarınızda çalışan <b>FreeLLMAPI</b>
-          (http://localhost:3001/v1).</p>
-        <button class="primary" id="btn-open-settings">Ayarları aç</button>
+  <div id="boot">
+    <div>
+      <div class="boot-ring"><svg id="boot-svg" viewBox="0 0 400 400"></svg></div>
+      <div class="boot-title">J.A.R.V.I.S.</div>
+      <div class="boot-log" id="boot-log"></div>
+      <div class="boot-bar"><i id="boot-bar"></i></div>
+    </div>
+  </div>
+
+  <div id="app">
+    <header id="top">
+      <div class="brand"><span class="logo">J.A.R.V.I.S.</span><span class="sub">Just A Rather Very Intelligent System</span></div>
+      <div class="top-mid">
+        <span id="conn" class="chip click" title="Bağlantı">BAĞLANIYOR</span>
+        <span id="brain" class="chip" title="Yapay zekâ"></span>
       </div>
-      <div id="messages"></div>
-    </section>
-    <aside id="side">
-      <h3>Etkinlik</h3>
-      <div id="activity"></div>
-      <h3>Hızlı komutlar</h3>
-      <div id="quick">
-        <button data-q="Ekranımda ne var, kısaca özetle">Ekranı özetle</button>
-        <button data-q="Sistem durumunu söyle">Sistem durumu</button>
-        <button data-q="Arduino Uno ile ultrasonik sensörlü park sensörü projesi yap, devre şemasıyla">Arduino park sensörü</button>
-        <button data-q="Raspberry Pi'nin durumunu kontrol et">Raspberry Pi</button>
-        <button data-q="Çalışma klasörümde Python ile basit bir yılan oyunu yaz ve çalıştır">Python oyunu yaz</button>
-        <button data-q="Spotify'ı aç ve rahatlatıcı müzik çal">Müzik çal</button>
+      <div class="top-right">
+        <span id="clock"></span>
+        <button id="btn-projects" class="icon" title="Projeler">⌬</button>
+        <button id="btn-pair" class="icon" title="Cihaz eşleştir / PC bağlantısı">⇄</button>
+        <button id="btn-settings" class="icon" title="Ayarlar">⚙</button>
       </div>
-    </aside>
-  </main>
+    </header>
 
-  <footer>
-    <div id="attach-preview" class="hidden"></div>
-    <div class="inputbar">
-      <button class="icon big" id="btn-mic" title="Konuş (Ctrl+Alt+J)">🎤</button>
-      <textarea id="input" rows="1" placeholder="Jarvis'e bir şey söyleyin… (Enter gönderir, Shift+Enter yeni satır)"></textarea>
-      <button class="icon big" id="btn-attach" title="Görsel ekle">📎</button>
-      <button class="icon big danger hidden" id="btn-stop" title="Durdur (Ctrl+Alt+X)">■</button>
-      <button class="primary" id="btn-send">Gönder</button>
-      <input type="file" id="file" accept="image/*" hidden>
+    <main id="grid">
+      <aside id="left" class="panel">
+        <section class="hud-box"><h3>SİSTEM</h3><div id="telemetry" class="tele"></div></section>
+        <section class="hud-box"><h3>ÇEKİRDEKLER</h3><div id="providers"></div></section>
+        <section class="hud-box"><h3>MODLAR</h3>
+          <div class="tele">
+            <span class="k">CANLI MOD</span><span></span><span class="v" id="live-tele">KAPALI</span>
+            <span class="k">ADIM ONAYI</span><span></span><span class="v"><button class="mini" id="btn-step">KAPALI</button></span>
+            <span class="k">SES</span><span></span><span class="v"><button class="mini" id="btn-speak">AÇIK</button></span>
+          </div>
+        </section>
+        <section class="hud-box"><h3>HIZLI KOMUT</h3><div id="quick"></div></section>
+      </aside>
+
+      <section id="center">
+        <div id="core-wrap" data-state="idle">
+          <svg id="core" viewBox="0 0 400 400"></svg>
+          <div id="core-label"><div id="status-text">ÇEVRİMİÇİ</div><div id="status-sub"></div></div>
+        </div>
+        <div id="plan" class="hud-box hidden"><h3>GÖREV PLANI</h3><div id="plan-title"></div><ol id="plan-list"></ol></div>
+        <div id="chat">
+          <div id="welcome" class="hidden"></div>
+          <div id="messages"></div>
+        </div>
+        <div id="composer">
+          <div id="attach-preview" class="hidden"></div>
+          <div class="bar">
+            <button id="btn-attach" class="icon" title="Görsel ekle / fotoğraf çek">＋</button>
+            <textarea id="input" rows="1" placeholder="Jarvis'e bir şey söyleyin…" enterkeyhint="send"></textarea>
+            <button id="btn-mic" class="icon" title="Bas-konuş">🎙</button>
+            <button id="btn-live" class="livebtn" title="Canlı Mod: ekranı canlı görür, sizi sürekli dinler">CANLI</button>
+            <button id="btn-stop" class="icon hidden" title="Durdur">■</button>
+            <button id="btn-send" class="send" title="Gönder">➤</button>
+          </div>
+          <div id="hints">CTRL+ALT+J DİNLE · CTRL+ALT+L CANLI MOD · CTRL+ALT+X DURDUR</div>
+          <input type="file" id="file" accept="image/*" multiple hidden>
+        </div>
+      </section>
+
+      <aside id="right" class="panel">
+        <section class="hud-box" id="screen-box">
+          <h3>EKRAN <button id="btn-screen" class="mini">AÇ</button><button id="btn-screen-full" class="mini">⛶</button></h3>
+          <div id="screen-wrap"><img id="screen-img" alt=""><div id="screen-hint">PC ekranı burada canlı görünür.<br>Dokun = tıkla · basılı tut = sağ tık · iki parmak = kaydır</div></div>
+          <div id="screen-keys">
+            <input id="screen-text" placeholder="PC'ye yaz…" enterkeyhint="send">
+            <button data-k="enter">⏎</button><button data-k="backspace">⌫</button><button data-k="esc">ESC</button>
+            <button data-k="alt+tab">ALT+TAB</button><button data-k="win">WIN</button><button data-k="ctrl+c">KOPYALA</button>
+            <button data-k="ctrl+v">YAPIŞTIR</button><button data-k="win+d">MASAÜSTÜ</button>
+          </div>
+        </section>
+        <section class="hud-box grow"><h3>AKTİVİTE</h3><div id="activity"></div></section>
+      </aside>
+    </main>
+
+    <nav id="tabs">
+      <button data-tab="chat" class="on"><span>◉</span>JARVIS</button>
+      <button data-tab="screen"><span>▣</span>EKRAN</button>
+      <button data-tab="system"><span>≋</span>SİSTEM</button>
+      <button data-tab="projects"><span>⌬</span>PROJELER</button>
+    </nav>
+  </div>
+
+  <div id="confirm" class="modal hidden">
+    <div class="hud-box">
+      <h2>⚠ ONAY GEREKİYOR</h2>
+      <div id="confirm-title"></div>
+      <pre id="confirm-detail"></pre>
+      <div class="row"><button id="confirm-no" class="btn danger">Hayır</button><button id="confirm-yes" class="btn primary">Evet, yap</button></div>
     </div>
-  </footer>
-</div>
+  </div>
 
-<div id="confirm" class="modal hidden">
-  <div class="modal-card">
-    <h2>⚠ Onay gerekiyor</h2>
-    <p id="confirm-title"></p>
-    <pre id="confirm-detail"></pre>
-    <div class="row">
-      <button class="danger" id="confirm-no">Reddet</button>
-      <button class="primary" id="confirm-yes">Onayla</button>
+  <div id="pair" class="modal hidden"><div class="hud-box" id="pair-body"></div></div>
+  <div id="projects" class="modal hidden"><div class="hud-box" style="width:min(96vw,900px)" id="projects-body"></div></div>
+
+  <div id="settings" class="drawer hidden">
+    <div class="inner">
+      <header><h2>AYARLAR</h2><button id="settings-close" class="icon">✕</button></header>
+      <div class="body" id="settings-body"></div>
+      <footer><button id="settings-cancel" class="btn">Kapat</button><button id="settings-save" class="btn primary">Kaydet</button></footer>
     </div>
   </div>
-</div>
 
-<div id="pair" class="modal hidden">
-  <div class="modal-card">
-    <h2>📱 iPhone / iPad bağla</h2>
-    <p>Jarvis uygulamasında <b>PC'ye bağlan</b>'a dokunun; bu bilgisayar otomatik görünür.
-       İstendiğinde bu kodu girin:</p>
-    <div id="pair-code" class="pair-code">------</div>
-    <p class="muted">Kod <span id="pair-ttl">5:00</span> içinde yenilenir. Otomatik bulunamazsa adres:
-      <span id="pair-ips"></span></p>
-    <h3>Eşleşmiş cihazlar</h3>
-    <div id="devices"></div>
-    <div class="row"><button id="pair-close">Kapat</button></div>
-  </div>
-</div>
-
-<div id="settings" class="drawer hidden">
-  <div class="drawer-head">
-    <h2>Ayarlar</h2>
-    <button class="icon" id="settings-close">✕</button>
-  </div>
-  <div class="drawer-body" id="settings-body"></div>
-  <div class="drawer-foot">
-    <button class="primary" id="settings-save">Kaydet</button>
-  </div>
-</div>
-
-<script src="/static/app.js"></script>
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>

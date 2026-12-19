@@ -1,0 +1,266 @@
+// Tarayıcıda Canlı Mod (Gemini Live API, WebSocket): sürekli dinleme + sesli yanıt + görüntü.
+// Görüntü kaynağı: PC bağlıysa PC ekranı (PC araçlarıyla telefondan yönetim), değilse isteğe bağlı kamera.
+import { functionDeclarations } from "./llm.js";
+
+const WS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+const FALLBACK = ["gemini-2.5-flash-native-audio-preview-12-2025", "gemini-live-2.5-flash-preview"];
+
+const WORKLET = `class Down extends AudioWorkletProcessor {
+  constructor(o) { super(); this.ratio = sampleRate / 16000; this.acc = []; this.pos = 0; }
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (ch) {
+      for (; this.pos < ch.length; this.pos += this.ratio) this.acc.push(ch[Math.floor(this.pos)]);
+      this.pos -= ch.length;
+      if (this.acc.length >= 1600) {
+        const out = new Int16Array(this.acc.length);
+        let sum = 0;
+        for (let i = 0; i < out.length; i++) { const s = Math.max(-1, Math.min(1, this.acc[i])); out[i] = s * 32767; sum += s * s; }
+        this.port.postMessage({ pcm: out.buffer, level: Math.sqrt(sum / out.length) }, [out.buffer]);
+        this.acc = [];
+      }
+    }
+    return true;
+  }
+}
+registerProcessor("jarvis-down", Down);`;
+
+const b64 = (buf) => { const u = new Uint8Array(buf); let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+
+export class WebLive {
+  /**
+   * @param {object} o  {apiKey, model, voice, tools: [{name,description,parameters,run}], pc: PCBackend|null,
+   *                     camera: bool, systemPrompt, emit(ev)}
+   */
+  constructor(o) { Object.assign(this, o); this.state = "off"; this.handle = null; this.stopping = false; this.sources = []; this.userText = ""; this.botText = ""; }
+  get active() { return this.state !== "off"; }
+  setState(s) { this.state = s; this.emit({ type: "live_state", active: s !== "off", state: s, model: this.usedModel || this.model, where: "device" }); }
+
+  async start() {
+    if (this.active) return;
+    if (!this.apiKey) { this.emit({ type: "error", message: "Canlı Mod için Ayarlar'a Gemini API anahtarı girin." }); return; }
+    this.stopping = false;
+    this.setState("connecting");
+    try {
+      await this.setupAudio();
+      if (!this.pc && this.camera) await this.setupCamera();
+      this.pcTools = new Set();
+      if (this.pc) {
+        try {
+          const r = await this.pc.toolSpecs();
+          this.pcSpecs = r.tools || [];
+          this.pcSpecs.forEach((s) => this.pcTools.add(s.name));
+          if (r.prompt) this.systemPrompt = r.prompt + "\n\n" + (this.extraPrompt || "");
+        } catch { this.pcSpecs = []; }
+      }
+      await this.loop();
+    } catch (e) {
+      this.emit({ type: "error", message: "Canlı Mod: " + (e.message || e) });
+      this.cleanup();
+    }
+  }
+  async stop() { this.stopping = true; try { this.ws?.close(); } catch { /* */ } this.cleanup(); }
+
+  async loop() {
+    const models = [this.model, ...FALLBACK.filter((m) => m !== this.model)];
+    let idx = 0, minimal = false, fails = 0;
+    while (!this.stopping) {
+      const res = await this.session(models[idx], minimal);
+      if (this.stopping) break;
+      if (res === "rejected") {
+        if (!minimal) { minimal = true; continue; }
+        idx++; minimal = false; this.handle = null;
+        if (idx >= models.length) throw new Error("Canlı Mod modeli kabul edilmedi (Ayarlar → Canlı Mod modeli).");
+      } else if (res === "error") {
+        if (++fails > 4) throw new Error("bağlantı kurulamıyor");
+        this.setState("connecting");
+        await new Promise((r) => setTimeout(r, 800 * fails));
+      } else fails = 0;
+    }
+    this.cleanup();
+  }
+
+  toolDecls() {
+    // web_search yerine yerleşik googleSearch; PC bağlıyken pc_task yerine PC'nin delegate_task'ı kullanılır.
+    const skip = new Set(["web_search", "read_url", ...(this.pcTools.size ? ["pc_task"] : [])]);
+    const local = this.tools.filter((t) => !skip.has(t.name) && !this.pcTools.has(t.name));
+    const specs = [...(this.pcSpecs || []), ...local.map(({ name, description, parameters }) => ({ name, description, parameters })),
+      { name: "end_live", description: "Canlı modu kapatır.", parameters: { type: "object", properties: { reason: { type: "string", description: "Sebep" } } } }];
+    return functionDeclarations(specs);
+  }
+
+  session(model, minimal) {
+    return new Promise((resolve) => {
+      const ws = new WebSocket(`${WS}?key=${encodeURIComponent(this.apiKey)}`);
+      this.ws = ws;
+      let ready = false;
+      ws.onopen = () => {
+        const setup = {
+          model: model.startsWith("models/") ? model : "models/" + model,
+          generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: this.voice || "Charon" } } } },
+          systemInstruction: { parts: [{ text: this.systemPrompt }] },
+          tools: minimal ? [{ functionDeclarations: this.toolDecls() }] : [{ googleSearch: {} }, { functionDeclarations: this.toolDecls() }],
+        };
+        if (!minimal) Object.assign(setup, {
+          inputAudioTranscription: {}, outputAudioTranscription: {}, contextWindowCompression: { slidingWindow: {} },
+          sessionResumption: this.handle ? { handle: this.handle } : {},
+          realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 700, prefixPaddingMs: 200 }, activityHandling: "START_OF_ACTIVITY_INTERRUPTS" },
+        });
+        ws.send(JSON.stringify({ setup }));
+      };
+      ws.onmessage = async (m) => {
+        let msg;
+        try { msg = JSON.parse(typeof m.data === "string" ? m.data : await m.data.text()); } catch { return; }
+        if (msg.setupComplete) { ready = true; this.usedModel = model; this.setState("listening"); this.startVideo(); return; }
+        if (msg.serverContent) this.onContent(msg.serverContent);
+        if (msg.toolCall) this.runTools(msg.toolCall.functionCalls || []);
+        if (msg.sessionResumptionUpdate?.resumable && msg.sessionResumptionUpdate.newHandle) this.handle = msg.sessionResumptionUpdate.newHandle;
+        if (msg.goAway) { try { ws.close(); } catch { /* */ } }
+      };
+      ws.onclose = (e) => {
+        this.stopVideo();
+        if (!ready) resolve(e.code === 1006 ? "error" : "rejected");
+        else resolve("closed");
+      };
+      ws.onerror = () => { /* onclose */ };
+    });
+  }
+  send(obj) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(obj)); }
+  sendText(text) { this.send({ realtimeInput: { text } }); this.emit({ type: "user_message", text, source: "live" }); }
+
+  // ------------------------------------------------------------------ ses
+  async setupAudio() {
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    await this.ctx.resume();
+    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    const src = this.ctx.createMediaStreamSource(this.stream);
+    const onChunk = (pcm, level) => {
+      this.emit({ type: "live_level", mic: level * 9000 });
+      if (this.state !== "off" && this.state !== "connecting") this.send({ realtimeInput: { audio: { data: b64(pcm), mimeType: "audio/pcm;rate=16000" } } });
+    };
+    if (this.ctx.audioWorklet) {
+      const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+      await this.ctx.audioWorklet.addModule(url);
+      this.node = new AudioWorkletNode(this.ctx, "jarvis-down");
+      this.node.port.onmessage = (e) => onChunk(e.data.pcm, e.data.level);
+      src.connect(this.node);
+    } else {
+      const sp = this.ctx.createScriptProcessor(4096, 1, 1), ratio = this.ctx.sampleRate / 16000;
+      sp.onaudioprocess = (e) => {
+        const ch = e.inputBuffer.getChannelData(0), n = Math.floor(ch.length / ratio), out = new Int16Array(n);
+        let sum = 0;
+        for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, ch[Math.floor(i * ratio)])); out[i] = s * 32767; sum += s * s; }
+        onChunk(out.buffer, Math.sqrt(sum / n));
+      };
+      src.connect(sp); sp.connect(this.ctx.destination); this.node = sp;
+    }
+    this.playAt = 0;
+  }
+  play(pcmBytes) {
+    const n = pcmBytes.length >> 1, dv = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength);
+    const buf = this.ctx.createBuffer(1, n, 24000), ch = buf.getChannelData(0);
+    let sum = 0;
+    for (let i = 0; i < n; i++) { const v = dv.getInt16(i * 2, true) / 32768; ch[i] = v; sum += v * v; }
+    const s = this.ctx.createBufferSource();
+    s.buffer = buf; s.connect(this.ctx.destination);
+    const t = Math.max(this.ctx.currentTime + 0.03, this.playAt);
+    s.start(t); this.playAt = t + buf.duration;
+    this.sources.push(s);
+    s.onended = () => { this.sources = this.sources.filter((x) => x !== s); if (!this.sources.length && this.state === "speaking") this.setState("listening"); };
+    this.emit({ type: "live_level", out: Math.sqrt(sum / n) * 9000 });
+  }
+  hush() { for (const s of this.sources) { try { s.stop(); } catch { /* */ } } this.sources = []; this.playAt = 0; }
+
+  // ------------------------------------------------------------- görüntü
+  async setupCamera() {
+    this.cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } } });
+    this.video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, srcObject: this.cam });
+    await this.video.play();
+    this.emit({ type: "live_camera", stream: this.cam });
+  }
+  startVideo() {
+    this.stopVideo();
+    if (!this.pc && !this.video) return;
+    const canvas = document.createElement("canvas");
+    let last = "";
+    const tick = async () => {
+      if (this.ws?.readyState !== 1) return;
+      try {
+        let data;
+        if (this.pc) {
+          data = b64(await this.pc.screenshot(1280));
+          const sig = data.length + ":" + data.slice(2000, 2200);
+          if (sig === last && Math.random() > 0.1) return;
+          last = sig;
+          this.emit({ type: "screen", data });
+        } else {
+          const v = this.video, w = 768, h = Math.round((v.videoHeight / v.videoWidth) * w) || 432;
+          canvas.width = w; canvas.height = h;
+          canvas.getContext("2d").drawImage(v, 0, 0, w, h);
+          data = canvas.toDataURL("image/jpeg", 0.6).split(",")[1];
+        }
+        this.send({ realtimeInput: { video: { data, mimeType: "image/jpeg" } } });
+      } catch { /* kare atlandı */ }
+    };
+    this.videoTimer = setInterval(tick, 1000);
+    tick();
+  }
+  stopVideo() { clearInterval(this.videoTimer); this.videoTimer = null; }
+
+  // -------------------------------------------------------------- içerik
+  onContent(sc) {
+    if (sc.interrupted) { this.hush(); this.flushBot(true); this.setState("listening"); }
+    const it = sc.inputTranscription?.text;
+    if (it) { this.userText += it; this.emit({ type: "live_transcript", role: "user", text: it }); }
+    if (sc.modelTurn) {
+      if (this.userText.trim()) this.flushUser();
+      for (const p of sc.modelTurn.parts || []) {
+        if (p.inlineData && String(p.inlineData.mimeType).startsWith("audio/")) { this.play(unb64(p.inlineData.data)); if (this.state !== "acting") this.setState("speaking"); }
+        else if (p.text && !p.thought) { this.botText += p.text; this.emit({ type: "live_transcript", role: "assistant", text: p.text }); }
+      }
+    }
+    const ot = sc.outputTranscription?.text;
+    if (ot) { this.botText += ot; this.emit({ type: "live_transcript", role: "assistant", text: ot }); }
+    if (sc.turnComplete) { if (this.userText.trim()) this.flushUser(); this.flushBot(); }
+  }
+  flushUser() { const t = this.userText.replace(/\s+/g, " ").trim(); this.userText = ""; if (t) this.emit({ type: "user_message", text: t, source: "live" }); }
+  flushBot(cut = false) { const t = this.botText.replace(/\s+/g, " ").trim(); this.botText = ""; if (t) this.emit({ type: "assistant_message", text: t + (cut ? " …" : ""), final: true, provider: "gemini-live", model: this.usedModel }); }
+
+  async runTools(calls) {
+    this.setState("acting");
+    const responses = [];
+    for (const c of calls) {
+      this.emit({ type: "tool_start", id: c.id, name: c.name, args: c.args || {} });
+      const t0 = performance.now();
+      let text = "", ok = true;
+      try {
+        if (c.name === "end_live") { text = "Kapanıyor."; setTimeout(() => this.stop(), 3500); }
+        else if (this.pcTools.has(c.name)) { const r = await this.pc.callTool(c.name, c.args || {}); text = r.text; ok = r.ok !== false; }
+        else {
+          const tool = this.tools.find((t) => t.name === c.name);
+          if (!tool) throw new Error("araç yok: " + c.name);
+          const reason = tool.confirm?.(c.args || {});
+          if (reason && !(await this.confirm?.(`${c.name}: ${reason}`, JSON.stringify(c.args, null, 1)))) throw new Error("Kullanıcı bu işlemi ONAYLAMADI.");
+          const r = await tool.run(c.args || {}, this.toolCtx);
+          text = typeof r === "string" ? r : r?.text || "";
+          if (r?.images?.[0]) this.send({ realtimeInput: { video: { data: r.images[0].data, mimeType: r.images[0].mime || "image/jpeg" } } });
+        }
+      } catch (e) { text = "HATA: " + (e.message || e); ok = false; }
+      this.emit({ type: "tool_end", id: c.id, name: c.name, ok, result: String(text).slice(0, 400), elapsed: +((performance.now() - t0) / 1000).toFixed(2) });
+      responses.push({ id: c.id, name: c.name, response: ok ? { result: String(text).slice(0, 9000) } : { error: String(text).slice(0, 3000) } });
+    }
+    this.send({ toolResponse: { functionResponses: responses } });
+    if (this.state === "acting") this.setState("listening");
+  }
+
+  cleanup() {
+    this.stopVideo(); this.hush();
+    try { this.node?.disconnect(); } catch { /* */ }
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.cam?.getTracks().forEach((t) => t.stop());
+    try { this.ctx?.close(); } catch { /* */ }
+    this.ctx = this.stream = this.cam = this.video = this.node = null;
+    if (this.state !== "off") this.setState("off");
+  }
+}

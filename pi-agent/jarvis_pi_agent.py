@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -114,13 +115,28 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write("[pi-agent] " + fmt % args + "\n")
 
     def _auth(self) -> bool:
-        if not TOKEN:
-            return True
-        return self.headers.get("Authorization", "") == f"Bearer {TOKEN}"
+        return bool(TOKEN) and secrets.compare_digest(
+            self.headers.get("Authorization", ""), f"Bearer {TOKEN}")
+
+    def _cors(self):
+        # Jarvis web uygulaması (iPhone/iPad) başka bir kökenden token ile erişir.
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Max-Age", "3600")
+        if self.headers.get("Access-Control-Request-Private-Network"):
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _send(self, code: int, body, ctype: str = "application/json"):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
         self.send_response(code)
+        self._cors()
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -207,13 +223,15 @@ def main():
     ap = argparse.ArgumentParser(description="Jarvis Pi Agent")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8770)
-    ap.add_argument("--token", default=TOKEN, help="Bearer token (önerilir)")
+    ap.add_argument("--token", default=TOKEN, help="Bearer token (verilmezse üretilir)")
     args = ap.parse_args()
     TOKEN = args.token
+    if not TOKEN:  # token'sız ajan ağdaki herkese (ve web sitelerine) kabuk açardı
+        TOKEN = secrets.token_urlsafe(24)
+        print(f"Token verilmedi; bu oturum için üretildi: {TOKEN}", flush=True)
     zc = advertise(args.port)
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f"Jarvis Pi Agent {VERSION} http://{args.host}:{args.port} "
-          f"(token {'açık' if TOKEN else 'KAPALI'})", flush=True)
+    print(f"Jarvis Pi Agent {VERSION} http://{args.host}:{args.port} (token açık)", flush=True)
     try:
         srv.serve_forever()
     finally:

@@ -1,0 +1,34 @@
+# iPhone/iPad uygulamasını (PWA) GitHub Pages'te yayınlar.
+# Gerekli: depo Settings → Pages → Source: "GitHub Actions".
+# Not: Ücretsiz planda Pages yalnızca herkese açık depolarda çalışır (özel depo için GitHub Pro/Team gerekir).
+name: PWA (GitHub Pages)
+
+on:
+  push:
+    branches: [main, master]
+    paths: ["desktop/jarvis/ui/static/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: desktop/jarvis/ui/static
+      - id: deployment
+        uses: actions/deploy-pages@v4

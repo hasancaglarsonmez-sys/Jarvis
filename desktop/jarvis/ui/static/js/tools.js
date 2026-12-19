@@ -1,0 +1,196 @@
+// Cihaz üzerinde (PC olmadan) çalışan araçlar.
+import * as circuit from "./circuit.js";
+import { fs, memory } from "./store.js";
+
+const S = (props, required = []) => ({ type: "object", properties: props, ...(required.length ? { required } : {}) });
+const P = (type, description, extra = {}) => ({ type, description, ...extra });
+
+const WMO = { 0: "açık", 1: "çoğunlukla açık", 2: "parçalı bulutlu", 3: "kapalı", 45: "sisli", 48: "kırağılı sis", 51: "hafif çisenti", 53: "çisenti", 55: "yoğun çisenti",
+  61: "hafif yağmurlu", 63: "yağmurlu", 65: "şiddetli yağmur", 66: "dondurucu yağmur", 71: "hafif kar", 73: "karlı", 75: "yoğun kar", 77: "kar taneleri",
+  80: "sağanak", 81: "kuvvetli sağanak", 82: "şiddetli sağanak", 85: "kar sağanağı", 86: "yoğun kar sağanağı", 95: "gök gürültülü fırtına", 96: "dolu ile fırtına", 99: "şiddetli dolu" };
+
+async function piFetch(ctx, path, { method = "GET", body, binary = false, timeout = 130000 } = {}) {
+  let base = (ctx.settings.pi.url || "").trim();
+  if (!base) throw new Error("Raspberry Pi bağlı değil. Ayarlar → Raspberry Pi bölümüne Pi Agent adresini (ör. http://raspberrypi.local:8770) ve token'ı girin. Kurulum: pi-agent/install.sh");
+  if (!/^https?:/.test(base)) base = "http://" + base;
+  base = base.replace(/\/$/, "");
+  if (location.protocol === "https:" && base.startsWith("http:")) {
+    throw new Error("Bu uygulama HTTPS üzerinden açık; tarayıcı HTTP Pi adresine erişimi engeller. Pi'de 'tailscale serve' ile HTTPS adres kullanın ya da PC'ye bağlanıp PC üzerinden yönetin.");
+  }
+  const ctrl = new AbortController(); const tm = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const r = await fetch(base + path, { method, signal: ctrl.signal, headers: { ...(ctx.settings.pi.token ? { Authorization: "Bearer " + ctx.settings.pi.token } : {}), ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    if (r.status === 401) throw new Error("Pi Agent token'ı hatalı");
+    if (!r.ok) throw new Error(`Pi Agent HTTP ${r.status}: ${(await r.text()).slice(0, 300)}`);
+    return binary ? new Uint8Array(await r.arrayBuffer()) : r.json();
+  } finally { clearTimeout(tm); }
+}
+const shellText = (j) => [`çıkış kodu: ${j.code ?? 0}`, j.stdout ? "--- stdout ---\n" + j.stdout : "", j.stderr ? "--- stderr ---\n" + j.stderr : ""].filter(Boolean).join("\n");
+const b64 = (bytes) => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
+const DANGER = /\b(rm\s+-[rf]|mkfs|dd\s+if=|shutdown|reboot|poweroff|halt|chmod\s+-R|chown\s+-R|apt(-get)?\s+(remove|purge)|passwd|userdel)\b/i;
+
+export function runJavaScript(code, timeoutMs = 8000) {
+  const src = `self.onmessage = async (e) => {
+    const logs = [];
+    const fmt = (a) => a.map((x) => { if (typeof x === "string") return x; try { return JSON.stringify(x); } catch { return String(x); } }).join(" ");
+    self.console = { log: (...a) => logs.push(fmt(a)), info: (...a) => logs.push(fmt(a)), debug: (...a) => logs.push(fmt(a)),
+      warn: (...a) => logs.push("UYARI: " + fmt(a)), error: (...a) => logs.push("HATA: " + fmt(a)) };
+    try { let r = (0, eval)(e.data); if (r && typeof r.then === "function") r = await r;
+      postMessage({ logs, result: r === undefined ? null : fmt([r]) }); }
+    catch (err) { postMessage({ logs, error: String((err && err.stack) || err) }); }
+  };`;
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+    const w = new Worker(url);
+    const t0 = performance.now();
+    const done = (text) => { w.terminate(); URL.revokeObjectURL(url); resolve(text); };
+    const tm = setTimeout(() => done(`HATA: zaman aşımı (${timeoutMs / 1000} sn) — sonsuz döngü olabilir.`), timeoutMs);
+    w.onmessage = (e) => {
+      clearTimeout(tm);
+      const { logs, result, error } = e.data;
+      let out = logs.join("\n");
+      if (result != null) out += (out ? "\n" : "") + "=> " + result;
+      if (error) out += (out ? "\n" : "") + "HATA: " + error;
+      done((out || "(çıktı yok)") + `\n(${Math.round(performance.now() - t0)} ms)`);
+    };
+    w.onerror = (e) => { clearTimeout(tm); done("HATA: " + e.message); };
+    w.postMessage(code);
+  });
+}
+
+export function buildTools() {
+  const T = [];
+  const add = (name, description, parameters, run, opts = {}) => T.push({ name, description, parameters, run, ...opts });
+
+  add("current_time", "Şu anki tarih ve saati verir.", S({}), () => new Date().toLocaleString("tr-TR", { dateStyle: "full", timeStyle: "short" }));
+
+  add("web_search", "İnternette güncel bilgi arar (Google Arama ile) ve kaynaklı özet döndürür. Haber, fiyat, dokümantasyon, datasheet için kullan.",
+    S({ query: P("string", "Arama sorgusu / soru") }, ["query"]), async (a, ctx) => {
+      const g = ctx.router.gemini;
+      if (!g) return "Web araması için Gemini anahtarı gerekli (Ayarlar).";
+      return g.grounded(`Şu konuda internette ara ve Türkçe, kısa, maddeli ve kaynaklı bir özet ver: ${a.query}`, { signal: ctx.signal });
+    });
+
+  add("read_url", "Bir web sayfasını okur; özetler veya sayfayla ilgili soruyu yanıtlar.",
+    S({ url: P("string", "Sayfa adresi"), question: P("string", "Sayfada ne aranıyor (isteğe bağlı)") }, ["url"]), async (a, ctx) => {
+      const g = ctx.router.gemini;
+      if (!g) return "Sayfa okumak için Gemini anahtarı gerekli (Ayarlar).";
+      return g.grounded(`Bu sayfayı oku: ${a.url}\n${a.question ? "Soru: " + a.question : "Önemli içeriği Türkçe özetle."}`, { tool: "url_context", signal: ctx.signal });
+    });
+
+  add("weather", "Bir şehrin güncel hava durumu ve 3 günlük tahmini (şehir boşsa konum kullanılır).",
+    S({ city: P("string", "Şehir adı") }), async (a) => {
+      let lat, lon, place = a.city;
+      if (a.city) {
+        const g = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(a.city)}&count=1&language=tr`)).json();
+        const r = g.results?.[0];
+        if (!r) return `"${a.city}" bulunamadı.`;
+        ({ latitude: lat, longitude: lon } = r); place = `${r.name}${r.admin1 ? ", " + r.admin1 : ""}`;
+      } else {
+        const pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 8000 }));
+        lat = pos.coords.latitude; lon = pos.coords.longitude; place = "Bulunduğunuz konum";
+      }
+      const w = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max&timezone=auto&forecast_days=3`)).json();
+      const c = w.current;
+      const lines = [`${place}: ${c.temperature_2m}°C (hissedilen ${c.apparent_temperature}°C), ${WMO[c.weather_code] || ""}, nem %${c.relative_humidity_2m}, rüzgâr ${c.wind_speed_10m} km/s`];
+      w.daily.time.forEach((d, i) => lines.push(`${d}: ${w.daily.temperature_2m_min[i]}…${w.daily.temperature_2m_max[i]}°C, ${WMO[w.daily.weather_code[i]] || ""}, yağış olasılığı %${w.daily.precipitation_probability_max?.[i] ?? "?"}`));
+      return lines.join("\n");
+    });
+
+  add("run_javascript", "JavaScript kodunu cihazda güvenli bir sanal alanda çalıştırır (hesaplama, algoritma, veri dönüştürme, kod testi). console.log çıktısı ve son ifadenin değeri döner. DOM ve ağ erişimi yok.",
+    S({ code: P("string", "Çalıştırılacak JavaScript kodu") }, ["code"]), (a) => runJavaScript(a.code));
+
+  add("remember", "Kullanıcı hakkında kalıcı bir bilgiyi hafızaya kaydeder.", S({ fact: P("string", "Hatırlanacak bilgi (tek cümle)") }, ["fact"]),
+    (a) => `Kaydedildi (#${memory.add(a.fact)}).`);
+  add("recall", "Hafızada bilgi arar.", S({ query: P("string", "Konu") }), (a) => memory.search(a.query).map((f) => `#${f.id}: ${f.text}`).join("\n") || "Kayıtlı bilgi yok.");
+  add("forget", "Hafızadan bir bilgiyi siler.", S({ id: P("integer", "Bilgi numarası") }, ["id"]), (a) => (memory.remove(a.id) ? "Silindi." : "Bulunamadı."));
+
+  add("save_file", "Projeler klasörüne metin dosyası yazar (kod, not, rapor). Kullanıcı Projeler ekranından görüp indirebilir.",
+    S({ path: P("string", "Göreli yol, ör. python/oyun.py"), content: P("string", "Dosya içeriği") }, ["path", "content"]), async (a, ctx) => {
+      await fs.write(a.path, a.content); ctx.emit({ type: "files_changed" });
+      return `Yazıldı: ${a.path} (${a.content.length} karakter)`;
+    });
+  add("read_file", "Projeler klasöründen dosya okur.", S({ path: P("string", "Göreli yol") }, ["path"]), async (a) => {
+    const c = await fs.read(a.path); return c == null ? "Dosya yok." : c.slice(0, 14000);
+  });
+  add("list_files", "Projeler klasöründeki dosyaları listeler.", S({ path: P("string", "Klasör (boş = hepsi)") }), async (a) => {
+    const l = await fs.list(a.path || ""); return l.length ? l.map((f) => `📄 ${f.path} (${f.content.length} krk)`).join("\n") : "(boş)";
+  });
+
+  const comp = S({ id: P("string", "Parça kimliği, ör. led1"), type: P("string", "Wokwi parça tipi: wokwi-led, wokwi-resistor, wokwi-pushbutton, wokwi-servo, wokwi-hc-sr04, wokwi-dht22, wokwi-lcd1602, board-ssd1306, wokwi-buzzer, wokwi-potentiometer, wokwi-relay-module, wokwi-neopixel…"),
+    label: P("string", "Görünen ad"), attrs: P("object", "Wokwi özellikleri, ör. {\"color\":\"red\"} veya {\"value\":\"220\"}"), value: P("string", "Değer (direnç için ohm)") }, ["id", "type"]);
+  const conn = S({ from: P("string", "Uç, ör. uno:13 veya led1:A"), to: P("string", "Uç, ör. r1:1 veya uno:GND.1"), color: P("string", "Kablo rengi (isteğe bağlı)") }, ["from", "to"]);
+  add("arduino_project", "Eksiksiz bir Arduino/ESP32/Pico projesi oluşturur: .ino kodu, Wokwi diagram.json (simülasyon), SVG bağlantı şeması, malzeme listesi ve README. Bağlantılarda kart için 'uno', 'nano', 'mega' veya 'mcu' kullan.",
+    S({ name: P("string", "Proje adı"), board: P("string", "Kart", { enum: Object.keys(circuit.BOARDS) }), code: P("string", "Tam .ino kaynak kodu (yorumlu)"),
+      description: P("string", "Kısa açıklama"), components: P("array", "Parçalar", { items: comp }), connections: P("array", "Kablolar", { items: conn }),
+      libraries: P("array", "Gerekli kütüphaneler", { items: P("string", "Kütüphane adı") }), notes: P("string", "Güvenlik ve montaj notları"),
+      extra_bom: P("array", "Ek malzemeler", { items: S({ part: P("string", "Parça"), qty: P("integer", "Adet"), note: P("string", "Not") }) }) },
+    ["name", "board", "code", "components", "connections"]), async (a, ctx) => {
+      const arr = (v) => (Array.isArray(v) ? v : typeof v === "string" ? (() => { try { return JSON.parse(v); } catch { return []; } })() : []);
+      const comps = arr(a.components), conns = arr(a.connections), libs = arr(a.libraries).map(String), extra = arr(a.extra_bom);
+      const safe = circuit.safeName(a.name), dir = `arduino/${safe}`;
+      const svg = circuit.svg(a.board, comps, conns, a.name);
+      const files = {
+        [`${safe}.ino`]: a.code, "diagram.json": JSON.stringify(circuit.wokwiDiagram(a.board, comps, conns), null, 2),
+        "wokwi.toml": circuit.wokwiToml(safe, a.board), "libraries.txt": libs.join("\n") + "\n", "wiring.svg": svg,
+        "README.md": circuit.readme({ name: a.name, board: a.board, description: a.description || "", components: comps, connections: conns, libraries: libs, notes: a.notes || "", extra }),
+        "project.json": JSON.stringify({ name: a.name, board: a.board, description: a.description || "", created: new Date().toISOString() }),
+      };
+      for (const [n, c] of Object.entries(files)) await fs.write(`${dir}/${n}`, c);
+      ctx.emit({ type: "files_changed" });
+      ctx.emit({ type: "artifact", kind: "svg", title: a.name, svg, project: dir });
+      const b = circuit.bom(a.board, comps, extra).map((i) => `- ${i.qty}× ${i.part}`).join("\n");
+      return `Proje oluşturuldu: ${dir}/\nDosyalar: ${Object.keys(files).join(", ")}\nMalzemeler:\n${b}\nBağlantı şeması kullanıcıya gösterildi. PC bağlıysa pc_task ile derleyip karta yükleyebilirsin; değilse wokwi.com'da simüle edilebilir.`;
+    });
+
+  add("open_url", "Bir adresi yeni sekmede/ilgili uygulamada açar (https://, maps:, tel:, mailto:).", S({ url: P("string", "Adres") }, ["url"]), (a) => {
+    const u = /^[a-z]+:/i.test(a.url) ? a.url : "https://" + a.url;
+    window.open(u, "_blank"); return "Açıldı: " + u;
+  });
+
+  add("show_plan", "Çok adımlı bir görevin adımlarını kullanıcıya canlı kontrol listesi olarak gösterir.", S({ steps: P("array", "Adımlar", { items: P("string", "Adım") }), title: P("string", "Başlık") }, ["steps"]), (a, ctx) => {
+    const steps = (a.steps || []).map(String).filter(Boolean).slice(0, 20).map((text, i) => ({ text, status: i ? "pending" : "active" }));
+    ctx.state.plan = { title: a.title || "", steps };
+    ctx.emit({ type: "plan", ...ctx.state.plan });
+    return `Plan gösterildi (${steps.length} adım). 1. adımla başla; bitince update_plan çağır.`;
+  });
+  add("update_plan", "Plan adımının durumunu günceller (index 1'den başlar).", S({ index: P("integer", "Adım no"), status: P("string", "Durum", { enum: ["active", "done", "failed", "skipped"] }), note: P("string", "Not") }, ["index"]), (a, ctx) => {
+    const plan = ctx.state.plan; if (!plan) return "Önce show_plan çağır.";
+    const i = Number(a.index) - 1, st = plan.steps[i]; if (!st) return "Geçersiz adım.";
+    st.status = a.status || "done"; if (a.note) st.note = a.note;
+    if (["done", "skipped"].includes(st.status) && plan.steps[i + 1]?.status === "pending") plan.steps[i + 1].status = "active";
+    ctx.emit({ type: "plan", ...plan });
+    return `Adım ${a.index}: ${st.status}.`;
+  });
+
+  add("set_reminder", "Uygulama açıkken belirtilen dakika sonra sesli + bildirimli hatırlatma kurar.", S({ text: P("string", "Hatırlatma"), minutes: P("number", "Kaç dakika sonra") }, ["text", "minutes"]), async (a, ctx) => {
+    if (window.Notification && Notification.permission === "default") { try { await Notification.requestPermission(); } catch { /* */ } }
+    const ms = Math.max(5, Number(a.minutes) * 60) * 1000;
+    setTimeout(() => ctx.emit({ type: "reminder", text: a.text }), ms);
+    return `Hatırlatma kuruldu: ${Math.round(ms / 60000)} dk sonra. (Not: iPhone'da uygulama tamamen kapanırsa çalmaz; PC bağlıysa PC'ye kurdurmak daha güvenilir.)`;
+  });
+
+  // ---------------------------------------------------------- Raspberry Pi
+  add("pi_status", "Raspberry Pi durumu (model, sıcaklık, bellek, IP).", S({}), async (_, ctx) => JSON.stringify(await piFetch(ctx, "/info", { timeout: 15000 })));
+  add("pi_run", "Raspberry Pi'de bash komutu çalıştırır.", S({ command: P("string", "Bash komutu"), timeout: P("integer", "Saniye") }, ["command"]),
+    async (a, ctx) => shellText(await piFetch(ctx, "/run", { method: "POST", body: { cmd: a.command, timeout: a.timeout || 120 } })),
+    { confirm: (a) => (DANGER.test(a.command || "") ? "Pi'de tehlikeli olabilecek komut" : null) });
+  add("pi_python", "Raspberry Pi'de Python kodu çalıştırır (gpiozero, sensörler). background=true sürekli çalıştırır.", S({ code: P("string", "Python kodu"), background: P("boolean", "Arka planda sürekli") }, ["code"]),
+    async (a, ctx) => shellText(await piFetch(ctx, "/python", { method: "POST", body: { code: a.code, background: !!a.background } })));
+  add("pi_gpio", "Raspberry Pi GPIO (BCM). write: 0/1, pwm: 0..1, servo: -1..1, read.", S({ pin: P("integer", "BCM pin"), action: P("string", "İşlem", { enum: ["write", "pwm", "servo", "read"] }), value: P("number", "Değer") }, ["pin", "action"]),
+    async (a, ctx) => JSON.stringify(a.action === "read" ? await piFetch(ctx, `/gpio/${a.pin}`, { timeout: 15000 }) : await piFetch(ctx, "/gpio", { method: "POST", body: { pin: a.pin, action: a.action, value: a.value ?? 1 }, timeout: 15000 })));
+  add("pi_write_file", "Raspberry Pi'ye dosya yazar.", S({ path: P("string", "Yol, ör. ~/proje/main.py"), content: P("string", "İçerik") }, ["path", "content"]),
+    async (a, ctx) => JSON.stringify(await piFetch(ctx, "/file", { method: "POST", body: { path: a.path, content: a.content } })));
+  add("pi_camera", "Raspberry Pi kamerasından fotoğraf çeker ve görür.", S({}), async (_, ctx) => {
+    const bytes = await piFetch(ctx, "/camera.jpg?w=1024&h=576", { binary: true, timeout: 30000 });
+    return { text: "Kamera görüntüsü ekte.", images: [{ data: b64(bytes), mime: "image/jpeg" }] };
+  });
+
+  // ---------------------------------------------------------------- PC
+  add("pc_task", "Bilgisayardaki Jarvis'e görev gönderir ve sonucunu bekler: PC kontrolü (uygulama açma, tıklama, yazma), kod yazıp çalıştırma, Arduino derleme/karta yükleme, dosya işlemleri. Görevi açık ve eksiksiz yaz.",
+    S({ task: P("string", "PC'de yapılacak görev") }, ["task"]), async (a, ctx) => {
+      if (!ctx.pc) return "PC bağlı değil. PC'de Jarvis'i açın ve bu cihazı eşleştirin (⇄ düğmesi).";
+      return ctx.pc.task(a.task);
+    });
+  return T;
+}

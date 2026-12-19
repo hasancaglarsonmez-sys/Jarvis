@@ -300,6 +300,14 @@ class LiveSession:
             await core.bus.emit("live_state", **self.status())
 
     # ------------------------------------------------------------ kurulum
+    def tool_specs(self, remote: bool = False) -> list[ToolSpec]:
+        """Canlı Mod araçları; remote=True: telefondaki Canlı Mod için (end_live orada)."""
+        specs = self._tool_specs()
+        return [s for s in specs if s.name != "end_live"] if remote else specs
+
+    def system_prompt(self) -> str:
+        return self._system_prompt()
+
     def _tool_specs(self) -> list[ToolSpec]:
         specs = [s for s in self.core.registry.specs(LIVE_CATEGORIES) if s.name != "load_tools"]
         specs.append(ToolSpec(
@@ -378,7 +386,8 @@ class LiveSession:
             self._frame_now.set()
             tasks = [asyncio.create_task(self._mic_loop()),
                      asyncio.create_task(self._screen_loop()),
-                     asyncio.create_task(self._recv_loop(ws))]
+                     asyncio.create_task(self._recv_loop(ws)),
+                     asyncio.create_task(self._level_loop())]
             done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for t in pending:
                 t.cancel()
@@ -403,6 +412,20 @@ class LiveSession:
             log.debug("live gönderim hatası: %s", e)
 
     # ------------------------------------------------------------ gönderim
+    async def _level_loop(self):
+        """HUD reaktörü ses seviyesiyle atsın diye (~8/sn)."""
+        last = (-1, -1)
+        while True:
+            await asyncio.sleep(0.12)
+            lv = (round(self.mic.level) if self.mic else 0,
+                  round(self.speaker.level) if self.speaker else 0)
+            if lv != last and (max(lv) > 120 or max(last) > 120):
+                last = lv
+                try:
+                    await self.core.bus.emit("live_level", mic=lv[0], out=lv[1])
+                except Exception:
+                    pass
+
     async def _mic_loop(self):
         cfg = self.core.cfg.live
         assert self.mic is not None

@@ -1,0 +1,330 @@
+// Tarayıcı içi LLM istemcileri: Gemini (REST) + OpenAI uyumlu (Abacus RouteLLM, FreeLLMAPI, OpenRouter)
+// Mesaj biçimi: {role, text, images:[{data(b64), mime}], toolCalls:[{id,name,args,providerId}],
+//               toolCallId, toolName, toolProviderId, geminiParts}
+
+export class LLMError extends Error {
+  constructor(message, { status = 0, toolsUnsupported = false, provider = "" } = {}) {
+    super(message); this.status = status; this.toolsUnsupported = toolsUnsupported; this.provider = provider;
+  }
+}
+const uid = () => "call_" + Math.random().toString(36).slice(2, 12);
+
+export async function* sse(resp) {
+  const reader = resp.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).replace(/\r$/, "");
+      buf = buf.slice(i + 1);
+      if (line.startsWith("data:")) yield line.slice(5).trim();
+    }
+  }
+  if (buf.startsWith("data:")) yield buf.slice(5).trim();
+}
+
+// --------------------------------------------------- metin tabanlı araç çağrısı
+export const promptTools = {
+  instructions(tools) {
+    return ["", "## ARAÇ KULLANIMI",
+      "Bir araç çağırmak için yanıtına TAM OLARAK şu biçimde blok ekle:",
+      '<tool_call>{"name": "arac_adi", "arguments": {"param": "deger"}}</tool_call>',
+      "Araç sonuçları sana 'TOOL_RESULT' olarak gelir. Araç gerekmezse normal cevap ver.", "Mevcut araçlar:",
+      ...tools.map((t) => JSON.stringify({ name: t.name, description: t.description, parameters: t.parameters }))].join("\n");
+  },
+  parse(text) {
+    const calls = [];
+    const visible = String(text).replace(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g, (_, body) => {
+      try {
+        const o = JSON.parse(body.replace(/^```(?:json)?|```$/g, ""));
+        if (o && o.name) calls.push({ id: uid(), name: o.name, args: o.arguments || o.args || {} });
+      } catch { /* bozuk blok */ }
+      return "";
+    }).trim();
+    return [visible, calls];
+  },
+  flatten(messages) {
+    return messages.map((m) => {
+      if (m.role === "assistant" && m.toolCalls?.length) {
+        const blocks = m.toolCalls.map((c) => `<tool_call>${JSON.stringify({ name: c.name, arguments: c.args })}</tool_call>`).join("\n");
+        return { role: "assistant", text: ((m.text || "") + "\n" + blocks).trim() };
+      }
+      if (m.role === "tool") return { role: "user", text: `TOOL_RESULT (${m.toolName}):\n${m.text}`, images: m.images };
+      return m;
+    });
+  },
+};
+
+// ------------------------------------------------------------------- Gemini
+const SCHEMA_KEYS = new Set(["description", "enum", "properties", "required", "items", "nullable", "minimum", "maximum", "minItems", "maxItems", "format"]);
+export function geminiSchema(s) {
+  if (!s || typeof s !== "object") return s;
+  const out = {};
+  for (const [k, v] of Object.entries(s)) {
+    if (!SCHEMA_KEYS.has(k)) continue;
+    if (k === "properties") out.properties = Object.fromEntries(Object.entries(v).map(([pk, pv]) => [pk, geminiSchema(pv)]));
+    else if (k === "items") out.items = geminiSchema(v);
+    else if (k === "enum") out.enum = v.map(String);
+    else out[k] = v;
+  }
+  let type = Array.isArray(s.type) ? (s.type.find((t) => t !== "null") || "string") : s.type;
+  if (!type) type = out.properties ? "object" : "string";
+  if (type === "object" && !Object.keys(out.properties || {}).length) {
+    return { type: "STRING", description: ((s.description || "") + " (JSON metni)").trim() };
+  }
+  out.type = String(type).toUpperCase();
+  if (out.required && out.properties) {
+    out.required = out.required.filter((r) => r in out.properties);
+    if (!out.required.length) delete out.required;
+  }
+  return out;
+}
+export function functionDeclarations(tools) {
+  return tools.map((t) => {
+    const d = { name: t.name, description: t.description };
+    const p = geminiSchema(t.parameters);
+    if (p.type === "OBJECT" && Object.keys(p.properties || {}).length) d.parameters = p;
+    return d;
+  });
+}
+
+export class GeminiProvider {
+  constructor(cfg) { this.cfg = cfg; this.name = cfg.name; this.promptTools = false; }
+  get configured() { return !!this.cfg.apiKey; }
+  get base() { return (this.cfg.baseURL || "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, ""); }
+
+  contents(messages, native, model) {
+    const msgs = native ? messages : promptTools.flatten(messages);
+    const system = [], out = [];
+    const needsSig = !/^gemini-(1|2)/.test(model);
+    const push = (role, parts) => {
+      if (!parts.length) return;
+      const last = out[out.length - 1];
+      if (last && last.role === role) last.parts.push(...parts); else out.push({ role, parts: [...parts] });
+    };
+    const img = (i) => ({ inlineData: { mimeType: i.mime || "image/jpeg", data: i.data } });
+    for (const m of msgs) {
+      if (m.role === "system") { system.push(m.text); continue; }
+      if (m.role === "user") {
+        const parts = [];
+        if (m.text) parts.push({ text: m.text });
+        (m.images || []).forEach((i) => parts.push(img(i)));
+        push("user", parts.length ? parts : [{ text: "." }]);
+      } else if (m.role === "assistant") {
+        if (native && m.geminiParts?.length) { push("model", m.geminiParts); continue; }
+        const parts = [];
+        if (m.text) parts.push({ text: m.text });
+        if (native) (m.toolCalls || []).forEach((c, i) => {
+          const part = { functionCall: { name: c.name, args: c.args || {}, ...(c.providerId ? { id: c.providerId } : {}) } };
+          if (needsSig && i === 0) part.thoughtSignature = "skip_thought_signature_validator";
+          parts.push(part);
+        });
+        push("model", parts.length ? parts : [{ text: "." }]);
+      } else if (m.role === "tool") {
+        let resp;
+        try { const j = JSON.parse(m.text); resp = j && typeof j === "object" && !Array.isArray(j) ? j : { result: j }; } catch { resp = { result: m.text }; }
+        const parts = [{ functionResponse: { name: m.toolName || "tool", response: resp, ...(m.toolProviderId ? { id: m.toolProviderId } : {}) } }];
+        (m.images || []).forEach((i) => parts.push(img(i)));
+        push("user", parts);
+      }
+    }
+    return [out, system.join("\n\n")];
+  }
+
+  async chat(messages, { tools = [], tier = "fast", onText, signal } = {}) {
+    if (!this.configured) throw new LLMError(`${this.name}: API anahtarı yok`, { provider: this.name });
+    const model = tier === "smart" ? this.cfg.smart : this.cfg.fast;
+    const native = tools.length > 0 && !this.promptTools;
+    let [contents, system] = this.contents(messages, native, model);
+    if (tools.length && !native) system += "\n" + promptTools.instructions(tools);
+    const body = { contents, safetySettings: ["HARASSMENT", "HATE_SPEECH", "SEXUALLY_EXPLICIT", "DANGEROUS_CONTENT"].map((c) => ({ category: "HARM_CATEGORY_" + c, threshold: "BLOCK_ONLY_HIGH" })) };
+    if (system) body.systemInstruction = { parts: [{ text: system }] };
+    if (native) body.tools = [{ functionDeclarations: functionDeclarations(tools) }];
+    const stream = !!onText;
+    const url = `${this.base}/models/${model}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}`;
+    const resp = await fetch(url, { method: "POST", signal, headers: { "Content-Type": "application/json", "x-goog-api-key": this.cfg.apiKey }, body: JSON.stringify(body) });
+    if (!resp.ok) {
+      const t = await resp.text();
+      throw new LLMError(`${this.name} HTTP ${resp.status}: ${t.slice(0, 400)}`, { status: resp.status, provider: this.name });
+    }
+    const chunks = [];
+    if (stream) {
+      for await (const ev of sse(resp)) {
+        let j; try { j = JSON.parse(ev); } catch { continue; }
+        chunks.push(j);
+        if (native) for (const p of j.candidates?.[0]?.content?.parts || []) if (p.text && !p.thought) onText(p.text);
+      }
+    } else chunks.push(await resp.json());
+    return this.parse(chunks, model, native, native ? null : onText);
+  }
+
+  parse(chunks, model, native, onText) {
+    const parts = [];
+    for (const c of chunks) for (const p of c.candidates?.[0]?.content?.parts || []) {
+      const last = parts[parts.length - 1];
+      if (p.text != null && !p.thought && !p.thoughtSignature && last && last.text != null && !last.thought && !last.thoughtSignature) last.text += p.text;
+      else parts.push({ ...p });
+    }
+    let text = "", calls = [];
+    for (const p of parts) {
+      if (p.thought) continue;
+      if (p.text) text += p.text;
+      if (p.functionCall) calls.push({ id: uid(), name: p.functionCall.name, args: p.functionCall.args || {}, providerId: p.functionCall.id });
+    }
+    if (!native) { const [v, c] = promptTools.parse(text); text = v; calls = c; if (v && onText) onText(v); }
+    const finish = chunks[chunks.length - 1]?.candidates?.[0]?.finishReason;
+    if (!text && !calls.length && finish && finish !== "STOP") text = `(Yanıt engellendi: ${finish})`;
+    return { text: text.trim(), toolCalls: calls, geminiParts: native ? parts : null, provider: this.name, model };
+  }
+
+  /** Google Arama / URL bağlamı ile tek seferlik yanıt (web_search, read_url araçları için). */
+  async grounded(prompt, { tool = "google_search", signal } = {}) {
+    const model = this.cfg.fast;
+    const body = { contents: [{ role: "user", parts: [{ text: prompt }] }], tools: [{ [tool]: {} }] };
+    const resp = await fetch(`${this.base}/models/${model}:generateContent`, { method: "POST", signal, headers: { "Content-Type": "application/json", "x-goog-api-key": this.cfg.apiKey }, body: JSON.stringify(body) });
+    if (!resp.ok) throw new LLMError(`${this.name} HTTP ${resp.status}: ${(await resp.text()).slice(0, 300)}`, { status: resp.status });
+    const j = await resp.json();
+    const cand = j.candidates?.[0] || {};
+    const text = (cand.content?.parts || []).filter((p) => p.text && !p.thought).map((p) => p.text).join("");
+    const sources = (cand.groundingMetadata?.groundingChunks || []).map((c) => c.web).filter(Boolean).map((w) => `- ${w.title || ""} ${w.uri || ""}`);
+    return text + (sources.length ? "\n\nKaynaklar:\n" + [...new Set(sources)].slice(0, 8).join("\n") : "");
+  }
+
+  async listModels() {
+    const r = await fetch(`${this.base}/models?pageSize=200`, { headers: { "x-goog-api-key": this.cfg.apiKey } });
+    const j = await r.json();
+    return (j.models || []).filter((m) => (m.supportedGenerationMethods || []).includes("generateContent")).map((m) => m.name.replace("models/", ""));
+  }
+}
+
+// ------------------------------------------------------------ OpenAI uyumlu
+export class OpenAIProvider {
+  constructor(cfg) { this.cfg = cfg; this.name = cfg.name; this.promptTools = false; }
+  get base() { return String(this.cfg.baseURL || "").replace(/\/$/, ""); }
+  get configured() { return !!this.base && (!!this.cfg.apiKey || /localhost|127\.0\.0\.1|192\.168\.|\.local\b|^http:\/\/10\./.test(this.base)); }
+
+  convert(messages, native) {
+    const msgs = native ? messages : promptTools.flatten(messages);
+    const out = [];
+    let pending = [];
+    const imgParts = (imgs) => imgs.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mime || "image/jpeg"};base64,${i.data}` } }));
+    const flush = () => { if (pending.length) { out.push({ role: "user", content: [{ type: "text", text: "Araç sonucundaki görüntü:" }, ...imgParts(pending)] }); pending = []; } };
+    for (const m of msgs) {
+      if (m.role !== "tool") flush();
+      if (m.role === "system") out.push({ role: "system", content: m.text });
+      else if (m.role === "user") out.push({ role: "user", content: m.images?.length ? [{ type: "text", text: m.text || "." }, ...imgParts(m.images)] : m.text });
+      else if (m.role === "assistant") {
+        const o = { role: "assistant", content: m.text || "" };
+        if (native && m.toolCalls?.length) o.tool_calls = m.toolCalls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.args || {}) } }));
+        out.push(o);
+      } else if (m.role === "tool") { out.push({ role: "tool", tool_call_id: m.toolCallId, content: m.text }); pending.push(...(m.images || [])); }
+    }
+    flush();
+    return out;
+  }
+
+  async chat(messages, opts = {}) {
+    try { return await this.once(messages, opts); } catch (e) {
+      if (e.toolsUnsupported && !this.promptTools) { this.promptTools = true; return this.once(messages, opts); }
+      throw e;
+    }
+  }
+
+  async once(messages, { tools = [], tier = "fast", onText, signal } = {}) {
+    const model = tier === "smart" ? this.cfg.smart : this.cfg.fast;
+    const native = tools.length > 0 && !this.promptTools;
+    const msgs = this.convert(messages, native);
+    if (tools.length && !native) {
+      const ins = promptTools.instructions(tools);
+      if (msgs[0]?.role === "system") msgs[0].content += "\n" + ins; else msgs.unshift({ role: "system", content: ins });
+    }
+    const body = { model, messages: msgs, temperature: 0.4 };
+    if (native) { body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })); body.tool_choice = "auto"; }
+    if (onText) body.stream = true;
+    const headers = { "Content-Type": "application/json" };
+    if (this.cfg.apiKey) headers.Authorization = "Bearer " + this.cfg.apiKey;
+    let resp;
+    try { resp = await fetch(this.base + "/chat/completions", { method: "POST", headers, body: JSON.stringify(body), signal }); } catch (e) {
+      if (e.name === "AbortError") throw e;
+      throw new LLMError(`${this.name}: bağlanılamadı (CORS/ağ). ${location.protocol === "https:" && this.base.startsWith("http:") ? "HTTPS sayfadan HTTP adrese erişilemez." : ""}`, { provider: this.name });
+    }
+    if (!resp.ok) {
+      const t = await resp.text();
+      const unsup = [400, 404, 422].includes(resp.status) && /tool|function/i.test(t);
+      throw new LLMError(`${this.name} HTTP ${resp.status}: ${t.slice(0, 400)}`, { status: resp.status, toolsUnsupported: unsup, provider: this.name });
+    }
+    let text = "", usedModel = model;
+    const calls = {};
+    if (onText) {
+      for await (const ev of sse(resp)) {
+        if (ev === "[DONE]") break;
+        let j; try { j = JSON.parse(ev); } catch { continue; }
+        if (j.model) usedModel = j.model;
+        const d = j.choices?.[0]?.delta;
+        if (!d) continue;
+        if (d.content) { text += d.content; if (native) onText(d.content); }
+        for (const tc of d.tool_calls || []) {
+          const c = calls[tc.index ?? 0] ||= { id: "", name: "", args: "" };
+          if (tc.id) c.id = tc.id;
+          if (tc.function?.name) c.name += tc.function.name;
+          if (tc.function?.arguments) c.args += tc.function.arguments;
+        }
+      }
+    } else {
+      const j = await resp.json();
+      usedModel = j.model || model;
+      const m = j.choices?.[0]?.message || {};
+      text = m.content || "";
+      (m.tool_calls || []).forEach((tc, i) => (calls[i] = { id: tc.id, name: tc.function?.name || "", args: tc.function?.arguments || "{}" }));
+    }
+    let toolCalls = Object.keys(calls).sort((a, b) => a - b).map((k) => calls[k]).filter((c) => c.name).map((c) => {
+      let args = {}; try { args = JSON.parse(c.args || "{}"); } catch { args = {}; }
+      return { id: c.id || uid(), name: c.name, args };
+    });
+    if (!native) { const [v, c] = promptTools.parse(text); text = v; toolCalls = c; if (v && onText) onText(v); }
+    return { text: text.trim(), toolCalls, provider: this.name, model: usedModel };
+  }
+
+  async listModels() {
+    const headers = this.cfg.apiKey ? { Authorization: "Bearer " + this.cfg.apiKey } : {};
+    const j = await (await fetch(this.base + "/models", { headers })).json();
+    return (j.data || []).map((m) => m.id).sort();
+  }
+}
+
+// -------------------------------------------------------------- yönlendirici
+export class Router {
+  constructor(providerCfgs) { this.reload(providerCfgs); this.cool = {}; this.last = ""; this.lastModel = ""; }
+  reload(cfgs) { this.providers = cfgs.filter((c) => c.enabled).map((c) => (c.kind === "gemini" ? new GeminiProvider(c) : new OpenAIProvider(c))); }
+  get available() { return this.providers.filter((p) => p.configured); }
+  get gemini() { return this.available.find((p) => p instanceof GeminiProvider); }
+  async chat(messages, opts = {}) {
+    const now = Date.now();
+    const order = [...this.available].sort((a, b) => {
+      const ca = (this.cool[a.name] || 0) > now, cb = (this.cool[b.name] || 0) > now;
+      if (ca !== cb) return ca ? 1 : -1;
+      return (b.name === this.last) - (a.name === this.last);
+    });
+    if (!order.length) throw new LLMError("Hiçbir yapay zekâ sağlayıcısı ayarlı değil. Ayarlar'dan Gemini (ücretsiz), Abacus veya FreeLLMAPI anahtarı girin.");
+    const errors = [];
+    for (const p of order) {
+      let streamed = false;
+      const onText = opts.onText ? (t) => { streamed = true; opts.onText(t); } : undefined;
+      try {
+        const r = await p.chat(messages, { ...opts, onText });
+        this.last = p.name; this.lastModel = r.model; delete this.cool[p.name];
+        return r;
+      } catch (e) {
+        if (e.name === "AbortError") throw e;
+        this.cool[p.name] = Date.now() + (e.status === 429 ? 45000 : [401, 403].includes(e.status) ? 600000 : 10000);
+        errors.push(`${p.name}: ${e.message}`);
+        if (streamed) throw e;
+      }
+    }
+    throw new LLMError("Tüm sağlayıcılar başarısız:\n" + errors.join("\n"));
+  }
+}

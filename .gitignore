@@ -7,7 +7,3 @@ dist/
 *.egg-info/
 .pytest_cache/
 .DS_Store
-ios/build/
-ios/*.xcodeproj/
-ios/DerivedData/
-*.ipa
