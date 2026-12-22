@@ -16,12 +16,13 @@ from typing import Annotated, Literal, Optional
 from ...config import data_dir
 from ..registry import ToolResult, tool
 from . import apps, screen, uia, win32
+from ...overlay import OVERLAY
 
 log = logging.getLogger("jarvis.computer")
 WIN = {"win32"}
 
 _SETTINGS = {"monitor": 1, "max_width": 1366, "quality": 70, "max_elements": 250,
-             "budget": 1.2, "delay": 0.04}
+             "budget": 1.2, "delay": 0.04, "show_actions": False}
 _APP_INDEX: Optional[apps.AppIndex] = None
 
 
@@ -29,7 +30,9 @@ def configure(cfg) -> None:
     c = cfg.computer
     _SETTINGS.update(monitor=c.monitor, max_width=c.screenshot_max_width,
                      quality=c.jpeg_quality, max_elements=c.uia_max_elements,
-                     budget=c.uia_time_budget, delay=c.action_delay)
+                     budget=c.uia_time_budget, delay=c.action_delay,
+                     show_actions=cfg.overlay.enabled and cfg.overlay.show_actions)
+    OVERLAY.enabled = cfg.overlay.enabled
 
 
 def app_index() -> apps.AppIndex:
@@ -246,11 +249,25 @@ def _check_failsafe():
         pass
 
 
+_ACT_LABEL = {"click": "tıkla", "double_click": "çift tıkla", "right_click": "sağ tık",
+              "hover": "üzerine gel", "type": "yaz", "set_value": "yaz"}
+
+
+def _hint(x: int, y: int, do: str, el=None, text: str = ""):
+    """Skydive gibi: tıklamadan hemen önce hedefi ekranda işaretle."""
+    if not (_SETTINGS.get("show_actions") and OVERLAY.enabled):
+        return
+    name = (el.name[:28] if el is not None and el.name else "")
+    label = _ACT_LABEL.get(do, do) + (f": {name}" if name else "") + (f" “{text[:24]}”" if text else "")
+    OVERLAY.point(x, y, label, seconds=1.6)
+
+
 def _run_action(a: dict) -> str:
     do = a.get("do", "")
     _check_failsafe()
     if do in ("click", "double_click", "right_click", "hover"):
         x, y, el = _point(a)
+        _hint(x, y, do, el)
         if el is not None and (el.rect[2] - el.rect[0] < 2 or el.rect[3] - el.rect[1] < 2):
             return f"{do} -> desen ile: {uia.invoke(el)}"
         if do == "hover":
@@ -270,6 +287,7 @@ def _run_action(a: dict) -> str:
         el = None
         if a.get("id") is not None or a.get("x") is not None:
             x, y, el = _point(a)
+            _hint(x, y, do, el, text)
             if do == "set_value" and el is not None and uia.set_value(el, text):
                 if a.get("enter"):
                     win32.press_combo("enter")
@@ -578,3 +596,61 @@ def installed_apps(filter: str = "") -> str:
         f = apps.norm(filter)
         names = [n for n in names if f in apps.norm(n)]
     return ", ".join(names[:300]) or "Bulunamadı."
+
+
+# ------------------------------------------------------------- ekran katmanı
+def _overlay_xy(it: dict, kx="x", ky="y") -> tuple[int, int]:
+    if it.get("id") is not None and kx == "x":
+        el = uia.cached(it["id"])
+        if el is None:
+            raise ValueError(f"{it['id']} numaralı öğe yok (önce look).")
+        return el.center
+    return frame().to_screen(it.get(kx, 0), it.get(ky, 0))
+
+
+@tool("""Ekrana YAZI ve İŞARET çizer (Skydive gibi): saydam katman, tıklamaları engellemez, ekran görüntüsüne
+girmez. Kullanıcıya bir yeri göstermek, adım adım anlatmak, "şuraya tıklayın" demek için kullan.
+items: [{"type":"point","id":12,"text":"Buraya tıklayın"}, {"type":"box","x":..,"y":..,"x2":..,"y2":..,"text":".."},
+{"type":"arrow","x":..,"y":..,"x2":..,"y2":..}, {"type":"text","x":..,"y":..,"text":".."}] — koordinatlar look/screenshot
+görüntüsündeki koordinatlardır; "id" verilirse öğenin kendisi işaretlenir (box için öğe çerçevesi).""",
+      category="computer", thread="computer", platforms=WIN)
+def screen_annotate(items: list[dict], seconds: float = 8.0, clear: bool = True) -> str:
+    if not OVERLAY.enabled:
+        return "Ekran katmanı ayarlardan kapalı."
+    if clear:
+        OVERLAY.clear()
+    n = 0
+    secs = min(max(float(seconds or 8), 1), 120)
+    for it in items[:30]:
+        kind, text = it.get("type", "point"), str(it.get("text", ""))
+        if kind == "box" and it.get("id") is not None:
+            el = uia.cached(it["id"])
+            if el is None:
+                continue
+            OVERLAY.box(*el.rect, text=text, seconds=secs)
+        elif kind in ("box", "arrow"):
+            x, y = _overlay_xy(it)
+            x2, y2 = frame().to_screen(it.get("x2", 0), it.get("y2", 0))
+            (OVERLAY.box if kind == "box" else OVERLAY.arrow)(x, y, x2, y2, text=text, seconds=secs)
+        elif kind == "text":
+            OVERLAY.text(*_overlay_xy(it), text, seconds=secs)
+        else:
+            OVERLAY.point(*_overlay_xy(it), text, seconds=secs)
+        n += 1
+    return f"Ekrana {n} işaret çizildi ({secs:.0f} sn)."
+
+
+@tool("Ekranın altına altyazı/metin yazar (kullanıcıya ekranda mesaj göstermek için). "
+      "Boş metin altyazıyı kaldırır.", category="computer", platforms=WIN)
+def screen_caption(text: str, seconds: float = 10.0) -> str:
+    if not text.strip():
+        OVERLAY.scene.remove("caption")
+        return "Altyazı kaldırıldı."
+    OVERLAY.caption(text, min(max(float(seconds or 10), 2), 300))
+    return "Ekrana yazıldı."
+
+
+@tool("Ekrana çizilen tüm işaretleri ve yazıları siler.", category="computer", platforms=WIN)
+def screen_clear() -> str:
+    OVERLAY.clear()
+    return "Ekran temizlendi."

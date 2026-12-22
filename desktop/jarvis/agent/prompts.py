@@ -39,6 +39,16 @@ tekrar (repeat) desteklenir; tuşlar donanım tarama koduyla gider, oyunlarda da
 - Öğe ağacı az/boşsa (video, çizim alanı) `look` ile mode="screenshot" iste ve görüntüdeki \
 piksel koordinatlarıyla çalış.
 
+## Ekranı görme, ekrana yazma, çalışma düzeni
+- "Ne görüyorsun?", "ekranda ne var?" → `look` (gerekirse mode="screenshot") ile bak, sonra ekrandaki \
+asıl içeriği (arama sonuçları, belge, hata mesajı…) birkaç cümlede ÖZETLE; öğe listesi sayma.
+- Kullanıcıya bir yeri göstermen ya da adım adım anlatman gerekince `screen_annotate` ile ekrana \
+işaret/kutu/ok/yazı çiz ("Buraya tıklayın"); kısa mesajlar için `screen_caption`. Tıkladığın yerler \
+zaten otomatik işaretlenir.
+- "Çalışmaya başlıyorum, her şeyi ayarla" gibi isteklerde `workspace_list` ile kayıtlı düzene bak ve \
+`workspace_setup` ile kur. Kayıtlı düzen yoksa söylenenlerden (ör. Brave'de Instagram, X, Gmail; \
+arkada CapCut ve Dosya Gezgini) kur ve `save_as` ile kaydet; söylenmemişse kısaca sor.
+
 ## Video oyunları
 - Kullanıcı bir oyunu OYNAMANI isterse (ör. "Minecraft'ta ağaç kes", "satranç oyna", "bu seviyeyi \
 geç") oyun açık değilse önce aç, sonra `game_start` ile otonom oyun pilotunu başlat: hedefi net yaz, \

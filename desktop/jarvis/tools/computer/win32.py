@@ -889,7 +889,7 @@ def focus_window(hwnd: int) -> bool:
             user32.AttachThreadInput(cur_thread, fg_thread, False)
     if not ok or user32.GetForegroundWindow() != hwnd:
         # Alt tuşu hilesi: Windows'un ön plan kilidini aşar
-        _send([_key_input(0x12), _key_input(0x12, up=True)])
+        _send([_key_rec(0x12), _key_rec(0x12, up=True)])
         ok = bool(user32.SetForegroundWindow(hwnd))
     time.sleep(0.05)
     return ok or user32.GetForegroundWindow() == hwnd
@@ -913,3 +913,54 @@ def lock_workstation():
 def screen_size() -> tuple[int, int]:
     _require()
     return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+
+
+# --------------------------------------------------------- pencere yerleşimi
+def monitor_work_areas() -> list[tuple[int, int, int, int]]:
+    """Monitörlerin görev çubuğu hariç çalışma alanları (sol, üst, sağ, alt); birincil önce."""
+    _require()
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+    found: list[tuple[int, int, int, int, bool]] = []
+    proc_t = ctypes.WINFUNCTYPE(ctypes.c_int, wintypes.HMONITOR, wintypes.HDC,
+                                ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+
+    def cb(hmon, hdc, lprc, lparam):
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            r = mi.rcWork
+            found.append((r.left, r.top, r.right, r.bottom, bool(mi.dwFlags & 1)))
+        return 1
+
+    user32.EnumDisplayMonitors(None, None, proc_t(cb), 0)
+    found.sort(key=lambda m: (not m[4], m[0], m[1]))
+    return [m[:4] for m in found] or [(0, 0, user32.GetSystemMetrics(0),
+                                       user32.GetSystemMetrics(1))]
+
+
+def _frame_margins(hwnd) -> tuple[int, int, int, int]:
+    """Windows 10/11'in görünmez pencere kenarları (DWM gölge payı)."""
+    try:
+        r = wintypes.RECT()
+        f = wintypes.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(r))
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), 9, ctypes.byref(f),
+                                                   ctypes.sizeof(f))
+        return (f.left - r.left, f.top - r.top, r.right - f.right, r.bottom - f.bottom)
+    except Exception:
+        return (0, 0, 0, 0)
+
+
+def place_window(hwnd: int, x: int, y: int, w: int, h: int) -> bool:
+    """Pencereyi görünür kenarları tam (x, y, w, h) olacak şekilde yerleştirir."""
+    _require()
+    if user32.IsIconic(hwnd) or user32.IsZoomed(hwnd):
+        user32.ShowWindow(hwnd, SW_RESTORE)
+        time.sleep(0.05)
+    dl, dt, dr, db = _frame_margins(hwnd)
+    return bool(user32.SetWindowPos(hwnd, None, x - dl, y - dt, w + dl + dr, h + dt + db,
+                                    0x0004 | 0x0010))  # NOZORDER | NOACTIVATE

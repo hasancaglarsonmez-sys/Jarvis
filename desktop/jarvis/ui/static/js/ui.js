@@ -794,6 +794,12 @@ export function initUI(app) {
       ${fld("Maks. öğe", txt("computer.uia_max_elements", s.computer.uia_max_elements, "number"))}
       ${fld("Web otomasyonu", chk("computer.browser_automation", s.computer.browser_automation))}
       ${fld("Tarayıcı", sel("computer.browser_channel", s.computer.browser_channel, ["msedge", "chrome"]))}
+    </fieldset><fieldset><legend>Ekran katmanı (ekrana yazı/işaret)</legend>
+      ${fld("Etkin", chk("overlay.enabled", s.overlay?.enabled ?? true), "Jarvis ekrana işaret, kutu, ok ve yazı çizebilir; tıklamaları engellemez, ekran görüntüsüne girmez.")}
+      ${fld("Tıklayacağı yeri göster", chk("overlay.show_actions", s.overlay?.show_actions ?? true))}
+      ${fld("Altyazı", sel("overlay.captions", s.overlay?.captions || "voice", [["voice", "sesli/canlı yanıtlarda"], ["always", "her yanıtta"], ["never", "kapalı"]]))}
+      ${fld("Altyazı süresi (sn)", txt("overlay.caption_seconds", s.overlay?.caption_seconds ?? 9, "number"))}
+      ${fld("Durum küresi", chk("overlay.status_orb", s.overlay?.status_orb ?? true), "Sağ altta: dinliyorum / düşünüyorum / konuşuyorum.")}
     </fieldset><fieldset><legend>Güvenlik</legend>
       ${fld("Tehlikeli işlemde onay", chk("safety.confirm_dangerous", s.safety.confirm_dangerous))}
       ${fld("Terminal onayı", sel("safety.shell_confirm", s.safety.shell_confirm, [["dangerous", "tehlikeliyse"], ["always", "her zaman"], ["never", "asla"]]))}

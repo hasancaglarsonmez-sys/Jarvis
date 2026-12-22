@@ -108,6 +108,15 @@ class LiveConfig(BaseModel):
     auto_start: bool = False
 
 
+class OverlayConfig(BaseModel):
+    """Ekran üstü katman: Jarvis ekrana yazı/işaret çizer, ne yaptığını gösterir."""
+    enabled: bool = True
+    show_actions: bool = True      # tıklayacağı yeri önce işaretler
+    captions: Literal["voice", "always", "never"] = "voice"  # sesli/canlı yanıtlar altyazı
+    caption_seconds: float = 9.0
+    status_orb: bool = True        # sağ altta dinliyorum/düşünüyorum küresi
+
+
 class GameConfig(BaseModel):
     """Otonom oyun modu: oyun penceresini görüp klavye/fareyle oynar."""
     provider: str = "gemini"     # boş = sıradaki ilk sağlayıcı
@@ -186,6 +195,7 @@ class Config(BaseModel):
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     live: LiveConfig = Field(default_factory=LiveConfig)
     game: GameConfig = Field(default_factory=GameConfig)
+    overlay: OverlayConfig = Field(default_factory=OverlayConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
     computer: ComputerConfig = Field(default_factory=ComputerConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)

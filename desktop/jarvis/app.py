@@ -55,6 +55,10 @@ class JarvisCore:
         self.memory = Memory(data_dir() / "memory.db")
         self.router = build_router(cfg)
         self._wire_router()
+        from .overlay import OVERLAY, attach_bus
+        OVERLAY.enabled = cfg.overlay.enabled
+        self.overlay = OVERLAY
+        attach_bus(self.bus, OVERLAY, cfg)
         self.registry = load_all(cfg)
         register_meta_tools(self.registry, self.memory)
         self.agent = Agent(cfg, self.router, self.registry, self.memory, self.bus)
