@@ -7,6 +7,7 @@ import { makeZip } from "./zip.js";
 import { RemoteInput, DEFAULT_PAD } from "./remote-input.js";
 import { ExtensionHost } from "./extensions.js";
 import { captureCamera, renderAd } from "./adstudio.js";
+import { Workshop } from "./workshop.js";
 
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -242,6 +243,20 @@ export function initUI(app) {
     el.innerHTML = `<div class="name">🧩 ${esc(ev.slug)} · ${esc(st)}<span class="t">${esc(ev.engine || "")}</span></div><div class="args">${esc(ev.step || "")}${ev.detail ? " — " + esc(ev.detail) : ""}${ev.total ? ` · ${ev.passed}/${ev.total} test` : ""}</div>`;
   }
 
+  // ----------------------------------------------------- ATÖLYE (tam ekran)
+  const ws = typeof document !== "undefined" ? new Workshop({ onExit: () => $("#btn-ws")?.classList.remove("on") }) : null;
+  if (ws) {
+    const wsBtn = $("#btn-ws");
+    const toggleWs = () => { if (!ws.on && !Workshop.fits()) return sys("Atölye için daha geniş bir ekran gerekir (PC ya da iPad yatay)."); ws.toggle(); wsBtn?.classList.toggle("on", ws.on); };
+    if (wsBtn) { wsBtn.onclick = toggleWs; wsBtn.hidden = !Workshop.fits(); }
+    addEventListener("keydown", (e) => { if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "a") { e.preventDefault(); toggleWs(); } });
+    addEventListener("resize", () => { if (wsBtn) wsBtn.hidden = !Workshop.fits() && !ws.on; });
+    ext.mount = (x) => (ws.on && x.position !== "fullscreen" && !x.click_through ? ws.extWindow(x) : null);
+    ext.unmount = (slug) => ws.removeExt(slug);
+    ws.extMount = () => ext.remountAll();
+    if (Workshop.wanted() && Workshop.fits()) setTimeout(() => { ws.enter(); wsBtn?.classList.add("on"); }, 60);
+  }
+
   // ---------------------------------------------------------- oyun modu
   function renderGame(g) {
     S.game = g;
@@ -308,6 +323,7 @@ export function initUI(app) {
 
   // --------------------------------------------------------- telemetri
   function renderTelemetry(rows) {
+    ws?.telemetry(rows);
     $("#telemetry").innerHTML = rows.map(([k, v, pct, hot = pct > 85]) => `<span class="k">${esc(k)}</span>${pct == null ? "<span></span>" : `<span class="bar ${hot ? "hot" : ""}"><i style="width:${Math.max(2, Math.min(100, pct))}%"></i></span>`}<span class="v">${esc(v)}</span>`).join("");
   }
 
@@ -324,6 +340,7 @@ export function initUI(app) {
   // ---------------------------------------------------------- olaylar
   function handle(ev) {
     ext?.broadcast(ev);
+    ws?.handle(ev);
     switch (ev.type) {
       case "extensions_changed": ext?.reload(); break;
       case "upgrade_test_request":
@@ -866,6 +883,7 @@ export function initUI(app) {
     </fieldset><fieldset><legend>Uzaktan erişim (iPhone/iPad)</legend>
       ${fld("Ağdan erişime izin ver", chk("server.remote_enabled", s.server.remote_enabled))}
       ${fld("Port", txt("server.port", s.server.port, "number"))}
+      ${fld("Tam ekran ATÖLYE ile aç", chk("server.workshop", s.server.workshop ?? false), "PC penceresi resimlerdeki gibi çok pencereli tam ekran arayüzle açılır (Ctrl+Alt+A ile her zaman açılıp kapanır).")}
       <p class="muted">Port/uzaktan erişim değişiklikleri yeniden başlatınca geçerli olur.</p>
     </fieldset>`;
     const b2 = b; b2.innerHTML = html;

@@ -401,3 +401,71 @@ details.more > summary { cursor: pointer; font: 11px var(--mono); letter-spacing
 .film-state { font: 600 11px var(--mono, ui-monospace, monospace); letter-spacing: .2em; color: #ff4a3d; }
 .film-state.ok { color: var(--ok, #57ffb0); }
 .film-path { font-size: 12px; color: var(--cy2); }
+
+/* ======================================================== ATÖLYE (tam ekran) */
+body.workshop #grid, body.workshop #tabs, body.workshop #bg { display: none !important; }
+body.workshop #top { position: relative; z-index: 30; background: linear-gradient(180deg, rgba(2, 12, 24, .95), rgba(2, 12, 24, .75)); height: 5.6vh; min-height: 40px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }
+#ws-desk { position: fixed; inset: 0; z-index: 5; overflow: hidden; }
+#ws-grid { position: absolute; inset: 0; width: 100%; height: 100%; }
+#ws-scan { position: absolute; left: 0; right: 0; height: 18vh; top: -20vh; background: linear-gradient(180deg, transparent, rgba(90, 216, 255, .045), transparent); animation: wsscan 9s linear infinite; pointer-events: none; }
+@keyframes wsscan { to { top: 110vh; } }
+#ws-desk[data-state="thinking"] #ws-scan, #ws-desk[data-state="acting"] #ws-scan { animation-duration: 3s; }
+#ws-wins { position: absolute; inset: 0; }
+.ws-win { position: absolute; display: flex; flex-direction: column; box-sizing: border-box; min-width: 150px; min-height: 110px; background: rgba(3, 16, 30, .74); border: 1px solid rgba(90, 216, 255, .32); box-shadow: inset 0 0 0 1px rgba(90, 216, 255, .04), 0 10px 30px rgba(0, 0, 0, .35); backdrop-filter: blur(3px); animation: wsin .35s ease-out both; }
+@keyframes wsin { from { opacity: 0; transform: scale(.97); clip-path: inset(0 0 100% 0); } to { opacity: 1; transform: none; clip-path: inset(0 0 0 0); } }
+.ws-win.hidden { display: none; }
+.ws-win.focus { border-color: rgba(90, 216, 255, .7); box-shadow: 0 0 22px rgba(90, 216, 255, .16), 0 10px 30px rgba(0, 0, 0, .35); }
+.ws-head { flex: none; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 4px 0 10px; font: 600 10px/1 var(--mono); letter-spacing: .2em; color: var(--cy); background: linear-gradient(90deg, rgba(90, 216, 255, .16), rgba(90, 216, 255, .02) 70%); border-bottom: 1px solid rgba(90, 216, 255, .22); cursor: grab; user-select: none; touch-action: none; }
+.ws-head:active { cursor: grabbing; }
+.ws-code { color: var(--gold); white-space: nowrap; flex: none; }
+.ws-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-tick { margin-left: auto; color: var(--cy2); font-size: 9px; }
+.ws-b { width: 22px; height: 18px; padding: 0; background: none; border: 1px solid transparent; color: var(--cy-dim); font: 10px var(--mono); cursor: pointer; }
+.ws-b:hover { border-color: var(--cy-faint); color: var(--ice); }
+.ws-body { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px;
+  background-image: linear-gradient(rgba(90, 216, 255, .035) 1px, transparent 1px), linear-gradient(90deg, rgba(90, 216, 255, .035) 1px, transparent 1px); background-size: 16px 16px; }
+.ws-body > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ws-grip { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; touch-action: none; background: linear-gradient(135deg, transparent 55%, rgba(90, 216, 255, .55) 55%, rgba(90, 216, 255, .55) 62%, transparent 62%, transparent 72%, rgba(90, 216, 255, .55) 72%, rgba(90, 216, 255, .55) 79%, transparent 79%); }
+.ws-c { position: absolute; width: 9px; height: 9px; border: 0 solid var(--cy); pointer-events: none; }
+.ws-c.tl { top: -2px; left: -2px; border-top-width: 2px; border-left-width: 2px; }
+.ws-c.tr { top: -2px; right: -2px; border-top-width: 2px; border-right-width: 2px; }
+.ws-c.bl { bottom: -2px; left: -2px; border-bottom-width: 2px; border-left-width: 2px; }
+.ws-c.br { bottom: -2px; right: -2px; border-bottom-width: 2px; border-right-width: 2px; }
+.ws-win .hud-box.ws-stripped { border: 0; background: none; box-shadow: none; padding: 0; margin: 0; clip-path: none; flex: 1; min-height: 0; }
+.ws-win .hud-box.ws-stripped::before, .ws-win .hud-box.ws-stripped::after { display: none; }
+.ws-win[data-id="activity"] .hud-box > h3, .ws-win[data-id="quick"] .hud-box > h3 { display: none; }
+.ws-win[data-id="sys"] .hud-box { flex: none; }
+.ws-win[data-id="activity"] #activity { height: 100%; overflow: auto; }
+.ws-win[data-id="comms"] .ws-body { padding: 6px 8px; }
+.ws-win[data-id="comms"] #chat { flex: 1; min-height: 0; }
+.ws-win[data-id="comms"] #plan { flex: none; max-height: 34%; overflow: auto; }
+.ws-win[data-id="comms"] #hints { display: none; }
+.ws-win[data-id="screen"] #screen-wrap { flex: 1; min-height: 0; }
+.ws-win[data-id="screen"] #screen-img { max-height: 100%; object-fit: contain; }
+.ws-win[data-id="globe"] .ws-body { padding: 0; }
+.ws-win[data-id="globe"] #core-wrap { position: absolute; inset: auto 0 6px; height: auto; pointer-events: none; }
+.ws-win[data-id="globe"] #core { display: none; }
+.ws-win[data-id="globe"] #core-label { position: static; }
+.ws-win[data-id^="ext-"] .ws-body { padding: 0; }
+.ws-win[data-id^="ext-"] iframe { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; transform: none !important; }
+.ws-term { position: absolute; inset: 0; display: flex; overflow: auto; font: 10.5px/1.45 var(--mono); }
+.ws-hex { flex: none; width: 74px; padding: 6px; color: rgba(90, 216, 255, .28); white-space: pre; overflow: hidden; border-right: 1px solid rgba(90, 216, 255, .12); }
+.ws-log { flex: 1; margin: 0; padding: 6px 8px; color: var(--text); white-space: pre-wrap; word-break: break-word; }
+.ws-log .t { color: var(--muted); }
+.ws-log .k { color: var(--cy); }
+.ws-log .k-you { color: var(--ice); }
+.ws-log .k-ai { color: var(--cy2); }
+.ws-log .k-tool { color: var(--gold); }
+.ws-log .k-ok { color: var(--ok); }
+.ws-log .k-err { color: var(--red); }
+.ws-log .cur { color: var(--cy); animation: wsblink 1s steps(1) infinite; }
+@keyframes wsblink { 50% { opacity: 0; } }
+#ws-dock { position: absolute; left: 50%; bottom: 0; transform: translate(-50%, calc(100% - 7px)); transition: transform .25s ease; z-index: 9000; display: flex; gap: 4px; padding: 4px 6px; background: rgba(2, 12, 24, .86); border: 1px solid rgba(90, 216, 255, .3); backdrop-filter: blur(6px); }
+#ws-dock::before { content: ""; position: absolute; left: 0; right: 0; top: -14px; height: 14px; }
+#ws-dock:hover, #ws-dock:focus-within, #ws-dock.peek { transform: translate(-50%, -.6vh); }
+.ws-dk { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 44px; padding: 3px 6px; background: none; border: 1px solid transparent; color: var(--muted); font: 600 9px/1.1 var(--mono); letter-spacing: .08em; cursor: pointer; }
+.ws-dk small { font-size: 7.5px; letter-spacing: .12em; }
+.ws-dk.on { color: var(--cy); border-color: rgba(90, 216, 255, .25); background: rgba(90, 216, 255, .06); }
+.ws-dk:hover { color: var(--ice); }
+.ws-sep { width: 1px; margin: 2px 4px; background: rgba(90, 216, 255, .25); }
+#btn-ws.on { color: var(--gold); border-color: var(--gold); }

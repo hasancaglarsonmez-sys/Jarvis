@@ -361,6 +361,7 @@ def main(argv: list[str] | None = None):
     ap = argparse.ArgumentParser(prog="jarvis", description="J.A.R.V.I.S. masaüstü asistanı")
     ap.add_argument("--console", action="store_true", help="Terminal modunda çalıştır")
     ap.add_argument("--no-window", action="store_true", help="Pencere açma (sadece tepsi)")
+    ap.add_argument("--atolye", action="store_true", help="Tam ekran ATÖLYE arayüzüyle aç")
     ap.add_argument("--no-voice", action="store_true", help="Sesi devre dışı bırak")
     ap.add_argument("--port", type=int, help="Sunucu portu")
     ap.add_argument("--verbose", action="store_true")
@@ -428,9 +429,11 @@ def main(argv: list[str] | None = None):
     if use_window:
         try:
             import webview  # type: ignore
-            w = webview.create_window("J.A.R.V.I.S.", url, width=1180, height=800,
-                                      min_size=(760, 520), background_color="#05080f",
-                                      text_select=True)
+            full = cfg.server.workshop or args.atolye
+            w = webview.create_window("J.A.R.V.I.S.", url + ("#atolye" if full else ""),
+                                      width=1180, height=800, min_size=(760, 520),
+                                      background_color="#05080f", text_select=True,
+                                      fullscreen=full)
             window_ref["w"] = w
             # Pencere kapatılınca tepsiye küçül (tepsi varsa)
             if tray is not None:

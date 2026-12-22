@@ -152,6 +152,7 @@ class ServerConfig(BaseModel):
     remote_enabled: bool = True
     devices: list[DeviceToken] = Field(default_factory=list)
     open_window: bool = True
+    workshop: bool = False       # pencere tam ekran ATÖLYE arayüzüyle açılır
 
 
 class ComputerConfig(BaseModel):

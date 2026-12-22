@@ -135,7 +135,7 @@ export class ExtensionHost {
     let list = [];
     try { list = (await this.app.api("/api/extensions")).extensions || []; } catch { return; }
     const want = new Set(list.filter((x) => x.enabled).map((x) => x.slug));
-    for (const [slug, f] of this.frames) if (!want.has(slug)) { f.remove(); this.frames.delete(slug); }
+    for (const [slug, f] of this.frames) if (!want.has(slug)) { f.remove(); this.frames.delete(slug); this.unmount?.(slug); }
     for (const ext of list) {
       if (!ext.enabled) continue;
       const old = this.frames.get(ext.slug);
@@ -143,10 +143,17 @@ export class ExtensionHost {
       old?.remove();
       const f = frame(ext, buildDoc(ext.files, { storage: this.storage(ext.slug) }));
       f.dataset.v = String(ext.installed);
-      this.layer.appendChild(f);
+      (this.mount?.(ext) || this.layer).appendChild(f);   // Atölye modunda kendi penceresine
       this.frames.set(ext.slug, f);
     }
     this.list = list;
+  }
+
+  /** Tüm uzantıları yeniden yerleştirir (Atölye moduna girip çıkınca). */
+  remountAll() {
+    for (const f of this.frames.values()) f.remove();
+    this.frames.clear();
+    return this.reload();
   }
 
   broadcast(ev) {
