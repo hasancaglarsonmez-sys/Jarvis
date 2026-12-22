@@ -26,6 +26,8 @@ async function probeSameOrigin() {
   } catch { return null; }
 }
 
+export const UI_VERSION = "1.1.0";
+
 async function start() {
   backgroundFx(document.getElementById("fx"));
   const health = await probeSameOrigin();
@@ -33,10 +35,12 @@ async function start() {
   let settings = loadSettings();
   if (health && !host && !settings.pc.url) settings.pc.url = location.origin;   // PC'den sunulan sayfa (ör. Tailscale)
 
+  const ver = document.getElementById("ver");
+  if (ver) ver.textContent = "v" + (host ? health.version || UI_VERSION : UI_VERSION);
   bootSequence([
     "J.A.R.V.I.S. çekirdeği başlatılıyor…",
     ["Holografik arayüz", true],
-    [host ? `PC bağlantısı: ${health.host}` : "Cihaz ajanı (PC'siz mod)", true],
+    [host ? `PC bağlantısı: ${health.host} · Jarvis v${health.version || "?"}` : `Cihaz ajanı (PC'siz mod) · v${UI_VERSION}`, true],
     ["Ses ve Canlı Mod modülleri", true],
     ["Gemini · Claude · ChatGPT · Abacus · FreeLLMAPI yönlendirici", true],
     "Hazır, efendim.",
@@ -357,7 +361,11 @@ Tarih/saat: ${new Date().toLocaleString("tr-TR")}${facts ? "\nHatırladıkların
 
 function registerSW() {
   if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
-  navigator.serviceWorker.register("sw.js").catch(() => { /* çevrimdışı önbellek olmadan da çalışır */ });
+  // Yeni sürüm yüklenince sayfayı bir kez yenile: eski arayüz ekranda kalmasın
+  const had = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register("sw.js").then((r) => r.update?.()).catch(() => { /* çevrimdışı önbellek olmadan da çalışır */ });
 }
 function maybeInstallHint() {
   const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;

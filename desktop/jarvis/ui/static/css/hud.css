@@ -469,3 +469,4 @@ body.workshop #top { position: relative; z-index: 30; background: linear-gradien
 .ws-dk:hover { color: var(--ice); }
 .ws-sep { width: 1px; margin: 2px 4px; background: rgba(90, 216, 255, .25); }
 #btn-ws.on { color: var(--gold); border-color: var(--gold); }
+#ver { font-weight: 600; color: var(--gold); margin-left: 6px; letter-spacing: .1em; }

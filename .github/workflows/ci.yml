@@ -101,9 +101,14 @@ jobs:
           if (-not $ok) { Get-Content "$env:TEMP/jarvis-crash.log" -ErrorAction SilentlyContinue; throw "Jarvis.exe (pencereli) açılmadı" }
       - name: Zip
         shell: pwsh
-        run: Compress-Archive -Path dist/Jarvis -DestinationPath Jarvis-Windows.zip
+        run: |
+          # Dosya adında sürüm + tarih + commit: indirilenin en yeni olduğu adından anlaşılsın
+          $v = python -c "import jarvis; print(jarvis.__version__)"
+          $name = "Jarvis-Windows-v$v-" + (Get-Date -Format "yyyyMMdd-HHmm") + "-" + "${{ github.sha }}".Substring(0, 7)
+          "ARTIFACT=$name" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Compress-Archive -Path dist/Jarvis -DestinationPath "$name.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-Windows
-          path: desktop/Jarvis-Windows.zip
+          name: ${{ env.ARTIFACT }}
+          path: desktop/${{ env.ARTIFACT }}.zip
           retention-days: 30

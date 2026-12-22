@@ -157,6 +157,17 @@ def create_app(core: "JarvisCore") -> FastAPI:
         return {"name": "Jarvis", "version": __version__, "host": socket.gethostname(),
                 "platform": sys.platform, "pairing": True}
 
+    # -------------------------------------------- tek kopya (yeni sürüm açılınca)
+    @app.post("/api/app/show", dependencies=[Depends(local_only)])
+    async def app_show():
+        await core.bus.emit("show_window")
+        return {"ok": True}
+
+    @app.post("/api/app/quit", dependencies=[Depends(local_only)])
+    async def app_quit():
+        await core.bus.emit("quit_app")
+        return {"ok": True}
+
     # ------------------------------------------------------------- pairing
     @app.get("/api/pair/code", dependencies=[Depends(local_only)])
     async def pair_code():

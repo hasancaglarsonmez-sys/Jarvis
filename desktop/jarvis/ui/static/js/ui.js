@@ -364,6 +364,7 @@ export function initUI(app) {
       case "ad_saved": S.adSaved?.(ev.path); sys("🎬 Reklam kaydedildi: " + ev.path); break;
       case "hello":
         if (app.pcConnected()) setTimeout(() => ext?.reload(), 300);
+        if (ev.version && $("#ver")) $("#ver").textContent = "v" + ev.version;
         messages.innerHTML = "";
         S.current = null; S.livePartial = { user: null, assistant: null };
         (ev.history || []).slice(-30).forEach((h) => addMsg(h.role === "user" ? "user" : "assistant", h.text));

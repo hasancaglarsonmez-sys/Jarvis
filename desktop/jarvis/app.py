@@ -8,6 +8,7 @@ import logging
 import logging.handlers
 import socket
 import sys
+import os
 import threading
 import time
 import webbrowser
@@ -362,6 +363,7 @@ def main(argv: list[str] | None = None):
     ap.add_argument("--console", action="store_true", help="Terminal modunda çalıştır")
     ap.add_argument("--no-window", action="store_true", help="Pencere açma (sadece tepsi)")
     ap.add_argument("--atolye", action="store_true", help="Tam ekran ATÖLYE arayüzüyle aç")
+    ap.add_argument("--replace", action="store_true", help="Açık Jarvis aynı sürüm olsa da yerini al")
     ap.add_argument("--no-voice", action="store_true", help="Sesi devre dışı bırak")
     ap.add_argument("--port", type=int, help="Sunucu portu")
     ap.add_argument("--verbose", action="store_true")
@@ -373,6 +375,14 @@ def main(argv: list[str] | None = None):
     cfg = load_config()
     if args.port:
         cfg.server.port = args.port
+    from .instance import handover
+    state = handover(cfg.server.port, __version__, replace=args.replace)
+    if state == "shown":
+        log.info("Jarvis %s zaten açık; penceresi öne getirildi", __version__)
+        return
+    if state == "busy":
+        log.warning("Port %s kullanımda (başka bir program). Ayarlardan portu değiştirin.",
+                    cfg.server.port)
     core = JarvisCore(cfg)
     core.start_loop()
     server = start_server(core)
@@ -424,6 +434,15 @@ def main(argv: list[str] | None = None):
                 pass
 
     core.bus.subscribe(lambda ev: show() if ev["type"] == "show_window" else None)
+
+    def quit_for_update(ev):
+        # Yeni sürüm açılıyor: bu (eski) kopya kapanıp portu bıraksın
+        if ev["type"] != "quit_app":
+            return
+        log.info("Yeni Jarvis açılıyor; bu kopya kapanıyor")
+        threading.Timer(0.3, quit_).start()
+        threading.Timer(5, lambda: os._exit(0)).start()  # takılırsa yine de çık
+    core.bus.subscribe(quit_for_update)
     tray = start_tray(core, url, quit_, show)
     use_window = cfg.server.open_window and not args.no_window
     if use_window:
