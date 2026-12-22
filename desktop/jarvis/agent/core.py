@@ -25,6 +25,9 @@ log = logging.getLogger("jarvis.agent")
 ALWAYS_CATEGORIES = {"computer", "apps", "system", "web", "files", "memory", "meta"}
 
 KEYWORDS = {
+    "upgrade": r"arayüze .*(ekle|koy|yap)|özellik ekle|kendini (geliştir|güncelle|yükselt)|widget|"
+               r"uzantı|eklenti|alışkanlık takip|habit|yılbaşı ışık|köşeye .*(ekle|koy)|"
+               r"(kendine|sana) .*(özellik|ekle)|upgrade",
     "code": r"kod|program|script|betik|python|javascript|typescript|java\b|c\+\+|c#|html|css|"
             r"react|flutter|swift|api|github|git\b|derle|debug|hata ayıkla|fonksiyon|class|"
             r"uygulama (yaz|geliştir|yap)|web ?sitesi (yap|yaz)|proje oluştur|terminal|komut",
@@ -329,7 +332,7 @@ def _preview_args(args: dict) -> dict:
 def register_meta_tools(registry: Registry, memory: Memory):
     @registry.tool("Ek araç gruplarını yükler. Gruplar: code (kodlama/terminal), arduino, "
                    "circuit (devre şeması), pi (Raspberry Pi), browser (web otomasyonu), "
-                   "game (video oyunu oynama).",
+                   "game (video oyunu oynama), upgrade (kendine/arayüze yeni özellik ekleme).",
                    category="meta", thread="loop")
     def load_tools(categories: list[str]) -> str:  # agent döngüsü özel olarak işler
         return "ok"

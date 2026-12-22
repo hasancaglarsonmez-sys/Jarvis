@@ -117,6 +117,12 @@ class OverlayConfig(BaseModel):
     status_orb: bool = True        # sağ altta dinliyorum/düşünüyorum küresi
 
 
+class UpgradeConfig(BaseModel):
+    """Kendini geliştirme: istenen özelliği yazar, test eder, onayla kurar."""
+    enabled: bool = True
+    engine: Literal["auto", "claude", "jarvis"] = "auto"  # auto: Claude Code varsa o
+
+
 class GameConfig(BaseModel):
     """Otonom oyun modu: oyun penceresini görüp klavye/fareyle oynar."""
     provider: str = "gemini"     # boş = sıradaki ilk sağlayıcı
@@ -196,6 +202,7 @@ class Config(BaseModel):
     live: LiveConfig = Field(default_factory=LiveConfig)
     game: GameConfig = Field(default_factory=GameConfig)
     overlay: OverlayConfig = Field(default_factory=OverlayConfig)
+    upgrade: UpgradeConfig = Field(default_factory=UpgradeConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
     computer: ComputerConfig = Field(default_factory=ComputerConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)

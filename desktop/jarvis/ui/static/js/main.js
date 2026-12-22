@@ -121,6 +121,9 @@ async function start() {
       st.pc.screen(on, { fps: st.mode === "host" ? 1 : 2.5, width: small ? 1000 : 1280, quality: 55 });
     },
     input(ev) { st.pc?.input(ev); },
+    upgradeResult(id, results) {
+      if (!st.pc?.raw({ type: "upgrade_test_result", id, results })) st.pc?.api("/api/extensions", { method: "POST", body: { action: "test_result", id, results } }).catch(() => {});
+    },
     game(action, body = {}) {
       if (!st.pc?.connected) return Promise.reject(new Error("Oyun modu PC'de çalışır — önce PC'ye bağlanın."));
       return st.pc.api("/api/game", { method: "POST", body: { action, ...body } });
@@ -194,7 +197,7 @@ async function start() {
 
   // ------------------------------------------------------------ yönlendirme
   // Etkin arka ucun bütün olayları arayüze gider; diğerlerinden yalnızca ilgili olanlar.
-  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step"]);
+  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step", "upgrade_progress", "upgrade_test_request", "extensions_changed", "llm_notice"]);
   function route(ev, from) {
     if (ev.type === "confirm_request") st.confirmOwner.set(ev.id, from === "pc" ? st.pc : from === "live" ? (ev.fromPC ? st.pc : st.local) : st.local);
     if (from === "live") {

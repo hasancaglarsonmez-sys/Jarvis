@@ -361,3 +361,12 @@ details.more > summary { cursor: pointer; font: 11px var(--mono); letter-spacing
 .gem-key label { display: flex; justify-content: space-between; font: 600 11px var(--mono); letter-spacing: .14em; color: var(--cy); }
 .gem-row { display: flex; gap: 6px; margin: 8px 0 6px; }
 .gem-row input { flex: 1; min-width: 0; background: rgba(0,0,0,.35); border: 1px solid var(--cy-dim); color: var(--ice); padding: 8px 10px; font: 13px var(--mono); }
+
+/* ------------------------------------------------------------ uzantılar */
+#ext-layer { position: fixed; inset: 0; pointer-events: none; z-index: 40; }
+#ext-layer .jx-frame { pointer-events: auto; }
+.act.upgrade .name { color: var(--gold); }
+.act.upgrade.ok .name { color: var(--ok); }
+.ext-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--line, #5ad8ff22); }
+.ext-row .prov-actions { margin-left: auto; }
+#ext-req { flex: 1; min-width: 200px; }

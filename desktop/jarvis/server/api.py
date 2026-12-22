@@ -256,6 +256,31 @@ def create_app(core: "JarvisCore") -> FastAPI:
         p = core.router.get(provider)
         return {"models": await p.list_models() if p else []}
 
+    # ------------------------------------------------------ uzantılar (kendini geliştirme)
+    @app.get("/api/extensions", dependencies=[Depends(auth)])
+    async def extensions():
+        from ..upgrade import ext_root, list_installed, read_files
+        return {"extensions": [{**m, "files": read_files(ext_root() / m["slug"])}
+                               for m in list_installed()],
+                "jobs": [j.public() for j in core.upgrader.jobs.values()]}
+
+    @app.post("/api/extensions", dependencies=[Depends(auth)])
+    async def extensions_action(body: dict[str, Any]):
+        action, slug = body.get("action", ""), str(body.get("slug", ""))
+        up = core.upgrader
+        if action == "create":
+            job = up.start(str(body.get("request", "")), slug)
+            return job.public()
+        if action == "test_result":
+            return {"ok": up.submit_results(str(body.get("id", "")), body.get("results") or [])}
+        ok = {"enable": lambda: up.set_enabled(slug, True),
+              "disable": lambda: up.set_enabled(slug, False),
+              "remove": lambda: up.remove(slug), "rollback": lambda: up.rollback(slug)}.get(
+            action, lambda: False)()
+        if ok:
+            await core.bus.emit("extensions_changed")
+        return {"ok": ok}
+
     @app.get("/api/gemini/free", dependencies=[Depends(auth)])
     async def gemini_free(tier: str = "smart"):
         """Gemini'nin deneyeceği ücretsiz model sırası ve doluluk durumu."""
@@ -478,6 +503,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
                     await asyncio.sleep(2)
                 await asyncio.sleep(max(0.0, interval - (time.time() - t0)))
 
+        core.upgrader.clients += 1
         try:
             await send({"type": "hello", **core.state(),
                         "history": [{"role": r, "text": t}
@@ -542,6 +568,8 @@ def create_app(core: "JarvisCore") -> FastAPI:
                            if action == "stop" else core.live.toggle())
                 elif kind == "live_text":
                     await core.live.send_text(str(msg.get("text", "")))
+                elif kind == "upgrade_test_result":
+                    core.upgrader.submit_results(str(msg.get("id", "")), msg.get("results") or [])
                 elif kind == "ping":
                     await send({"type": "pong", "ts": time.time()})
         except WebSocketDisconnect:
@@ -549,6 +577,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
         except Exception as e:
             log.debug("ws hatası: %s", e)
         finally:
+            core.upgrader.clients -= 1
             unsubscribe()
             if screen_task:
                 screen_task.cancel()

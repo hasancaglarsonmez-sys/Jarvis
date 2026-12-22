@@ -5,6 +5,7 @@ import { DEFAULT_PROVIDERS, fs, memory } from "./store.js";
 import { GeminiProvider, OpenAIProvider } from "./llm.js";
 import { makeZip } from "./zip.js";
 import { RemoteInput, DEFAULT_PAD } from "./remote-input.js";
+import { ExtensionHost } from "./extensions.js";
 
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -220,6 +221,21 @@ export function initUI(app) {
     if (p.steps.every((s) => ["done", "skipped", "failed"].includes(s.status))) setTimeout(() => { if (S.plan === p) box.classList.add("hidden"); }, 12000);
   }
 
+  // --------------------------------------------------- kendini geliştirme
+  const ext = typeof document !== "undefined" ? new ExtensionHost({ app, notify: (t, speak) => { sys(t); if (speak) app.say(t.replace(/^🧩 /, "")); } }) : null;
+  function upgradeProgress(ev) {
+    let el = document.getElementById("up-" + ev.id);
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "up-" + ev.id; el.className = "act upgrade";
+      activity.prepend(el);
+    }
+    const st = { writing: "yazılıyor", fixing: "düzeltiliyor", testing: "test", waiting: "onay bekliyor", installed: "kuruldu", rejected: "kurulmadı", failed: "başarısız" }[ev.status] || ev.status;
+    el.classList.toggle("ok", ev.status === "installed");
+    el.classList.toggle("err", ev.status === "failed");
+    el.innerHTML = `<div class="name">🧩 ${esc(ev.slug)} · ${esc(st)}<span class="t">${esc(ev.engine || "")}</span></div><div class="args">${esc(ev.step || "")}${ev.detail ? " — " + esc(ev.detail) : ""}${ev.total ? ` · ${ev.passed}/${ev.total} test` : ""}</div>`;
+  }
+
   // ---------------------------------------------------------- oyun modu
   function renderGame(g) {
     S.game = g;
@@ -301,8 +317,16 @@ export function initUI(app) {
 
   // ---------------------------------------------------------- olaylar
   function handle(ev) {
+    ext?.broadcast(ev);
     switch (ev.type) {
+      case "extensions_changed": ext?.reload(); break;
+      case "upgrade_test_request":
+        sys(`🧪 ${ev.manifest?.title || ev.slug}: testler çalışıyor…`);
+        ext?.runTests(ev).then((r) => { app.upgradeResult(ev.id, r); const ok = r.filter((x) => x.ok).length; sys(`🧪 ${ok}/${r.length} test geçti`); });
+        break;
+      case "upgrade_progress": upgradeProgress(ev); break;
       case "hello":
+        if (app.pcConnected()) setTimeout(() => ext?.reload(), 300);
         messages.innerHTML = "";
         S.current = null; S.livePartial = { user: null, assistant: null };
         (ev.history || []).slice(-30).forEach((h) => addMsg(h.role === "user" ? "user" : "assistant", h.text));
@@ -758,6 +782,13 @@ export function initUI(app) {
     s.llm.providers.forEach((p, i) => { if (p.type === "openai") html += card(p, i); });
     html += `</details>`;
     const gm = s.game || {};
+    const ug = s.upgrade || {};
+    html += `</fieldset><fieldset><legend>Kendini geliştirme</legend>
+      <p class="muted">"Sağ üst köşeye alışkanlık takipçisi ekle" deyin: Jarvis kodu yazar, testleri çalıştırır ve <b>"Kurayım mı?"</b> diye sorar. Onaylamadan hiçbir şey kurulmaz.</p>
+      ${fld("Etkin", chk("upgrade.enabled", ug.enabled ?? true))}
+      ${fld("Kodu yazan", sel("upgrade.engine", ug.engine || "auto", [["auto", "Claude Code varsa o, yoksa Jarvis"], ["claude", "Claude Code (hesabınızla)"], ["jarvis", "Jarvis'in ana beyni"]]))}
+      <div id="ext-list" class="muted">yükleniyor…</div>
+      <div class="prov-actions"><input id="ext-req" placeholder="ör. ekranın üstüne yılbaşı ışıkları ekle" aria-label="Yeni özellik isteği"><button id="ext-make">Yaz ve test et</button></div>`;
     html += `</fieldset><fieldset><legend>Oyun modu</legend>
       ${fld("Beyin", sel("game.provider", gm.provider || "gemini", s.llm.providers.map((p) => [p.name, PROV_LABEL[p.name] || p.name])), "Hız için Gemini önerilir (hesap tabanlı beyinler her kararda birkaç saniye gecikir).")}
       ${fld("Model", txt("game.model", gm.model, "text", "boş = sağlayıcının hızlı modeli"))}
@@ -841,6 +872,27 @@ export function initUI(app) {
       if (btn.dataset.act === "login") setTimeout(() => acctStatus(name), 20000);
     }));
     s.llm.providers.filter((p) => p.type === "claude_cli" || p.type === "codex_cli").forEach((p) => acctStatus(p.name));
+    const extList = async () => {
+      const box = $("#ext-list");
+      if (!box) return;
+      const r = await app.api("/api/extensions").catch(() => ({ extensions: [] }));
+      box.innerHTML = r.extensions.length ? r.extensions.map((x) => `<div class="ext-row"><b>${esc(x.title)}</b> <span class="muted">${esc(x.description || "")}</span>
+        <span class="prov-actions"><button data-ext="${esc(x.slug)}" data-act="${x.enabled ? "disable" : "enable"}">${x.enabled ? "Gizle" : "Göster"}</button><button data-ext="${esc(x.slug)}" data-act="rollback">Önceki sürüm</button><button data-ext="${esc(x.slug)}" data-act="remove">Sil</button></span></div>`).join("") : "Henüz eklenmiş özellik yok.";
+      $$("[data-ext]", box).forEach((btn) => (btn.onclick = async () => {
+        if (btn.dataset.act === "remove" && !confirm("Silinsin mi?")) return;
+        await app.api("/api/extensions", { method: "POST", body: { action: btn.dataset.act, slug: btn.dataset.ext } }).catch(() => {});
+        extList();
+      }));
+    };
+    extList();
+    const mk = $("#ext-make");
+    if (mk) mk.onclick = async () => {
+      const req = $("#ext-req").value.trim();
+      if (!req) return;
+      await app.api("/api/extensions", { method: "POST", body: { action: "create", request: req } }).catch((e) => sys("✗ " + e.message));
+      $("#ext-req").value = "";
+      sys("🧩 Yazmaya başladım; testler geçince “Kurayım mı?” diye soracağım.");
+    };
     $$("[data-free]", b).forEach((btn) => (btn.onclick = async () => {
       const out = $("#tr-" + btn.dataset.free);
       out.textContent = "keşfediliyor…";

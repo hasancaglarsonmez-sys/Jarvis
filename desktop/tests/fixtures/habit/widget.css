@@ -1,0 +1,10 @@
+.jx-box { background: rgba(4,18,31,.82); border: 1px solid #5ad8ff55; padding: 10px; height: 100%; box-sizing: border-box; }
+.jx-h { font: 600 11px ui-monospace, Consolas, monospace; letter-spacing: .2em; color: #5ad8ff; margin-bottom: 6px; }
+.jx-list { list-style: none; margin: 0; padding: 0; max-height: 170px; overflow: auto; }
+.jx-item { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.jx-tick { width: 20px; height: 20px; border: 1px solid #5ad8ff; background: transparent; color: #57ffb0; cursor: pointer; }
+.jx-done .jx-name { color: #57ffb0; }
+.jx-streak { margin-left: auto; font: 11px ui-monospace, monospace; color: #ffc35a; }
+.jx-add { display: flex; gap: 4px; margin-top: 6px; }
+.jx-in { flex: 1; background: transparent; border: 1px solid #5ad8ff55; color: #e8f9ff; padding: 4px; }
+.jx-add button { background: #5ad8ff22; border: 1px solid #5ad8ff; color: #e8f9ff; }

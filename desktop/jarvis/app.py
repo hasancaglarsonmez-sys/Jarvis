@@ -59,9 +59,12 @@ class JarvisCore:
         OVERLAY.enabled = cfg.overlay.enabled
         self.overlay = OVERLAY
         attach_bus(self.bus, OVERLAY, cfg)
+        from .upgrade import Upgrader
+        self.upgrader = Upgrader(self)
         self.registry = load_all(cfg)
         register_meta_tools(self.registry, self.memory)
         self.agent = Agent(cfg, self.router, self.registry, self.memory, self.bus)
+        self.agent.upgrader = self.upgrader
         self.agent.intents = FastIntents(self.registry)
         self.pairing = Pairing()
         self.live = LiveSession(self)
