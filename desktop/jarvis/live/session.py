@@ -36,7 +36,8 @@ WS_URL = ("wss://generativelanguage.googleapis.com/ws/"
           "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
 IN_RATE, OUT_RATE = 16000, 24000
 CHUNK = 1600  # 100 ms
-LIVE_CATEGORIES = {"computer", "apps", "system", "web", "files", "memory", "browser", "meta"}
+LIVE_CATEGORIES = {"computer", "apps", "system", "web", "files", "memory", "browser", "meta",
+                   "game"}
 YES = re.compile(r"\b(evet|onaylıyorum|onayla|tamam|olur|yap|devam|yes|okay|ok)\b", re.I)
 NO = re.compile(r"\b(hayır|iptal|vazgeç|yapma|dur|no|cancel)\b", re.I)
 

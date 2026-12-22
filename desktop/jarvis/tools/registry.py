@@ -208,12 +208,13 @@ class Registry:
         return normalize_result(res)
 
 
-STEP_CATEGORIES = {"computer", "apps", "system", "browser", "files", "code", "arduino", "pi"}
+STEP_CATEGORIES = {"computer", "apps", "system", "browser", "files", "code", "arduino", "pi",
+                   "game"}
 READ_ONLY_TOOLS = {
     "look", "find_elements", "read_screen_text", "list_windows", "installed_apps", "system_info",
     "current_time", "clipboard_get", "browser_snapshot", "browser_read", "browser_tabs",
     "browser_screenshot", "read_file", "list_dir", "search_files", "arduino_boards",
-    "serial_read", "pi_status", "pi_discover", "save_screenshot",
+    "serial_read", "pi_status", "pi_discover", "save_screenshot", "game_look", "game_control",
 }
 
 

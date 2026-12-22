@@ -4,6 +4,7 @@ import { buildCore, blip, sweepSound, soundsOn, setSounds } from "./hud.js";
 import { DEFAULT_PROVIDERS, fs, memory } from "./store.js";
 import { GeminiProvider, OpenAIProvider } from "./llm.js";
 import { makeZip } from "./zip.js";
+import { RemoteInput, DEFAULT_PAD } from "./remote-input.js";
 
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -155,14 +156,35 @@ export function initUI(app) {
     return addMsg(role, ev.text, { source: ev.source });
   }
 
-  function welcome(info) {
+  function welcome(info, needKey = false) {
     const w = $("#welcome");
     w.innerHTML = `<h2 style="font:600 14px var(--mono);letter-spacing:.3em;color:var(--ice)">İYİ GÜNLER EFENDİM</h2>
-      <p>${esc(info)}</p><div class="row" style="justify-content:center;display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn primary" data-w="settings">Ayarları aç</button>${app.mode === "device" ? '<button class="btn" data-w="pair">PC\'ye bağlan</button>' : ""}</div>`;
+      <p>${esc(info)}</p>
+      ${needKey ? `<div class="gem-key hud-box">
+        <label for="w-gem">GEMINI API ANAHTARI <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">ücretsiz al ↗</a></label>
+        <div class="gem-row"><input id="w-gem" type="password" placeholder="AIza…" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn primary" id="w-gem-save">Kaydet ve başla</button></div>
+        <div class="muted" id="w-gem-out">Sohbet, PC kontrolü, Canlı Mod ve oyun modu Gemini ile çalışır. Abacus / FreeLLMAPI Ayarlar'da.</div></div>` : ""}
+      <div class="row" style="justify-content:center;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn ${needKey ? "" : "primary"}" data-w="settings">Ayarları aç</button>${app.mode === "device" ? '<button class="btn" data-w="pair">PC\'ye bağlan</button>' : ""}</div>`;
     w.classList.remove("hidden");
     w.querySelector('[data-w="settings"]').onclick = () => openSettings();
     const p = w.querySelector('[data-w="pair"]'); if (p) p.onclick = () => openPair();
+    const save = w.querySelector("#w-gem-save");
+    if (save) {
+      const go = async () => {
+        const key = $("#w-gem").value.trim(), out = $("#w-gem-out");
+        if (!key) { out.textContent = "Anahtarı yapıştırın (aistudio.google.com/apikey)."; return; }
+        save.disabled = true; out.textContent = "Kaydediliyor ve deneniyor…";
+        try {
+          const r = await app.setGeminiKey(key);
+          if (r.ok) { out.textContent = `✓ Gemini hazır (${r.model || "gemini"}, ${r.ms} ms).`; setTimeout(() => welcome(app.mode === "host" ? "Yazın, “Jarvis” deyin ya da CANLI düğmesiyle ekranı birlikte görelim." : "Yazın, mikrofona dokunun ya da CANLI ile sürekli sohbet edin."), 1200); }
+          else out.textContent = "✗ Anahtar kaydedildi ama deneme başarısız: " + (r.error || "");
+        } catch (e) { out.textContent = "✗ " + (e.message || e); }
+        save.disabled = false;
+      };
+      save.onclick = go;
+      $("#w-gem").addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+    }
   }
 
   // ----------------------------------------------------------- aktivite
@@ -198,6 +220,45 @@ export function initUI(app) {
     if (p.steps.every((s) => ["done", "skipped", "failed"].includes(s.status))) setTimeout(() => { if (S.plan === p) box.classList.add("hidden"); }, 12000);
   }
 
+  // ---------------------------------------------------------- oyun modu
+  function renderGame(g) {
+    S.game = g;
+    const badge = $("#game-badge");
+    badge.textContent = g.active ? (g.paused ? "DURAKLADI" : "OYNUYOR") : "KAPALI";
+    badge.className = "badge " + (g.active ? (g.paused ? "warn" : "on") : "");
+    $("#game-pause").disabled = $("#game-stop").disabled = !g.active;
+    $("#game-pause").textContent = g.paused ? "DEVAM" : "DURAKLAT";
+    $("#game-start").textContent = g.active ? "HEDEF" : "OYNA";
+    $("#game-info").textContent = g.active ? `${g.window || "oyun"} · ${g.goal}` + (g.paused ? ` — ${g.pause_reason}` : "")
+      : g.end_reason ? `Son oyun: ${g.end_reason}` : g.supported === false ? "Oyun modu Windows PC'de çalışır (PC'ye bağlanın)." : "Jarvis oyunu sizin yerinize oynar: oyunu açın, hedefi yazın.";
+    $("#game-meta").textContent = g.active ? `#${g.step} · ${g.latency_ms} ms${g.held?.length ? " · ⬇" + g.held.join("+") : ""}` : "";
+    document.body.classList.toggle("gaming", !!g.active && !g.paused);
+  }
+  function gameStep(ev) {
+    const t = $("#game-thought");
+    if (ev.error) { t.innerHTML = `<span class="bad">⚠ ${esc(ev.error)}</span>`; return; }
+    t.innerHTML = `<b>${esc(ev.observe || "")}</b><br>› ${esc(ev.thought || "")}<br><span class="muted">${esc(ev.actions || "")}</span>`;
+    if (ev.say) sub("🎮 " + ev.say);
+    const el = document.createElement("div");
+    el.className = "act ok game";
+    el.innerHTML = `<div class="name">🎮 #${ev.step} ${esc((ev.thought || "").slice(0, 70))}<span class="t">${ev.latency_ms ?? ""}ms</span></div><div class="args">${esc(ev.actions || "")}</div>`;
+    activity.prepend(el);
+    while (activity.children.length > 80) activity.lastChild.remove();
+  }
+  async function gameAct(action, body = {}) {
+    try { const r = await app.game(action, body); if (r.message) sys("🎮 " + r.message); renderGame(r); }
+    catch (e) { addMsg("error", "⚠ Oyun modu: " + (e.message || e)); }
+  }
+  $("#game-start").onclick = () => {
+    const goal = $("#game-goal").value.trim();
+    if (S.game?.active) { if (goal) { gameAct("hint", { text: "Yeni hedef: " + goal }); $("#game-goal").value = ""; } return; }
+    if (!app.pcConnected()) { sys("Oyun modu için PC bağlantısı gerekli"); return; }
+    gameAct("start", { goal: goal || "Oyunu oyna ve ilerle." });
+  };
+  $("#game-goal").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#game-start").click(); });
+  $("#game-pause").onclick = () => gameAct(S.game?.paused ? "resume" : "pause");
+  $("#game-stop").onclick = () => gameAct("stop");
+
   // -------------------------------------------------------------- onay
   function showConfirm(ev) {
     S.confirm = ev;
@@ -214,7 +275,9 @@ export function initUI(app) {
   // -------------------------------------------------------- sağlayıcılar
   function renderProviders(list = [], last = "", lastModel = "") {
     const on = list.filter((p) => p.configured);
-    $("#providers").innerHTML = list.map((p) => `<div class="prov"><span class="dot ${p.cooldown ? "cool" : p.configured ? "on" : ""}"></span>${esc(p.name)}<span class="m">${esc(p.cooldown ? `bekleme ${p.cooldown}s` : p.configured ? (p.models?.fast || p.model || "") : "anahtar yok")}</span></div>`).join("") || '<div class="muted">Sağlayıcı yok</div>';
+    const label = (p) => p.cooldown ? `bekleme ${p.cooldown}s` : !p.configured ? (p.account ? "kurulu değil" : "anahtar yok")
+      : p.account ? "hesap" : (p.model || p.models?.fast || "") + (p.free_only ? " · ücretsiz" : "");
+    $("#providers").innerHTML = list.map((p) => `<div class="prov" title="${esc(p.switch || "")}"><span class="dot ${p.cooldown ? "cool" : p.configured ? "on" : ""}"></span>${esc(p.name)}<span class="m">${esc(label(p))}</span></div>`).join("") || '<div class="muted">Sağlayıcı yok</div>';
     const b = $("#brain");
     b.textContent = last ? `${last} · ${lastModel || ""}` : on.length ? on.map((p) => p.name).join(" › ") : "YAPAY ZEKÂ YOK";
     b.className = "chip " + (on.length ? "" : "warn");
@@ -247,9 +310,10 @@ export function initUI(app) {
         if (ev.voice) S.voice = ev.voice.state;
         if (ev.live) S.live = { ...ev.live, where: ev.local ? "device" : "pc" };
         if (ev.step_confirm !== undefined) setStepBtn(ev.step_confirm);
+        if (ev.game) renderGame(ev.game);
         if (ev.providers && !renderProviders(ev.providers, ev.last_provider, ev.last_model)) {
-          welcome(app.mode === "host" ? "Başlamak için Ayarlar'dan bir yapay zekâ anahtarı girin (Gemini ücretsiz)." :
-            "Bu cihazda çalışmam için Ayarlar'a Gemini (ücretsiz), Abacus RouteLLM veya FreeLLMAPI anahtarı girin. Ya da bilgisayardaki Jarvis'e bağlanın.");
+          welcome(app.mode === "host" ? "Başlamak için Gemini API anahtarınızı girin (ücretsiz)." :
+            "Bu cihazda çalışmam için Gemini API anahtarınızı girin (ücretsiz) — ya da bilgisayardaki Jarvis'e bağlanın.", true);
         } else if (!messages.children.length) welcome(app.mode === "host" ? "Yazın, “Jarvis” deyin ya da CANLI düğmesiyle ekranı birlikte görelim." : "Yazın, mikrofona dokunun ya da CANLI ile sürekli sohbet edin.");
         (ev.confirms || []).forEach(showConfirm);
         refreshCore();
@@ -293,6 +357,9 @@ export function initUI(app) {
       case "tool_start": actStart(ev); break;
       case "tool_end": actEnd(ev); break;
       case "plan": renderPlan(ev); break;
+      case "game_state": renderGame(ev); break;
+      case "llm_notice": sys("🔁 " + ev.text); app.refreshState?.(); break;
+      case "game_step": gameStep(ev); break;
       case "confirm_request": showConfirm(ev); break;
       case "confirm_timeout": if (S.confirm?.id === ev.id) hideConfirm(); break;
       case "error": addMsg("error", "⚠ " + ev.message); blip(200, .15, .04, "square"); break;
@@ -425,7 +492,7 @@ export function initUI(app) {
   const ptrs = new Map();
   let gesture = null;
   wrap.addEventListener("pointerdown", (e) => {
-    if (!S.screenOn || !img.src) return;
+    if (!S.screenOn || !img.src || e.target.closest("#pad")) return;
     wrap.setPointerCapture?.(e.pointerId);
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (ptrs.size === 1) {
@@ -464,10 +531,33 @@ export function initUI(app) {
   wrap.addEventListener("pointercancel", (e) => { ptrs.delete(e.pointerId); gesture = null; });
   wrap.addEventListener("contextmenu", (e) => e.preventDefault());
   wrap.addEventListener("wheel", (e) => { if (!S.screenOn) return; e.preventDefault(); const c = norm(e.clientX, e.clientY); if (c) app.input({ type: "scroll", ...c, dy: e.deltaY > 0 ? -2 : 2 }); }, { passive: false });
-  $$("#screen-keys [data-k]").forEach((b) => (b.onclick = () => app.input({ type: "key", keys: b.dataset.k })));
-  $("#screen-text").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && e.target.value) { app.input({ type: "text", text: e.target.value }); e.target.value = ""; }
+  const rin = new RemoteInput({
+    send: (ev) => app.input(ev),
+    enabled: () => S.screenOn && app.pcConnected(),
+    getPad: () => ({ ...DEFAULT_PAD, ...(app.settings?.pad || {}) }),
+    notify: (t) => sys(t),
   });
+  rin.installGlobal();
+  $$("#screen-keys [data-k]").forEach((b) => rin.holdable(b, b.dataset.k, { tap: () => rin.combo(b.dataset.k) }));
+  rin.mountTyping($("#screen-text"));
+  $("#btn-kb").onclick = () => {
+    if (!S.screenOn && app.canScreen()) toggleScreen(true);
+    rin.kbOpen = !rin.kbOpen;
+    if (rin.kbOpen && !$("#kbd").children.length) rin.mountKeyboard($("#kbd"));
+    $("#kbd").classList.toggle("hidden", !rin.kbOpen);
+    $("#btn-kb").classList.toggle("on", rin.kbOpen);
+    if (!rin.kbOpen && rin.capture) rin.setCapture(false);
+  };
+  $("#btn-pad").onclick = () => {
+    if (!S.screenOn && app.canScreen()) toggleScreen(true);
+    rin.padOn = !rin.padOn;
+    if (rin.padOn) { rin.mountPad($("#pad")); rin.pollGamepad(); sys("🎮 Kumanda açık: sol çubuk = WASD · sağ alan = fare/kamera (dokun = sol tık) · tuşlar basılı tutulabilir. Fiziksel klavye ve Bluetooth kumanda da çalışır."); }
+    else rin.releaseAll();
+    $("#pad").classList.toggle("hidden", !rin.padOn);
+    $("#btn-pad").classList.toggle("on", rin.padOn);
+    document.body.classList.toggle("pad-on", rin.padOn);
+    if (rin.padOn && !rin.capture) rin.setCapture(true);
+  };
 
   // ---------------------------------------------------------- modallar
   const closeOnBg = (id, onClose) => $(id).addEventListener("click", (e) => { if (e.target.id === id.slice(1)) { $(id).classList.add("hidden"); onClose?.(); } });
@@ -592,6 +682,13 @@ export function initUI(app) {
     freellmapi: '<a href="https://github.com/tashfeenahmed/freellmapi" target="_blank">FreeLLMAPI</a> sunucunuzun adresi + Keys sayfasındaki anahtar.',
     openrouter: '<a href="https://openrouter.ai/keys" target="_blank">openrouter.ai/keys</a>', ollama: "Yerel Ollama (anahtar gerekmez).",
   };
+  const PROV_LABEL = {
+    gemini: "Gemini — önerilen · ücretsiz modeller", claude: "Claude — hesabınızla (Claude Code)",
+    chatgpt: "ChatGPT — hesabınızla (Codex)", abacus: "Abacus RouteLLM", freellmapi: "FreeLLMAPI",
+    openrouter: "OpenRouter", ollama: "Ollama (yerel)",
+  };
+  HELP.claude = "Claude Pro/Max hesabınızla çalışır: PC'de Claude Code kurulu olmalı ve <b>Hesapla giriş yap</b> ile bir kez oturum açılmalı. Kullanım hesabınızın limitinden düşer.";
+  HELP.chatgpt = "ChatGPT Plus/Pro hesabınızla çalışır: PC'de Codex CLI kurulu olmalı ve <b>Hesapla giriş yap</b> ile ChatGPT hesabınızla oturum açılmalı.";
   let hostSettings = null;
 
   function collect(root, base) {
@@ -626,10 +723,10 @@ export function initUI(app) {
       ${fld("Adım onayı", chk("agent.step_confirm", s.agent.step_confirm), "PC'de her eylemden önce sorar (adım adım kontrol).")}
       ${fld("Maks. adım", txt("agent.max_steps", s.agent.max_steps, "number"))}
       ${fld("Arayüz sesleri", `<input type="checkbox" id="ui-sounds" ${soundsOn ? "checked" : ""}>`)}
-    </fieldset><fieldset><legend>Yapay zekâ (sırayla denenir)</legend>
-      ${fld("Sıra", txt("llm.order", s.llm.order.join(", ")))}`;
-    s.llm.providers.forEach((p, i) => {
-      html += `<div class="card"><div class="prov-head"><b>${esc(p.name)}</b><span class="badge ${p.api_key_set ? "on" : ""}">${p.api_key_set ? "anahtar var" : "anahtar yok"}</span>
+    </fieldset><fieldset><legend>Yapay zekâ</legend>
+      ${fld("Ana beyin", sel("_primary", s.llm.order[0] || "gemini", s.llm.providers.map((p) => [p.name, PROV_LABEL[p.name] || p.name])), "Önce bu denenir; dolu/hatalıysa sıradakine geçilir.")}`;
+    const card = (p, i, hl = false) => {
+      return `<div class="card${hl ? " hl" : ""}"><div class="prov-head"><b>${esc(hl ? PROV_LABEL[p.name] || p.name : p.name)}</b><span class="badge ${p.api_key_set ? "on" : ""}">${p.api_key_set ? "anahtar var" : "anahtar yok"}</span>
           <label style="margin-left:auto">${chk(`llm.providers.${i}.enabled`, p.enabled)} etkin</label></div>
         <div class="muted">${HELP[p.name] || ""}</div>
         ${fld("API anahtarı", txt(`llm.providers.${i}.api_key`, "", "password", p.api_key || "anahtarı yapıştırın"))}
@@ -639,7 +736,36 @@ export function initUI(app) {
         ${fld("Araç modu", sel(`llm.providers.${i}.tools_mode`, p.tools_mode, ["native", "prompt"]))}
         <div class="prov-actions"><button data-test="${esc(p.name)}">Test et</button><button data-models="${esc(p.name)}">Modelleri listele</button></div>
         <div class="test-result" id="tr-${esc(p.name)}"></div></div>`;
-    });
+    };
+    const acct = (p, i) => `<div class="card acct"><div class="prov-head"><b>${esc(PROV_LABEL[p.name] || p.name)}</b><span class="badge" id="ab-${esc(p.name)}">…</span>
+        <label style="margin-left:auto">${chk(`llm.providers.${i}.enabled`, p.enabled)} kullan</label></div>
+        <div class="muted">${HELP[p.name] || ""}</div>
+        ${fld("Hızlı model", txt(`llm.providers.${i}.models.fast`, p.models.fast, "text", p.type === "claude_cli" ? "haiku" : "hesabın varsayılanı"))}
+        ${fld("Zeki model", txt(`llm.providers.${i}.models.smart`, p.models.smart, "text", p.type === "claude_cli" ? "sonnet / opus" : "hesabın varsayılanı"))}
+        <div class="prov-actions"><button data-acct="${esc(p.name)}" data-act="login">Hesapla giriş yap</button><button data-acct="${esc(p.name)}" data-act="install">Kur</button><button data-acct="${esc(p.name)}" data-act="status">Durum</button><button data-test="${esc(p.name)}">Test et</button></div>
+        <div class="test-result" id="tr-${esc(p.name)}"></div></div>`;
+    const gi = s.llm.providers.findIndex((p) => p.type === "gemini");
+    if (gi >= 0) {
+      const g = s.llm.providers[gi], go = g.options || {};
+      html += card(g, gi, true).replace('<div class="prov-actions">', `${fld("Yalnızca ücretsiz modeller", `<input type="checkbox" data-path="llm.providers.${gi}.options.free_only" ${go.free_only !== false ? "checked" : ""}>`, "Kota dolunca Jarvis sıradaki ücretsiz Gemini modeline kendisi geçer.")}
+        ${fld("Otomatik model değiştir", `<input type="checkbox" data-path="llm.providers.${gi}.options.auto_switch" ${go.auto_switch !== false ? "checked" : ""}>`)}
+        <div class="prov-actions"><button data-free="${esc(g.name)}">Ücretsiz model sırası</button>`);
+    }
+    html += `<h4 class="sub">Hesabımla kullan (API anahtarı gerekmez)</h4>`;
+    s.llm.providers.forEach((p, i) => { if (p.type === "claude_cli" || p.type === "codex_cli") html += acct(p, i); });
+    html += `<details class="more"><summary>Diğer sağlayıcılar (Abacus, FreeLLMAPI…) ve sıra</summary>
+      ${fld("Sıra", txt("llm.order", s.llm.order.join(", ")))}`;
+    s.llm.providers.forEach((p, i) => { if (p.type === "openai") html += card(p, i); });
+    html += `</details>`;
+    const gm = s.game || {};
+    html += `</fieldset><fieldset><legend>Oyun modu</legend>
+      ${fld("Beyin", sel("game.provider", gm.provider || "gemini", s.llm.providers.map((p) => [p.name, PROV_LABEL[p.name] || p.name])), "Hız için Gemini önerilir (hesap tabanlı beyinler her kararda birkaç saniye gecikir).")}
+      ${fld("Model", txt("game.model", gm.model, "text", "boş = sağlayıcının hızlı modeli"))}
+      ${fld("Kare genişliği", txt("game.frame_width", gm.frame_width, "number"))}
+      ${fld("Hareket kareleri", chk("game.motion_frames", gm.motion_frames), "Her kararda 2 kare gönderir (hareket yönünü görür).")}
+      ${fld("Maks. dakika", txt("game.max_minutes", gm.max_minutes, "number"))}
+      ${fld("Ben dokununca duraklat", chk("game.pause_on_user_input", gm.pause_on_user_input))}
+      ${fld("Oyun öndeyken oyna", chk("game.pause_when_unfocused", gm.pause_when_unfocused))}`;
     const lv = s.live || {};
     html += `</fieldset><fieldset><legend>Canlı Mod (ekranı canlı görür, sürekli dinler)</legend>
       ${fld("Model", txt("live.model", lv.model), "Gemini Live modeli. Kabul edilmezse yedek modeller denenir.")}
@@ -694,6 +820,27 @@ export function initUI(app) {
       const r = await app.api("/api/test_provider", { method: "POST", body: { name: btn.dataset.test } }).catch((e) => ({ ok: false, error: e.message }));
       $("#tr-" + btn.dataset.test).textContent = r.ok ? `✓ ${r.model} (${r.ms} ms): ${r.reply}` : `✗ ${r.error}`;
     }));
+    const acctStatus = async (name) => {
+      const badge = $("#ab-" + name);
+      const r = await app.api("/api/account", { method: "POST", body: { name, action: "status" } }).catch((e) => ({ detail: e.message }));
+      if (badge) { badge.textContent = !r.installed ? "kurulu değil" : r.logged_in ? "giriş yapıldı" : "giriş yok"; badge.className = "badge " + (r.logged_in ? "on" : r.installed ? "warn" : ""); }
+      return r;
+    };
+    $$(".acct [data-acct]", b).forEach((btn) => (btn.onclick = async () => {
+      const name = btn.dataset.acct, out = $("#tr-" + name);
+      if (btn.dataset.act === "status") { out.textContent = "kontrol ediliyor…"; const r = await acctStatus(name); out.textContent = r.detail || ""; return; }
+      await saveHost(false);
+      const r = await app.api("/api/account", { method: "POST", body: { name, action: btn.dataset.act } }).catch((e) => ({ message: e.message }));
+      $("#tr-" + name).textContent = r.message || "";
+      if (btn.dataset.act === "login") setTimeout(() => acctStatus(name), 20000);
+    }));
+    s.llm.providers.filter((p) => p.type === "claude_cli" || p.type === "codex_cli").forEach((p) => acctStatus(p.name));
+    $$("[data-free]", b).forEach((btn) => (btn.onclick = async () => {
+      const out = $("#tr-" + btn.dataset.free);
+      out.textContent = "keşfediliyor…";
+      const r = await app.api("/api/gemini/free").catch((e) => ({ error: e.message }));
+      out.innerHTML = r.error ? "✗ " + esc(r.error) : r.chain.map((m, i) => `${i + 1}. ${esc(m)}${r.cooling[m] ? ` <span class="muted">(${esc(r.cooling[m].why)}, ${new Date(r.cooling[m].until * 1000).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}'e kadar)</span>` : ""}${m === r.model ? " ◀ şu an" : ""}`).join("<br>");
+    }));
     $$("[data-models]", b).forEach((btn) => (btn.onclick = async () => {
       const out = $("#tr-" + btn.dataset.models);
       out.textContent = "alınıyor…";
@@ -705,6 +852,8 @@ export function initUI(app) {
   async function saveHost(close) {
     const c = collect($("#settings-body"), hostSettings);
     c.llm.order = String(c.llm.order).split(",").map((x) => x.trim()).filter(Boolean);
+    if (c._primary) c.llm.order = [c._primary, ...c.llm.order.filter((n) => n !== c._primary)];
+    delete c._primary;
     c.llm.providers = c.llm.providers.map((p) => { const o = { ...p }; if (!o.api_key) delete o.api_key; delete o.api_key_set; return o; });
     delete c.server.devices;
     try {
@@ -721,20 +870,26 @@ export function initUI(app) {
       ${fld("Adınız", txt("userName", s.userName))}
       ${fld("Çalışma şekli", sel("mode", s.mode, [["auto", "Otomatik (PC varsa PC, yoksa bu cihaz)"], ["pc", "Her zaman PC"], ["local", "Her zaman bu cihaz"]]))}
       ${fld("Arayüz sesleri", `<input type="checkbox" id="ui-sounds" ${soundsOn ? "checked" : ""}>`)}
-    </fieldset><fieldset><legend>Yapay zekâ (bu cihaz — sırayla denenir)</legend>
-      <p class="muted">Anahtarlar yalnızca bu cihazda saklanır ve doğrudan sağlayıcıya gönderilir.</p>`;
-    s.providers.forEach((p, i) => {
-      html += `<div class="card"><div class="prov-head"><b>${esc(p.name)}</b><span class="badge ${p.apiKey ? "on" : ""}">${p.apiKey ? "anahtar var" : "anahtar yok"}</span>
+    </fieldset><fieldset><legend>Yapay zekâ (bu cihaz)</legend>
+      ${fld("Ana beyin", sel("_primary", s.providers[0]?.name, s.providers.map((p) => [p.name, PROV_LABEL[p.name] || p.name])))}
+      <p class="muted">Anahtarlar yalnızca bu cihazda saklanır ve doğrudan sağlayıcıya gönderilir. Claude/ChatGPT hesap modu PC'ye bağlıyken PC üzerinden çalışır.</p>`;
+    const dcard = (p, i) => {
+      const hl = p.kind === "gemini";
+      return `<div class="card${hl ? " hl" : ""}"><div class="prov-head"><b>${esc(hl ? PROV_LABEL[p.name] || p.name : p.name)}</b><span class="badge ${p.apiKey ? "on" : ""}">${p.apiKey ? "anahtar var" : "anahtar yok"}</span>
         <label style="margin-left:auto">${chk(`providers.${i}.enabled`, p.enabled)} etkin</label></div>
         <div class="muted">${HELP[p.name] || ""}</div>
         ${fld("API anahtarı", txt(`providers.${i}.apiKey`, p.apiKey, "password"))}
         ${p.kind === "openai" ? fld("Base URL", txt(`providers.${i}.baseURL`, p.baseURL, "url", p.name === "freellmapi" ? "https://freellm.ornek.com/v1" : "")) : ""}
         ${fld("Hızlı model", txt(`providers.${i}.fast`, p.fast))}
         ${fld("Zeki model", txt(`providers.${i}.smart`, p.smart))}
+        ${hl ? fld("Yalnızca ücretsiz modeller", `<input type="checkbox" data-path="providers.${i}.freeOnly" ${p.freeOnly !== false ? "checked" : ""}>`, "Kota dolunca sıradaki ücretsiz modele kendiliğinden geçer.") : ""}
         <div class="prov-actions"><button data-test="${i}">Test et</button><button data-models="${i}">Modelleri listele</button></div>
         <div class="test-result" id="tr-${i}"></div></div>`;
-    });
-    html += `<p class="muted">Not: Tarayıcıdan doğrudan erişimde sağlayıcının CORS'a izin vermesi gerekir (Gemini izin verir). İzin vermeyen sağlayıcılar PC'ye bağlıyken PC üzerinden çalışır.</p>
+    };
+    s.providers.forEach((p, i) => { if (p.kind === "gemini") html += dcard(p, i); });
+    html += `<details class="more"><summary>Diğer sağlayıcılar (Abacus, FreeLLMAPI, OpenRouter)</summary>`;
+    s.providers.forEach((p, i) => { if (p.kind !== "gemini") html += dcard(p, i); });
+    html += `</details><p class="muted">Not: Tarayıcıdan doğrudan erişimde sağlayıcının CORS'a izin vermesi gerekir (Gemini izin verir). İzin vermeyen sağlayıcılar PC'ye bağlıyken PC üzerinden çalışır.</p>
       </fieldset><fieldset><legend>Canlı Mod (bu cihaz)</legend>
       ${fld("Model", txt("live.model", s.live.model))}
       ${fld("Ses", sel("live.voice", s.live.voice, LIVE_VOICES))}
@@ -742,6 +897,9 @@ export function initUI(app) {
     </fieldset><fieldset><legend>Ses</legend>
       ${fld("Yanıtları seslendir", chk("voice.speak", s.voice.speak))}
       ${fld("Dil", sel("voice.lang", s.voice.lang, [["tr-TR", "Türkçe"], ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["de-DE", "Deutsch"]]))}
+    </fieldset><fieldset><legend>Uzaktan kumanda (🎮)</legend>
+      ${fld("Bakış hassasiyeti", txt("pad.sens", s.pad?.sens ?? 1.6, "number"))}
+      ${fld("Tuşlar", txt("pad.buttons", s.pad?.buttons ?? "", "text", "space,shift,ctrl,e,r,f,q,tab,esc,1,2,3"), "Kumanda ekranındaki tuşlar (virgülle).")}
     </fieldset><fieldset><legend>PC</legend>
       <p class="muted">${app.pcConnected() ? "✓ Bağlı: " + esc(s.pc.url) : s.pc.token ? "Kayıtlı: " + esc(s.pc.url) + " (şu an ulaşılamıyor)" : "Eşleşmiş PC yok."}</p>
       <div class="prov-actions"><button id="set-pair">PC eşleştir / bağlantı</button></div>
@@ -778,6 +936,8 @@ export function initUI(app) {
     }));
     $("#settings-save").onclick = () => {
       const c = collect(b, app.settings);
+      if (c._primary) { const i = c.providers.findIndex((p) => p.name === c._primary); if (i > 0) c.providers.unshift(...c.providers.splice(i, 1)); }
+      delete c._primary;
       for (const def of DEFAULT_PROVIDERS) { const p = c.providers.find((x) => x.name === def.name); if (p) p.apiKey = String(p.apiKey || "").trim(); }
       app.saveSettings(c);
       $("#settings").classList.add("hidden");

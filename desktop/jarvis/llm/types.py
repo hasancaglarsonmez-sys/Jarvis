@@ -93,8 +93,10 @@ class LLMError(Exception):
     """Sağlayıcı hatası. retryable=True ise router başka sağlayıcıya geçebilir."""
 
     def __init__(self, message: str, *, status: int | None = None, retryable: bool = False,
-                 tools_unsupported: bool = False, provider: str = ""):
+                 tools_unsupported: bool = False, provider: str = "",
+                 retry_at: float | None = None):
         super().__init__(message)
+        self.retry_at = retry_at
         self.status = status
         self.retryable = retryable
         self.tools_unsupported = tools_unsupported

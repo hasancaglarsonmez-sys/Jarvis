@@ -78,7 +78,8 @@ export class PCBackend {
   liveToggle() { this.raw({ type: "live_toggle" }); }
   liveText(text) { this.raw({ type: "live_text", text }); }
   screen(on, { fps = 2, width = 1100, quality = 55 } = {}) { this.raw(on ? { type: "screen_subscribe", fps, width, quality } : { type: "screen_unsubscribe" }); }
-  input(ev) { this.raw({ type: "input", ...ev }); }
+  // ev.type (tap, key_down, mouse_rel…) "action" olarak gider; WS mesaj türü her zaman "input".
+  input(ev) { const { type, ...rest } = ev; return this.raw({ ...rest, type: "input", action: type }); }
   ptt() { return this.api("/api/voice/ptt", { method: "POST" }); }
   setStepMode(on) { return this.api("/api/step_mode", { method: "POST", body: { enabled: on } }); }
   async task(text) {

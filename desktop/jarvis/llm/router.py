@@ -8,6 +8,7 @@ import time
 from typing import TYPE_CHECKING, Optional
 
 from .base import Provider
+from .cli_providers import ClaudeCodeProvider, CodexProvider
 from .gemini import GeminiProvider
 from .openai_compat import OpenAICompatProvider
 from .types import LLMError, LLMResponse, Message, TextCallback, ToolSpec
@@ -28,6 +29,7 @@ class LLMRouter:
         self._cooldown: dict[str, float] = {}
         self.last_provider: Optional[str] = None
         self.last_model: Optional[str] = None
+        self.on_notice = None  # callable(str): model değişimi gibi bildirimler
 
     def available(self) -> list[Provider]:
         return [self.providers[n] for n in self.order if self.providers[n].configured]
@@ -41,6 +43,7 @@ class LLMRouter:
             "name": p.name, "kind": p.kind, "configured": p.configured,
             "models": p.models, "tools_mode": p.tools_mode,
             "cooldown": max(0, int(self._cooldown.get(p.name, 0) - now)),
+            **p.status_extra(),
         } for p in (self.providers[n] for n in self.order)]
 
     async def chat(self, messages: list[Message], tools: list[ToolSpec] | None = None, *,
@@ -65,11 +68,17 @@ class LLMRouter:
                                     temperature=self.temperature if temperature is None
                                     else temperature, max_tokens=max_tokens)
                 self.last_provider, self.last_model = p.name, resp.model
+                if resp.raw.get("notice"):
+                    log.info("%s", resp.raw["notice"])
+                    if self.on_notice:
+                        self.on_notice(resp.raw["notice"])
                 return resp
             except LLMError as e:
                 log.warning("LLM sağlayıcı hatası (%s): %s", p.name, e)
                 errors.append(str(e))
-                if e.status == 429:
+                if e.retry_at:
+                    self._cooldown[p.name] = min(e.retry_at, time.time() + 900)
+                elif e.status == 429:
                     self._cooldown[p.name] = time.time() + 45
                 elif e.status in (401, 403):
                     self._cooldown[p.name] = time.time() + 600
@@ -93,6 +102,10 @@ def build_provider(pc, api_key: str) -> Provider:
             opts["base_url"] = pc.base_url
         common["options"] = opts
         return GeminiProvider(pc.name, **common)
+    if pc.type == "claude_cli":
+        return ClaudeCodeProvider(pc.name, **common)
+    if pc.type == "codex_cli":
+        return CodexProvider(pc.name, **common)
     return OpenAICompatProvider(pc.name, base_url=pc.base_url, **common)
 
 

@@ -31,11 +31,18 @@ class Provider(ABC):
         return bool(self.api_key)
 
     def model_for(self, tier: str) -> str:
+        if tier in ("game", "vision"):  # hız öncelikli: oyun/görsel kararlar hızlı modelle
+            return (self.models.get(tier) or self.models.get("vision") or self.models.get("fast")
+                    or self.models.get("smart") or self.default_model())
         return (self.models.get(tier) or self.models.get("smart") or self.models.get("fast")
                 or self.default_model())
 
     def default_model(self) -> str:
         return ""
+
+    def status_extra(self) -> dict:
+        """Arayüzde gösterilecek ek durum (ör. Gemini'nin o an kullandığı ücretsiz model)."""
+        return {}
 
     @property
     def client(self) -> httpx.AsyncClient:

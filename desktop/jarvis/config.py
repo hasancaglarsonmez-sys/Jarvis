@@ -34,7 +34,7 @@ def data_dir() -> Path:
 
 class ProviderConfig(BaseModel):
     name: str
-    type: Literal["gemini", "openai"] = "openai"
+    type: Literal["gemini", "openai", "claude_cli", "codex_cli"] = "openai"
     enabled: bool = True
     api_key: str = ""
     base_url: str = ""
@@ -48,7 +48,13 @@ def _default_providers() -> list[ProviderConfig]:
         ProviderConfig(name="gemini", type="gemini",
                        models={"fast": "gemini-flash-latest", "smart": "gemini-pro-latest",
                                "vision": "gemini-flash-latest"},
-                       options={"thinking_fast": "low", "thinking_smart": "high"}),
+                       options={"thinking_fast": "low", "thinking_smart": "high",
+                                "free_only": True, "auto_switch": True}),
+        # Hesapla (abonelik) çalışan beyinler: resmi CLI + kullanıcının kendi girişi
+        ProviderConfig(name="claude", type="claude_cli", enabled=False, tools_mode="prompt",
+                       models={"fast": "haiku", "smart": "sonnet", "vision": "sonnet"}),
+        ProviderConfig(name="chatgpt", type="codex_cli", enabled=False, tools_mode="prompt",
+                       models={}),
         ProviderConfig(name="abacus", type="openai", base_url="https://routellm.abacus.ai/v1",
                        models={"fast": "route-llm", "smart": "route-llm"}),
         ProviderConfig(name="freellmapi", type="openai", base_url="http://localhost:3001/v1",
@@ -64,8 +70,8 @@ def _default_providers() -> list[ProviderConfig]:
 
 class LLMConfig(BaseModel):
     providers: list[ProviderConfig] = Field(default_factory=_default_providers)
-    order: list[str] = Field(default_factory=lambda: ["gemini", "abacus", "freellmapi",
-                                                      "openrouter", "ollama"])
+    order: list[str] = Field(default_factory=lambda: ["gemini", "claude", "chatgpt", "abacus",
+                                                      "freellmapi", "openrouter", "ollama"])
     temperature: float = 0.4
 
 
@@ -100,6 +106,23 @@ class LiveConfig(BaseModel):
                               "MEDIA_RESOLUTION_HIGH"] = ""
     silence_ms: int = 700
     auto_start: bool = False
+
+
+class GameConfig(BaseModel):
+    """Otonom oyun modu: oyun penceresini görüp klavye/fareyle oynar."""
+    provider: str = "gemini"     # boş = sıradaki ilk sağlayıcı
+    model: str = ""              # boş = sağlayıcının hızlı modeli (Gemini: gemini-flash-latest)
+    frame_width: int = 896
+    jpeg_quality: int = 60
+    motion_frames: bool = True   # hareketi görmek için ~0.2 sn arayla 2 kare
+    motion_gap: float = 0.18
+    max_minutes: float = 30.0
+    history: int = 6
+    temperature: float = 0.3
+    max_tokens: int = 1500
+    pause_when_unfocused: bool = True   # oyun penceresi önde değilse tuş gönderme
+    pause_on_user_input: bool = True    # kullanıcı klavye/fareye dokunursa duraklat
+    max_stuck: int = 4
 
 
 class DeviceToken(BaseModel):
@@ -162,6 +185,7 @@ class Config(BaseModel):
     llm: LLMConfig = Field(default_factory=LLMConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     live: LiveConfig = Field(default_factory=LiveConfig)
+    game: GameConfig = Field(default_factory=GameConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
     computer: ComputerConfig = Field(default_factory=ComputerConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)

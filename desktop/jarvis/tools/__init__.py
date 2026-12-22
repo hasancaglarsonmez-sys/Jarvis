@@ -10,7 +10,7 @@ log = logging.getLogger("jarvis.tools")
 
 
 def load_all(cfg=None) -> Registry:
-    from . import arduino, browser, coding, files, raspberry, system, web  # noqa: F401
+    from . import arduino, browser, coding, files, game, raspberry, system, web  # noqa: F401
     from .computer import tools as computer_tools  # noqa: F401
     if cfg is not None:
         for mod in (files, arduino, raspberry, browser, computer_tools):

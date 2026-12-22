@@ -19,6 +19,8 @@ from .agent.events import EventBus
 from .agent.intents import FastIntents
 from .agent.memory import Memory
 from .config import Config, data_dir, load_config
+from .game.env import default_env
+from .game.pilot import GamePilot, router_llm
 from .llm.router import build_router
 from .live.session import LiveSession
 from .llm.types import ImagePart
@@ -52,6 +54,7 @@ class JarvisCore:
         self.bus = EventBus()
         self.memory = Memory(data_dir() / "memory.db")
         self.router = build_router(cfg)
+        self._wire_router()
         self.registry = load_all(cfg)
         register_meta_tools(self.registry, self.memory)
         self.agent = Agent(cfg, self.router, self.registry, self.memory, self.bus)
@@ -59,6 +62,12 @@ class JarvisCore:
         self.pairing = Pairing()
         self.live = LiveSession(self)
         self.agent.on_live = self._live_switch
+        self.game = GamePilot(self.bus, cfg, llm=router_llm(lambda: self.router, cfg),
+                              env=default_env(), notes_path=data_dir() / "game_notes.json")
+        self.agent.game = self.game
+        # Uzaktan girdi tek iş parçacığında, sırayla (tuş bas/bırak sırası bozulmasın)
+        import concurrent.futures
+        self.input_exec = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="jarvis-input")
         self.voice = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.started = time.time()
@@ -97,10 +106,22 @@ class JarvisCore:
         if self.loop:
             asyncio.run_coroutine_threadsafe(self.live.toggle(), self.loop)
 
+    def _wire_router(self, old=None):
+        """Model değişim bildirimlerini arayüze iletir; yeniden yüklemede soğuma bilgisi korunur."""
+        def notice(text: str):
+            self.bus.emit_threadsafe("llm_notice", text=text)
+        self.router.on_notice = notice
+        if old is not None:
+            for name, p in self.router.providers.items():
+                prev = old.providers.get(name)
+                if prev is not None and hasattr(p, "pool") and hasattr(prev, "pool"):
+                    p.pool = prev.pool
+
     async def reload(self):
         """Ayarlar değişince LLM sağlayıcılarını ve araç ayarlarını yeniler."""
         old = self.router
         self.router = build_router(self.cfg)
+        self._wire_router(old)
         self.agent.router = self.router
         load_all(self.cfg)
         if self.voice:
@@ -120,6 +141,7 @@ class JarvisCore:
                                                   "muted": self.voice.muted},
             "last_provider": self.router.last_provider, "last_model": self.router.last_model,
             "live": self.live.status(), "step_confirm": self.cfg.agent.step_confirm,
+            "game": self.game.status(),
             "uptime": int(time.time() - self.started),
         }
 
@@ -130,8 +152,45 @@ class JarvisCore:
         return screen.encode(shot.image, max(20, min(quality, 95))).data
 
     def remote_input(self, msg: dict) -> str:
-        """iPad/iPhone'dan doğrudan dokunmatik kontrol (x,y 0..1 oranında)."""
+        """iPad/iPhone'dan doğrudan kontrol: dokunmatik (x,y 0..1 oranında), klavye (basılı tutma
+        dahil), oyun kumandası (göreli fare, düğme bas/bırak)."""
         from .tools.computer import screen, win32
+        t = msg.get("type") or msg.get("action")
+        if t == "input":
+            t = msg.get("action")
+        if self.game.active and not self.game.paused and t not in ("release", "release_all"):
+            self.game.pause(True, "telefondan/tabletten kontrol ediyorsunuz")
+        if t == "key_down":
+            win32.key_down(str(msg.get("keys", "")))
+            return "down"
+        if t == "key_up":
+            win32.key_up(str(msg.get("keys", "")))
+            return "up"
+        if t == "release":
+            for k in msg.get("keys") or []:
+                try:
+                    win32.key_up(str(k))
+                except Exception:
+                    pass
+            for b in msg.get("buttons") or []:
+                try:
+                    win32.mouse_up(str(b))
+                except Exception:
+                    pass
+            return "released"
+        if t == "release_all":
+            return f"released {win32.release_all()}"
+        if t == "mouse_rel":
+            dx = max(-4000, min(4000, int(float(msg.get("dx", 0)))))
+            dy = max(-4000, min(4000, int(float(msg.get("dy", 0)))))
+            win32.move_rel(dx, dy)
+            return "rel"
+        if t == "button":
+            win32.mouse_button(str(msg.get("button") or "left"), bool(msg.get("down")))
+            return "button"
+        if t == "hold":
+            win32.press_combo(str(msg.get("keys", "")), hold=min(float(msg.get("seconds", 0.3)), 10))
+            return "hold"
         mons = screen.monitors()
         idx = self.cfg.computer.monitor
         m = mons[idx] if 0 <= idx < len(mons) else mons[-1]
@@ -139,7 +198,6 @@ class JarvisCore:
         def pt(x, y):
             return int(m["left"] + float(x) * m["width"]), int(m["top"] + float(y) * m["height"])
 
-        t = msg.get("type") or msg.get("action")
         if t in ("tap", "double_tap", "right_click", "move"):
             x, y = pt(msg.get("x", 0.5), msg.get("y", 0.5))
             if t == "move":
@@ -158,7 +216,7 @@ class JarvisCore:
             win32.scroll(int(round(float(msg.get("dy", 0)))), x, y)
             return "scroll"
         if t == "key":
-            win32.press_combo(str(msg.get("keys", "")))
+            win32.press_combo(str(msg.get("keys", "")), int(msg.get("repeat") or 1))
             return "key"
         if t == "text":
             win32.type_text(str(msg.get("text", "")))

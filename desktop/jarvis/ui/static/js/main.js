@@ -7,6 +7,7 @@ import { LocalBackend } from "./backend-local.js";
 import { DeviceVoice } from "./voice.js";
 import { WebLive } from "./live-web.js";
 import { initUI, deviceName, localProjects } from "./ui.js";
+import { GeminiProvider } from "./llm.js";
 
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 const YES = /\b(evet|onaylıyorum|onayla|tamam|olur|yap|devam|yes|okay)\b/i;
@@ -120,6 +121,32 @@ async function start() {
       st.pc.screen(on, { fps: st.mode === "host" ? 1 : 2.5, width: small ? 1000 : 1280, quality: 55 });
     },
     input(ev) { st.pc?.input(ev); },
+    game(action, body = {}) {
+      if (!st.pc?.connected) return Promise.reject(new Error("Oyun modu PC'de çalışır — önce PC'ye bağlanın."));
+      return st.pc.api("/api/game", { method: "POST", body: { action, ...body } });
+    },
+    /** Tek alanla Gemini kurulumu: anahtarı kaydeder, Gemini'yi ilk sıraya alır ve dener. */
+    async setGeminiKey(key) {
+      key = String(key || "").trim();
+      if (st.mode === "host" || (st.pc?.connected && st.active === st.pc)) {
+        const cur = await st.pc.api("/api/settings");
+        const order = ["gemini", ...cur.llm.order.filter((n) => n !== "gemini")];
+        const providers = cur.llm.providers.map((p) => { const o = { ...p }; delete o.api_key_set; if (p.name === "gemini") { o.api_key = key; o.enabled = true; } else delete o.api_key; return o; });
+        await st.pc.api("/api/settings", { method: "PUT", body: { llm: { ...cur.llm, order, providers } } });
+        const r = await st.pc.api("/api/test_provider", { method: "POST", body: { name: "gemini" } }).catch((e) => ({ ok: false, error: e.message }));
+        app.refreshState();
+        return r;
+      }
+      const g = settings.providers.find((p) => p.name === "gemini");
+      g.apiKey = key; g.enabled = true;
+      settings.providers = [g, ...settings.providers.filter((p) => p !== g)];
+      app.saveSettings(settings);
+      const t0 = performance.now();
+      try {
+        const r = await new GeminiProvider(g).chat([{ role: "user", text: "Sadece 'hazır' yaz." }], { tier: "fast" });
+        return { ok: true, model: r.model, ms: Math.round(performance.now() - t0) };
+      } catch (e) { return { ok: false, error: e.message || String(e) }; }
+    },
     api: (path, opts) => st.pc.api(path, opts),
     pcConnected: () => !!st.pc?.connected,
     async pairPC(url, code, name) {
@@ -167,7 +194,7 @@ async function start() {
 
   // ------------------------------------------------------------ yönlendirme
   // Etkin arka ucun bütün olayları arayüze gider; diğerlerinden yalnızca ilgili olanlar.
-  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "tool_start", "tool_end", "plan", "reminder", "device_paired"]);
+  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step"]);
   function route(ev, from) {
     if (ev.type === "confirm_request") st.confirmOwner.set(ev.id, from === "pc" ? st.pc : from === "live" ? (ev.fromPC ? st.pc : st.local) : st.local);
     if (from === "live") {

@@ -35,6 +35,9 @@ KEYWORDS = {
     "browser": r"site|sayfa|tarayıcı|browser|form doldur|giriş yap|login|sipariş|bilet|"
                r"rezervasyon|gmail|instagram|twitter|linkedin|amazon|trendyol|hepsiburada|"
                r"youtube|google'?da",
+    "game": r"\boyun|\boyna(?!t)|\bgame\b|\bplay\b|minecraft|roblox|fortnite|valorant|"
+            r"satranç|chess|steam\b|seviye(?:yi)? geç|bölüm(?:ü)? geç|level|gta|fifa|"
+            r"pubg|zelda|mario|tetris|yılan oyunu",
 }
 KEYWORDS["circuit"] = KEYWORDS["arduino"]
 
@@ -112,6 +115,7 @@ class Agent:
         self._inbox: list[tuple[str, list[ImagePart]]] = []
         self.intents = None  # app.py tarafından atanır (FastIntents)
         self.on_live = None  # app.py: Canlı Mod aç/kapat (async callable)
+        self.game = None  # app.py: GamePilot (otonom oyun modu)
         self.last_reply = ""
 
     @property
@@ -119,10 +123,15 @@ class Agent:
         return self._task is not None and not self._task.done()
 
     def cancel(self) -> bool:
+        """Yürüyen görevi ve (varsa) oyun pilotunu durdurur."""
+        stopped = False
+        if self.game is not None and self.game.active:
+            self.game.request_stop("kullanıcı durdurdu")
+            stopped = True
         if self.busy:
             self._task.cancel()
-            return True
-        return False
+            stopped = True
+        return stopped
 
     async def handle(self, text: str, *, images: list[ImagePart] | None = None,
                      session: str = "default", source: str = "ui") -> str:
@@ -139,8 +148,10 @@ class Agent:
             asyncio.get_running_loop().create_task(self.on_live(on))
             return reply
         if STOP_WORDS.match(text):
+            playing = self.game is not None and self.game.active
             stopped = self.cancel()
-            reply = "Durdurdum, efendim." if stopped else "Şu an yürüyen bir görev yok."
+            reply = ("Oyunu durdurdum, efendim." if playing else "Durdurdum, efendim.") \
+                if stopped else "Şu an yürüyen bir görev yok."
             await self.bus.emit("assistant_message", text=reply, session=session, final=True)
             return reply
         if self.busy:
@@ -209,8 +220,16 @@ class Agent:
         facts = [t for _, t in self.memory.facts(40)]
         all_cats = set(self.registry.categories())
         hidden = sorted(all_cats - cats - {"meta"})
+        extra = ""
+        if self.game is not None and self.game.active:
+            g = self.game.status()
+            extra = (f"## Oyun pilotu ŞU AN ÇALIŞIYOR\n- Pencere: \"{g['window']}\" · hedef: "
+                     f"{g['goal']} · adım {g['step']} · "
+                     f"{'duraklatıldı: ' + g['pause_reason'] if g['paused'] else 'oynuyor'}\n"
+                     "- Kullanıcının oyunla ilgili isteklerini game_control ile ilet (hint/goal/"
+                     "pause/resume/stop). Pilot oynarken kendin oyuna tuş/fare gönderme.")
         system = prompts.build_system_prompt(
-            user_name=self.cfg.agent.user_name, facts=facts, source=source,
+            user_name=self.cfg.agent.user_name, facts=facts, source=source, extra=extra,
             workspace=str(self.cfg.workspace_dir), hidden_categories=hidden)
         msgs = [Message.system(system)]
         for role, content in self.memory.history(session, self.cfg.agent.history_turns):
@@ -238,6 +257,8 @@ class Agent:
 
     async def _llm_loop(self, text, images, session, source) -> str:
         tier, cats = classify(text)
+        if self.game is not None and self.game.active:
+            cats.add("game")
         if not self.cfg.computer.browser_automation:
             cats.discard("browser")
         messages = self._build_messages(text, images, session, source, cats)
@@ -307,7 +328,8 @@ def _preview_args(args: dict) -> dict:
 
 def register_meta_tools(registry: Registry, memory: Memory):
     @registry.tool("Ek araç gruplarını yükler. Gruplar: code (kodlama/terminal), arduino, "
-                   "circuit (devre şeması), pi (Raspberry Pi), browser (web otomasyonu).",
+                   "circuit (devre şeması), pi (Raspberry Pi), browser (web otomasyonu), "
+                   "game (video oyunu oynama).",
                    category="meta", thread="loop")
     def load_tools(categories: list[str]) -> str:  # agent döngüsü özel olarak işler
         return "ok"

@@ -82,14 +82,21 @@ class ToolCallIn(BaseModel):
 
 
 class InputIn(BaseModel):
-    type: str  # tap | double_tap | right_click | move | scroll | key | text | drag
+    # tap | double_tap | right_click | move | scroll | key | text | drag | key_down | key_up |
+    # hold | mouse_rel | button | release | release_all
+    type: str
     x: float | None = None  # 0..1 (ekran genişliğine oranla)
     y: float | None = None
     x2: float | None = None
     y2: float | None = None
+    dx: float | None = None
     dy: float | None = None
     keys: str | None = None
     text: str | None = None
+    button: str | None = None
+    down: bool | None = None
+    seconds: float | None = None
+    repeat: int | None = None
 
 
 def _decode_images(items: list[str]) -> list[ImagePart]:
@@ -249,6 +256,38 @@ def create_app(core: "JarvisCore") -> FastAPI:
         p = core.router.get(provider)
         return {"models": await p.list_models() if p else []}
 
+    @app.get("/api/gemini/free", dependencies=[Depends(auth)])
+    async def gemini_free(tier: str = "smart"):
+        """Gemini'nin deneyeceği ücretsiz model sırası ve doluluk durumu."""
+        g = core.router.get("gemini")
+        if g is None or not hasattr(g, "pool"):
+            raise HTTPException(409, "Gemini etkin değil")
+        chain = await g.model_chain(tier)
+        return {"chain": chain, **g.pool.status()}
+
+    @app.post("/api/account", dependencies=[Depends(local_only)])
+    async def account(body: dict[str, Any]):
+        """Hesapla çalışan beyinler (Claude Code / Codex): durum, giriş, kurulum."""
+        from ..config import ProviderConfig
+        from ..llm.cli_providers import (CLIProvider, account_status, open_install_window,
+                                         open_login_window)
+        from ..llm.router import build_provider
+        name = str(body.get("name", ""))
+        p = core.router.get(name)
+        if p is None:  # devre dışıysa da durum/giriş yapılabilsin
+            pc = next((x for x in core.cfg.llm.providers if x.name == name), None)
+            if pc is None:
+                pc = ProviderConfig(name=name, type="claude_cli" if name == "claude" else "codex_cli")
+            p = build_provider(pc, "")
+        if not isinstance(p, CLIProvider):
+            raise HTTPException(400, "Bu sağlayıcı hesap tabanlı değil")
+        action = body.get("action", "status")
+        if action == "login":
+            return open_login_window(p)
+        if action == "install":
+            return open_install_window(p)
+        return await account_status(p)
+
     @app.post("/api/test_provider", dependencies=[Depends(local_only)])
     async def test_provider(body: dict[str, Any]):
         from ..llm.types import Message
@@ -313,10 +352,39 @@ def create_app(core: "JarvisCore") -> FastAPI:
         return Response(content=data, media_type="image/jpeg",
                         headers={"Cache-Control": "no-store"})
 
+    async def run_input(msg: dict):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(core.input_exec, core.remote_input, msg)
+
     @app.post("/api/input", dependencies=[Depends(auth)])
     async def remote_input(body: InputIn):
-        return {"ok": True, "result": await asyncio.to_thread(core.remote_input,
-                                                               body.model_dump())}
+        try:
+            return {"ok": True, "result": await run_input(body.model_dump(exclude_none=True))}
+        except Exception as e:
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    # ----------------------------------------------------------------- oyun
+    @app.get("/api/game", dependencies=[Depends(auth)])
+    async def game_status():
+        return core.game.status()
+
+    @app.post("/api/game", dependencies=[Depends(auth)])
+    async def game_action(body: dict[str, Any]):
+        action = str(body.get("action", "status"))
+        g = core.game
+        if action == "start":
+            msg = await g.start(str(body.get("goal", "")), window=str(body.get("window", "")),
+                                minutes=float(body.get("minutes") or 0),
+                                controls=str(body.get("controls", "")))
+        elif action == "stop":
+            msg = await g.stop("kullanıcı durdurdu")
+        elif action in ("pause", "resume"):
+            msg = g.pause(action == "pause", "arayüzden duraklatıldı")
+        elif action == "hint":
+            msg = g.hint(str(body.get("text", "")))
+        else:
+            msg = ""
+        return {**g.status(), "message": msg}
 
     @app.get("/api/stats", dependencies=[Depends(auth)])
     async def stats():
@@ -382,6 +450,8 @@ def create_app(core: "JarvisCore") -> FastAPI:
         await websocket.accept()
         send_lock = asyncio.Lock()
         screen_task: Optional[asyncio.Task] = None
+        held_keys: set[str] = set()      # bu bağlantının basılı tuttukları (kopunca bırakılır)
+        held_buttons: set[str] = set()
 
         async def send(obj: dict):
             async with send_lock:
@@ -442,8 +512,28 @@ def create_app(core: "JarvisCore") -> FastAPI:
                         screen_task.cancel()
                         screen_task = None
                 elif kind == "input":
-                    res = await asyncio.to_thread(core.remote_input, msg)
-                    await send({"type": "input_result", "result": res})
+                    act = msg.get("action")
+                    if act == "key_down":
+                        held_keys.add(str(msg.get("keys", "")))
+                    elif act == "key_up":
+                        held_keys.discard(str(msg.get("keys", "")))
+                    elif act == "button":
+                        (held_buttons.add if msg.get("down") else held_buttons.discard)(
+                            str(msg.get("button") or "left"))
+                    elif act == "release_all":
+                        held_keys.clear()
+                        held_buttons.clear()
+                    fut = asyncio.get_running_loop().run_in_executor(
+                        core.input_exec, core.remote_input, msg)
+                    if act in ("key_down", "key_up", "mouse_rel", "button"):
+                        # Hızlı oyun girdileri: yanıt beklenmez (sıra tek iş parçacığında korunur)
+                        fut.add_done_callback(lambda f: f.exception())
+                    else:
+                        try:
+                            res = await fut
+                        except Exception as e:
+                            res = f"HATA: {e}"
+                        await send({"type": "input_result", "action": act, "result": res})
                 elif kind == "ptt" and core.voice:
                     core.voice.push_to_talk()
                 elif kind in ("live_start", "live_stop", "live_toggle"):
@@ -462,6 +552,11 @@ def create_app(core: "JarvisCore") -> FastAPI:
             unsubscribe()
             if screen_task:
                 screen_task.cancel()
+            if held_keys or held_buttons:
+                # Bağlantı koptu: telefonda basılı kalan tuşlar PC'de takılı kalmasın
+                asyncio.get_running_loop().run_in_executor(
+                    core.input_exec, core.remote_input,
+                    {"type": "release", "keys": list(held_keys), "buttons": list(held_buttons)})
 
     # Arayüz (PWA ile aynı dosyalar) kökten sunulur — en sonda, API yollarını gölgelemesin.
     if STATIC.exists():

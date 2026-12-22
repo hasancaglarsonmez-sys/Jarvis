@@ -173,3 +173,128 @@ async def test_router_failover():
     resp = await r.chat([Message.user("hi")])
     assert resp.text == "ok" and r.last_provider == "b"
     assert r.status()[0]["cooldown"] > 0
+
+
+# ------------------------------------------------------------ Gemini ücretsiz model havuzu
+from jarvis.llm.gemini_free import classify_error, rank_models  # noqa: E402
+
+LIST = {"models": [
+    {"name": f"models/{n}", "supportedGenerationMethods": ["generateContent"]} for n in (
+        "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash",
+        "gemini-3.5-flash-preview-11-2026", "gemini-flash-latest", "gemini-2.5-flash-image",
+        "gemini-2.5-flash-preview-tts", "gemma-3-27b-it", "gemma-3-4b-it", "gemma-3n-e4b-it",
+        "gemini-embedding-001")] + [{"name": "models/text-embedding-004",
+                                     "supportedGenerationMethods": ["embedContent"]}]}
+
+
+def test_rank_free_models():
+    names = [m["name"].removeprefix("models/") for m in LIST["models"]]
+    r = rank_models(names, free_only=True, tier="smart")
+    assert r[0] == "gemini-flash-latest"
+    assert r[1] == "gemini-3.5-flash"          # en yeni sürüm önce
+    assert "gemini-2.5-pro" not in r            # ücretsiz modda pro yok
+    assert r[-1] == "gemma-3-27b-it"            # Gemma son çare
+    assert not any(x in " ".join(r) for x in ("image", "tts", "embedding", "4b", "e4b"))
+    assert r.index("gemini-2.5-flash") < r.index("gemini-2.5-flash-lite")
+    assert "gemini-2.5-pro" in rank_models(names, free_only=False, tier="smart")
+
+
+def test_classify_quota_errors():
+    per_min = json.dumps({"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": [
+        {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [
+            {"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]},
+        {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "37s"}]}})
+    i = classify_error(429, "gemini HTTP 429: " + per_min, now=1000.0)
+    assert i.kind == "minute" and i.retry_at == 1037.0
+    per_day = per_min.replace("PerMinute", "PerDay")
+    assert classify_error(429, per_day, now=0).kind == "day"
+    zero = '{"error":{"code":429,"message":"Quota exceeded for metric: x, limit: 0, model: gemini-2.5-pro"}}'
+    assert classify_error(429, zero).kind == "free_zero"
+    assert classify_error(503, "The model is overloaded").kind == "overloaded"
+    assert classify_error(404, "models/x is not found").kind == "gone"
+    assert classify_error(400, "API key not valid. Please pass a valid API key.") is None
+    assert classify_error(None, "bağlantı hatası") is None
+
+
+@pytest.mark.asyncio
+async def test_gemini_switches_to_next_free_model_when_quota_full():
+    calls = []
+
+    def handler(req: httpx.Request):
+        if req.method == "GET":
+            return httpx.Response(200, json=LIST)
+        model = req.url.path.split("/models/")[1].split(":")[0]
+        body = json.loads(req.content)
+        calls.append((model, body))
+        if model in ("gemini-flash-latest", "gemini-3.5-flash"):
+            return httpx.Response(429, json={"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
+                                                       "message": "quota", "details": [
+                {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "40s"}]}})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [
+            {"text": f"ok {model}"}]}, "finishReason": "STOP"}]})
+
+    p = GeminiProvider("gemini", api_key="k", models={"fast": "gemini-flash-latest"})
+    p._client = mock_client(handler)
+    r = await p.chat([Message.system("sys"), Message.user("selam")], TOOLS, tier="fast")
+    assert [c[0] for c in calls] == ["gemini-flash-latest", "gemini-3.5-flash",
+                                     "gemini-3.5-flash-preview-11-2026"]
+    assert r.text == "ok gemini-3.5-flash-preview-11-2026"
+    assert "gemini-flash-latest" in r.raw["notice"]
+    # İkinci çağrı soğumadaki modelleri hiç denemez
+    calls.clear()
+    await p.chat([Message.user("tekrar")], tier="fast")
+    assert [c[0] for c in calls] == ["gemini-3.5-flash-preview-11-2026"]
+    st = p.status_extra()
+    assert st["model"] == "gemini-3.5-flash-preview-11-2026" and "gemini-flash-latest" in st["cooling"]
+
+
+@pytest.mark.asyncio
+async def test_gemini_gemma_fallback_uses_prompt_tools_and_no_system():
+    calls = []
+
+    def handler(req: httpx.Request):
+        if req.method == "GET":
+            return httpx.Response(200, json={"models": [
+                {"name": "models/gemma-3-27b-it", "supportedGenerationMethods": ["generateContent"]}]})
+        model = req.url.path.split("/models/")[1].split(":")[0]
+        body = json.loads(req.content)
+        calls.append((model, body))
+        if model.startswith("gemini"):
+            return httpx.Response(429, json={"error": {"code": 429, "message": "per day quota"}})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text":
+            'Açıyorum <tool_call>{"name": "open_app", "arguments": {"name": "chrome"}}</tool_call>'}]},
+            "finishReason": "STOP"}]})
+
+    p = GeminiProvider("gemini", api_key="k", models={"smart": "gemini-flash-latest"})
+    p._client = mock_client(handler)
+    r = await p.chat([Message.system("SİSTEM"), Message.user("chrome aç")], TOOLS)
+    model, body = calls[-1]
+    assert model == "gemma-3-27b-it"
+    assert "systemInstruction" not in body and "tools" not in body
+    assert "SİSTEM" in body["contents"][0]["parts"][0]["text"]
+    assert r.tool_calls[0].name == "open_app" and r.text == "Açıyorum"
+
+
+@pytest.mark.asyncio
+async def test_gemini_all_full_raises_with_retry_time_and_router_falls_back():
+    def handler(req: httpx.Request):
+        if req.method == "GET":
+            return httpx.Response(200, json={"models": [
+                {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]}]})
+        return httpx.Response(429, json={"error": {"code": 429, "message": "limit exceeded per day"}})
+
+    g = GeminiProvider("gemini", api_key="k", models={"fast": "gemini-flash-latest"})
+    g._client = mock_client(handler)
+
+    def oa(req):
+        return httpx.Response(200, json={"choices": [{"message": {"content": "yedek"}}]})
+    o = OpenAICompatProvider("abacus", api_key="k", base_url="https://x/v1",
+                             models={"fast": "route-llm"})
+    o._client = mock_client(oa)
+    router = LLMRouter([g, o], ["gemini", "abacus"])
+    notes = []
+    router.on_notice = notes.append
+    r = await router.chat([Message.user("selam")], tier="fast")
+    assert r.text == "yedek" and r.provider == "abacus"
+    assert router.status()[0]["cooldown"] > 800  # 15 dk sonra istek atmadan yeniden bakılır
+    assert router.status()[0]["cooling"]["gemini-2.5-flash"]["why"] == "günlük kota doldu"

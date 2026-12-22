@@ -171,3 +171,27 @@ async def test_fast_intents(tmp_path, monkeypatch):
     out = await fi2.try_handle("google'da arduino servo ara", None)
     assert "arduino servo" in out and calls[-1][1].endswith("arduino+servo")
     assert await fi2.try_handle("bir python oyunu yaz ve çalıştır", None) is None
+
+
+@pytest.mark.asyncio
+async def test_keyboard_fast_intents(monkeypatch):
+    reg = Registry()
+    calls = []
+
+    @reg.tool("klavye", category="computer")
+    def keyboard(action: str = "press", keys: str = "", seconds: float = 0.5,
+                 repeat: int = 1) -> str:
+        calls.append((action, keys, seconds, repeat))
+        return f"{action} {keys}"
+
+    import jarvis.agent.intents as mod
+    monkeypatch.setattr(mod.sys, "platform", "win32")
+    fi = FastIntents(reg)
+    monkeypatch.undo()
+    assert await fi.try_handle("enter'a bas", None) == "press enter"
+    assert await fi.try_handle("ctrl + s tuşuna bas", None) == "press ctrl+s"
+    assert await fi.try_handle("f5'e 3 kere bas", None) == "press f5"
+    assert calls[-1] == ("press", "f5", 0.5, 3)
+    assert await fi.try_handle("w tuşunu 2,5 saniye basılı tut", None) == "hold w"
+    assert calls[-1] == ("hold", "w", 2.5, 1)
+    assert await fi.try_handle("kaydet butonuna bas", None) is None  # tuş değil → LLM

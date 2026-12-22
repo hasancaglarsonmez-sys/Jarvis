@@ -161,3 +161,44 @@ def test_stats_projects_and_remote_tools(core):
     remote = TestClient(create_app(core), client=("192.168.1.50", 5000))
     assert remote.get("/api/tools/specs").status_code == 401
     assert remote.get("/api/projects").status_code == 401
+
+
+def test_game_api_and_remote_input_routing(core):
+    from jarvis.server.api import create_app
+    calls = []
+    core.remote_input = lambda msg: calls.append(dict(msg)) or "ok"
+    app = create_app(core)
+    local = TestClient(app, base_url="http://127.0.0.1:8765")
+    st = local.get("/api/game").json()
+    assert st["active"] is False and "supported" in st
+    assert "game" in local.get("/api/state").json()
+    if not st["supported"]:  # Windows dışı: anlaşılır hata
+        assert local.post("/api/game", json={"action": "start", "goal": "x"}).json()[
+            "message"].startswith("HATA")
+    # REST girdisi
+    r = local.post("/api/input", json={"type": "key_down", "keys": "w"}).json()
+    assert r == {"ok": True, "result": "ok"} and calls[-1] == {"type": "key_down", "keys": "w"}
+    # WS: eylem 'action' alanında gelir; basılı kalanlar bağlantı kopunca bırakılır
+    with local.websocket_connect("/ws", headers={"host": "127.0.0.1:8765"}) as ws:
+        ws.receive_json()  # hello
+        ws.send_json({"type": "input", "action": "tap", "x": 0.5, "y": 0.5})
+        while True:
+            m = ws.receive_json()
+            if m["type"] == "input_result":
+                break
+        assert m["action"] == "tap" and m["result"] == "ok"
+        ws.send_json({"type": "input", "action": "key_down", "keys": "shift"})
+        ws.send_json({"type": "input", "action": "button", "button": "left", "down": True})
+        ws.send_json({"type": "input", "action": "mouse_rel", "dx": 5, "dy": -3})
+        ws.send_json({"type": "ping"})
+        while ws.receive_json()["type"] != "pong":
+            pass
+    import time
+    for _ in range(50):
+        if calls and calls[-1].get("type") == "release":
+            break
+        time.sleep(0.02)
+    rel = calls[-1]
+    assert rel["type"] == "release" and rel["keys"] == ["shift"] and rel["buttons"] == ["left"]
+    acts = [c.get("action") for c in calls if c.get("type") == "input"]
+    assert acts == ["tap", "key_down", "button", "mouse_rel"]

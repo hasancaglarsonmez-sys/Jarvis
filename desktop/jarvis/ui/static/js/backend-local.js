@@ -34,6 +34,7 @@ export class LocalBackend {
     this.kind = "local";
     this.settings = settings;
     this.router = new Router(settings.providers);
+    this.router.onNotice = (t) => this.emit({ type: "llm_notice", text: t });
     this.tools = buildTools();
     this.listeners = new Set();
     this.busy = false;
@@ -45,7 +46,7 @@ export class LocalBackend {
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   emit(ev) { ev.ts = Date.now() / 1000; for (const fn of this.listeners) { try { fn(ev); } catch (e) { console.error(e); } } }
   reload(settings) { this.settings = settings; this.router.reload(settings.providers); this.emitProviders(); }
-  providers() { return this.router.providers.map((p) => ({ name: p.name, configured: p.configured, model: p.cfg.fast })); }
+  providers() { return this.router.providers.map((p) => ({ name: p.name, configured: p.configured, model: p.pool?.used || p.cfg.fast, switch: p.pool?.sw || "" })); }
   emitProviders() { this.emit({ type: "providers", providers: this.providers() }); }
   async connect() {
     this.emit({ type: "hello", local: true, busy: false, history: memory.history(), providers: this.providers() });
@@ -85,7 +86,7 @@ export class LocalBackend {
         if (this.inbox.length) msgs.push({ role: "user", text: "[Kullanıcı görev sürerken ekledi]: " + this.inbox.splice(0).join("\n") });
         this.emit({ type: "status", state: "thinking", step });
         r = await this.router.chat(msgs, { tools: specs, tier, signal, onText: (t) => this.emit({ type: "text_delta", text: t, step }) });
-        msgs.push({ role: "assistant", text: r.text, toolCalls: r.toolCalls, geminiParts: r.geminiParts });
+        msgs.push({ role: "assistant", text: r.text, toolCalls: r.toolCalls, geminiParts: r.geminiParts, geminiModel: r.geminiModel });
         if (!r.toolCalls.length) { final = r.text; break; }
         this.emit({ type: "status", state: "acting", step });
         for (const call of r.toolCalls) {

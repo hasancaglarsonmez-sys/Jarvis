@@ -53,6 +53,12 @@
             <span class="k">SES</span><span></span><span class="v"><button class="mini" id="btn-speak">AÇIK</button></span>
           </div>
         </section>
+        <section class="hud-box" id="game-box"><h3>OYUN MODU <span id="game-badge" class="badge">KAPALI</span></h3>
+          <div id="game-info" class="muted">Jarvis oyunu sizin yerinize oynar: oyunu açın, hedefi yazın.</div>
+          <div class="game-row"><input id="game-goal" placeholder="ör. Minecraft'ta 5 odun topla" enterkeyhint="go"><button id="game-start" class="mini">OYNA</button></div>
+          <div class="game-row"><button id="game-pause" class="mini" disabled>DURAKLAT</button><button id="game-stop" class="mini" disabled>DURDUR</button><span id="game-meta" class="muted"></span></div>
+          <div id="game-thought"></div>
+        </section>
         <section class="hud-box"><h3>HIZLI KOMUT</h3><div id="quick"></div></section>
       </aside>
 
@@ -83,14 +89,15 @@
 
       <aside id="right" class="panel">
         <section class="hud-box" id="screen-box">
-          <h3>EKRAN <button id="btn-screen" class="mini">AÇ</button><button id="btn-screen-full" class="mini">⛶</button></h3>
-          <div id="screen-wrap"><img id="screen-img" alt=""><div id="screen-hint">PC ekranı burada canlı görünür.<br>Dokun = tıkla · basılı tut = sağ tık · iki parmak = kaydır</div></div>
+          <h3>EKRAN <button id="btn-screen" class="mini">AÇ</button><button id="btn-kb" class="mini" title="Klavye: tüm tuşlar, kısayollar, fiziksel klavye">⌨</button><button id="btn-pad" class="mini" title="Oyun kumandası: WASD çubuğu, fare/kamera, eylem tuşları">🎮</button><button id="btn-screen-full" class="mini">⛶</button></h3>
+          <div id="screen-wrap"><img id="screen-img" alt=""><div id="screen-hint">PC ekranı burada canlı görünür.<br>Dokun = tıkla · basılı tut = sağ tık · iki parmak = kaydır</div><div id="pad" class="hidden"></div></div>
           <div id="screen-keys">
             <input id="screen-text" placeholder="PC'ye yaz…" enterkeyhint="send">
             <button data-k="enter">⏎</button><button data-k="backspace">⌫</button><button data-k="esc">ESC</button>
             <button data-k="alt+tab">ALT+TAB</button><button data-k="win">WIN</button><button data-k="ctrl+c">KOPYALA</button>
             <button data-k="ctrl+v">YAPIŞTIR</button><button data-k="win+d">MASAÜSTÜ</button>
           </div>
+          <div id="kbd" class="hidden"></div>
         </section>
         <section class="hud-box grow"><h3>AKTİVİTE</h3><div id="activity"></div></section>
       </aside>

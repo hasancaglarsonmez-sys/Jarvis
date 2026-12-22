@@ -62,6 +62,56 @@ class FastIntents:
         win = sys.platform == "win32"
         r = self.rule
 
+        # ---- oyun modu (pilot çalışırken): durdur / duraklat / devam
+        def _pilot(ctx):
+            g = getattr(getattr(ctx, "agent", None), "game", None)
+            return g if g is not None and g.active else None
+
+        @r(r"(?:oyunu|oynamayı|oyun modunu)\s+(?:durdur|bitir|bırak|kapat|sonlandır)|oynamayı bırak")
+        async def game_stop(m, s, ctx):
+            g = _pilot(ctx)
+            return await g.stop("kullanıcı istedi") if g else None
+
+        @r(r"(?:oyunu\s+)?(?:duraklat|beklet)|oyunu durdur(?:up)? bekle|pause (?:the )?game")
+        async def game_pause(m, s, ctx):
+            g = _pilot(ctx)
+            return g.pause(True, "kullanıcı istedi") if g else None
+
+        @r(r"(?:oyuna\s+)?devam(?:\s+et)?|oynamaya devam(?:\s+et)?|resume(?: (?:the )?game)?")
+        async def game_resume(m, s, ctx):
+            g = _pilot(ctx)
+            return g.pause(False) if g and g.paused else None
+
+        # ---- klavye: "enter'a bas", "ctrl+c bas", "w tuşunu 3 saniye basılı tut"
+        def _keyname(raw: str) -> Optional[str]:
+            from ..tools.computer import win32
+            k = raw.strip().lower()
+            k = re.sub(r"\s*(?:tuşuna|tuşlarına|tuşunu|tuşlarını|tuşu|tuşları|tuş)$", "", k)
+            if "'" in k or "’" in k:
+                k = re.split(r"['’]", k)[0]
+            k = re.sub(r"\s*\+\s*", "+", k).replace(" ", "")
+            try:
+                win32.parse_keys(k)
+            except Exception:
+                return None
+            return k
+
+        @r(r"(.{1,30}?)\s+(\d+(?:[.,]\d+)?)\s*(?:saniye|sn|s)\s+(?:basılı\s+tut|bas(?:ılı)?)")
+        async def key_hold(m, s, ctx):
+            k = _keyname(m.group(1))
+            if not win or not k:
+                return None
+            secs = min(30.0, float(m.group(2).replace(",", ".")))
+            return await s.call("keyboard", ctx, action="hold", keys=k, seconds=secs)
+
+        @r(r"(.{1,30}?)\s+(?:(\d{1,2})\s*(?:kere|kez|defa)\s+)?bas(?:ar mısın|abilir misin|ın)?")
+        async def key_press(m, s, ctx):
+            k = _keyname(m.group(1))
+            if not win or not k:
+                return None
+            n = int(m.group(2) or 1)
+            return await s.call("keyboard", ctx, action="press", keys=k, repeat=min(n, 50))
+
         @r(r"(?:sesi?|ses seviyesini?|volume)\s*(?:" + _N + r")\s*(?:yap|ayarla|olsun|e getir|a getir|set)?")
         async def vol_set(m, s, ctx):
             n = _num(m)

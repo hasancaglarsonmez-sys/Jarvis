@@ -2,9 +2,11 @@
 // Mesaj biçimi: {role, text, images:[{data(b64), mime}], toolCalls:[{id,name,args,providerId}],
 //               toolCallId, toolName, toolProviderId, geminiParts}
 
+import { poolFor, pool, classifyError, isGemma } from "./gemini-free.js";
+
 export class LLMError extends Error {
-  constructor(message, { status = 0, toolsUnsupported = false, provider = "" } = {}) {
-    super(message); this.status = status; this.toolsUnsupported = toolsUnsupported; this.provider = provider;
+  constructor(message, { status = 0, toolsUnsupported = false, provider = "", retryAt = 0 } = {}) {
+    super(message); this.status = status; this.toolsUnsupported = toolsUnsupported; this.provider = provider; this.retryAt = retryAt;
   }
 }
 const uid = () => "call_" + Math.random().toString(36).slice(2, 12);
@@ -100,7 +102,7 @@ export class GeminiProvider {
   contents(messages, native, model) {
     const msgs = native ? messages : promptTools.flatten(messages);
     const system = [], out = [];
-    const needsSig = !/^gemini-(1|2)/.test(model);
+    const needsSig = !/^(gemini-(1|2)|gemma)/.test(model);
     const push = (role, parts) => {
       if (!parts.length) return;
       const last = out[out.length - 1];
@@ -115,7 +117,7 @@ export class GeminiProvider {
         (m.images || []).forEach((i) => parts.push(img(i)));
         push("user", parts.length ? parts : [{ text: "." }]);
       } else if (m.role === "assistant") {
-        if (native && m.geminiParts?.length) { push("model", m.geminiParts); continue; }
+        if (native && m.geminiParts?.length && (!m.geminiModel || m.geminiModel === model)) { push("model", m.geminiParts); continue; }
         const parts = [];
         if (m.text) parts.push({ text: m.text });
         if (native) (m.toolCalls || []).forEach((c, i) => {
@@ -135,14 +137,64 @@ export class GeminiProvider {
     return [out, system.join("\n\n")];
   }
 
-  async chat(messages, { tools = [], tier = "fast", onText, signal } = {}) {
+  get freeOnly() { return this.cfg.freeOnly !== false; }
+  get pool() { return poolFor(this.name); }
+
+  async modelChain(tier, configured) {
+    const p = this.pool;
+    if (Date.now() - p.at > 6 * 3600000) {
+      try { p.models = await this.listModels(); p.at = Date.now(); } catch { p.at = Date.now() - 6 * 3600000 + 600000; }
+    }
+    return pool.chain(p, configured, { tier, freeOnly: this.freeOnly });
+  }
+
+  /** fn(model) dener; kota/yoğunluk hatasında sıradaki ücretsiz modele geçer. */
+  async rotate(tier, configured, fn, { skip = () => false } = {}) {
+    const p = this.pool, first = configured;
+    let chain = [first], expanded = this.cfg.autoSwitch === false, tried = new Set(), waited = false;
+    for (;;) {
+      const m = chain.find((x) => !tried.has(x) && !pool.cooling(p, x) && !skip(x));
+      if (!m) {
+        if (!expanded) { chain = await this.modelChain(tier, configured); expanded = true; continue; }
+        const [sm, st] = pool.soonest(p, chain), delay = st - Date.now();
+        if (waited || delay > 25000) {
+          throw new LLMError(`${this.name}: ücretsiz modellerin kotası şu an dolu (${chain.slice(0, 4).join(", ")}). En erken ${sm} ${new Date(st).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}'de açılıyor.`, { status: 429, provider: this.name, retryAt: st });
+        }
+        await new Promise((r) => setTimeout(r, Math.max(0, delay)));
+        delete p.cool[sm]; tried.delete(sm); waited = true; continue;
+      }
+      tried.add(m);
+      try {
+        const r = await fn(m);
+        p.used = m;
+        p.sw = m === first ? "" : `${first} ${p.cool[first]?.[1] || "dolu"} → ${m}`;
+        if (p.sw) r.notice = "Gemini: " + p.sw;
+        return r;
+      } catch (e) {
+        if (e.name === "AbortError" || e.streamed) throw e;
+        const info = this.cfg.autoSwitch === false ? null : classifyError(e.status, e.message);
+        if (!info) throw e;
+        pool.mark(p, m, info);
+      }
+    }
+  }
+
+  async chat(messages, opts = {}) {
     if (!this.configured) throw new LLMError(`${this.name}: API anahtarı yok`, { provider: this.name });
-    const model = tier === "smart" ? this.cfg.smart : this.cfg.fast;
-    const native = tools.length > 0 && !this.promptTools;
+    const tier = opts.tier || "fast";
+    return this.rotate(tier, tier === "smart" ? this.cfg.smart : this.cfg.fast, (m) => this.chatModel(m, messages, opts));
+  }
+
+  async chatModel(model, messages, { tools = [], onText, signal } = {}) {
+    const gemma = isGemma(model);  // Gemma: sistem talimatı ve native araç çağrısı yok
+    const native = tools.length > 0 && !this.promptTools && !gemma;
     let [contents, system] = this.contents(messages, native, model);
     if (tools.length && !native) system += "\n" + promptTools.instructions(tools);
     const body = { contents, safetySettings: ["HARASSMENT", "HATE_SPEECH", "SEXUALLY_EXPLICIT", "DANGEROUS_CONTENT"].map((c) => ({ category: "HARM_CATEGORY_" + c, threshold: "BLOCK_ONLY_HIGH" })) };
-    if (system) body.systemInstruction = { parts: [{ text: system }] };
+    if (system && gemma) {
+      const head = { text: "[TALİMATLAR]\n" + system + "\n[/TALİMATLAR]" };
+      if (contents[0]?.role === "user") contents[0].parts.unshift(head); else contents.unshift({ role: "user", parts: [head] });
+    } else if (system) body.systemInstruction = { parts: [{ text: system }] };
     if (native) body.tools = [{ functionDeclarations: functionDeclarations(tools) }];
     const stream = !!onText;
     const url = `${this.base}/models/${model}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}`;
@@ -153,11 +205,13 @@ export class GeminiProvider {
     }
     const chunks = [];
     if (stream) {
-      for await (const ev of sse(resp)) {
-        let j; try { j = JSON.parse(ev); } catch { continue; }
-        chunks.push(j);
-        if (native) for (const p of j.candidates?.[0]?.content?.parts || []) if (p.text && !p.thought) onText(p.text);
-      }
+      try {
+        for await (const ev of sse(resp)) {
+          let j; try { j = JSON.parse(ev); } catch { continue; }
+          chunks.push(j);
+          if (native) for (const p of j.candidates?.[0]?.content?.parts || []) if (p.text && !p.thought) onText(p.text);
+        }
+      } catch (e) { if (chunks.length) e.streamed = true; throw e; }
     } else chunks.push(await resp.json());
     return this.parse(chunks, model, native, native ? null : onText);
   }
@@ -178,16 +232,17 @@ export class GeminiProvider {
     if (!native) { const [v, c] = promptTools.parse(text); text = v; calls = c; if (v && onText) onText(v); }
     const finish = chunks[chunks.length - 1]?.candidates?.[0]?.finishReason;
     if (!text && !calls.length && finish && finish !== "STOP") text = `(Yanıt engellendi: ${finish})`;
-    return { text: text.trim(), toolCalls: calls, geminiParts: native ? parts : null, provider: this.name, model };
+    return { text: text.trim(), toolCalls: calls, geminiParts: native ? parts : null, geminiModel: model, provider: this.name, model };
   }
 
   /** Google Arama / URL bağlamı ile tek seferlik yanıt (web_search, read_url araçları için). */
   async grounded(prompt, { tool = "google_search", signal } = {}) {
-    const model = this.cfg.fast;
     const body = { contents: [{ role: "user", parts: [{ text: prompt }] }], tools: [{ [tool]: {} }] };
-    const resp = await fetch(`${this.base}/models/${model}:generateContent`, { method: "POST", signal, headers: { "Content-Type": "application/json", "x-goog-api-key": this.cfg.apiKey }, body: JSON.stringify(body) });
-    if (!resp.ok) throw new LLMError(`${this.name} HTTP ${resp.status}: ${(await resp.text()).slice(0, 300)}`, { status: resp.status });
-    const j = await resp.json();
+    const j = await this.rotate("fast", this.cfg.fast, async (model) => {
+      const resp = await fetch(`${this.base}/models/${model}:generateContent`, { method: "POST", signal, headers: { "Content-Type": "application/json", "x-goog-api-key": this.cfg.apiKey }, body: JSON.stringify(body) });
+      if (!resp.ok) throw new LLMError(`${this.name} HTTP ${resp.status}: ${(await resp.text()).slice(0, 300)}`, { status: resp.status });
+      return resp.json();
+    }, { skip: isGemma });
     const cand = j.candidates?.[0] || {};
     const text = (cand.content?.parts || []).filter((p) => p.text && !p.thought).map((p) => p.text).join("");
     const sources = (cand.groundingMetadata?.groundingChunks || []).map((c) => c.web).filter(Boolean).map((w) => `- ${w.title || ""} ${w.uri || ""}`);
@@ -195,9 +250,17 @@ export class GeminiProvider {
   }
 
   async listModels() {
-    const r = await fetch(`${this.base}/models?pageSize=200`, { headers: { "x-goog-api-key": this.cfg.apiKey } });
-    const j = await r.json();
-    return (j.models || []).filter((m) => (m.supportedGenerationMethods || []).includes("generateContent")).map((m) => m.name.replace("models/", ""));
+    const out = [];
+    let token = "";
+    for (let i = 0; i < 5; i++) {
+      const r = await fetch(`${this.base}/models?pageSize=200${token ? "&pageToken=" + encodeURIComponent(token) : ""}`, { headers: { "x-goog-api-key": this.cfg.apiKey } });
+      if (!r.ok) throw new LLMError(`${this.name} HTTP ${r.status}`, { status: r.status });
+      const j = await r.json();
+      out.push(...(j.models || []).filter((m) => (m.supportedGenerationMethods || []).includes("generateContent")).map((m) => m.name.replace("models/", "")));
+      token = j.nextPageToken || "";
+      if (!token) break;
+    }
+    return [...new Set(out)].sort();
   }
 }
 
@@ -317,10 +380,11 @@ export class Router {
       try {
         const r = await p.chat(messages, { ...opts, onText });
         this.last = p.name; this.lastModel = r.model; delete this.cool[p.name];
+        if (r.notice) this.onNotice?.(r.notice);
         return r;
       } catch (e) {
         if (e.name === "AbortError") throw e;
-        this.cool[p.name] = Date.now() + (e.status === 429 ? 45000 : [401, 403].includes(e.status) ? 600000 : 10000);
+        this.cool[p.name] = e.retryAt ? Math.min(e.retryAt, Date.now() + 900000) : Date.now() + (e.status === 429 ? 45000 : [401, 403].includes(e.status) ? 600000 : 10000);
         errors.push(`${p.name}: ${e.message}`);
         if (streamed) throw e;
       }

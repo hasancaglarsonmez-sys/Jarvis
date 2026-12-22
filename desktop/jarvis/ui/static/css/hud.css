@@ -313,3 +313,51 @@ legend { font: 600 10.5px var(--mono); letter-spacing: .24em; color: var(--cy); 
   .modal .hud-box { padding: 14px; }
 }
 @media (prefers-reduced-motion: reduce) { .spin, #bg::after { animation: none !important; } }
+
+/* ---------------------------------------------------------------- oyun modu */
+#game-box .game-row { display: flex; gap: 6px; margin-top: 6px; }
+#game-box .game-row input { flex: 1; min-width: 0; background: rgba(0,0,0,.3); border: 1px solid var(--line); color: var(--ice); padding: 5px 7px; font: 12px var(--mono); }
+#game-box .game-row .btn { padding: 5px 10px; font-size: 11px; }
+#game-info { font-size: 12px; color: var(--muted); }
+#game-meta { font: 10.5px var(--mono); color: var(--cy-dim); margin-top: 4px; }
+#game-thought { font-size: 12px; margin-top: 6px; max-height: 96px; overflow: auto; border-left: 2px solid var(--cy-faint); padding-left: 8px; }
+#game-thought .bad { color: var(--red); }
+.badge.warn { color: var(--gold); border-color: rgba(255, 195, 90, .45); }
+body.gaming #game-box { box-shadow: 0 0 0 1px rgba(87, 255, 176, .35), 0 0 22px rgba(87, 255, 176, .12); }
+body.gaming #game-badge { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .45; } }
+.act.game .name { color: var(--ok); }
+.mini.on { background: rgba(90, 216, 255, .25); color: var(--ice); box-shadow: var(--glow); }
+
+/* ------------------------------------------------------------- klavye çubuğu */
+#kbd { margin-top: 6px; border: 1px solid var(--line); background: rgba(2, 14, 24, .7); padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+#kbd .krow { display: flex; gap: 4px; flex-wrap: wrap; }
+#kbd .krow.fn, #kbd .krow.short { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.rk { font: 11px var(--mono); min-width: 34px; padding: 7px 8px; background: rgba(90, 216, 255, .06); border: 1px solid var(--line); color: var(--cy2); user-select: none; -webkit-user-select: none; touch-action: none; white-space: nowrap; }
+.rk:active, .rk.held { background: rgba(90, 216, 255, .35); color: #021018; }
+.rk.mod.on { background: rgba(255, 195, 90, .2); color: var(--gold); border-color: rgba(255, 195, 90, .55); }
+.rk.mod.lock { background: rgba(255, 195, 90, .45); color: #1a1000; }
+.rk.tgl.on { background: rgba(87, 255, 176, .18); color: var(--ok); border-color: rgba(87, 255, 176, .45); }
+.khelp { font-size: 10.5px; }
+
+/* ----------------------------------------------------------- dokunmatik kumanda */
+#pad { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
+#pad .stick { position: absolute; left: 14px; bottom: 14px; width: 128px; height: 128px; border-radius: 50%; border: 1px solid var(--cy-dim); background: radial-gradient(circle, rgba(90,216,255,.10), rgba(90,216,255,.02) 70%); pointer-events: auto; touch-action: none; }
+#pad .knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: rgba(90, 216, 255, .35); box-shadow: var(--glow); }
+#pad .look { position: absolute; right: 0; top: 0; width: 55%; bottom: 0; pointer-events: auto; touch-action: none; }
+#pad .pbtns { position: absolute; right: 10px; bottom: 10px; display: grid; grid-template-columns: repeat(4, auto); gap: 5px; pointer-events: auto; }
+#pad .pb { min-width: 44px; padding: 10px 8px; background: rgba(2, 14, 24, .55); backdrop-filter: blur(2px); }
+#pad .mb { color: var(--gold); border-color: rgba(255, 195, 90, .5); }
+body.pad-on #screen-hint { display: none; }
+
+/* ------------------------------------------------------------------- ayarlar */
+.card.hl { border-color: var(--cy-dim); background: rgba(90, 216, 255, .07); box-shadow: inset 0 0 0 1px rgba(90, 216, 255, .12), 0 0 18px rgba(90, 216, 255, .08); }
+.card.hl .prov-head b { color: var(--ice); }
+.card.acct { border-style: dashed; }
+h4.sub { font: 600 11px var(--mono); letter-spacing: .18em; color: var(--cy); margin: 14px 0 4px; }
+details.more { margin-top: 12px; border-top: 1px solid var(--cy-faint); padding-top: 8px; }
+details.more > summary { cursor: pointer; font: 11px var(--mono); letter-spacing: .1em; color: var(--cy2); }
+.gem-key { max-width: 460px; margin: 12px auto; padding: 12px 14px; text-align: left; }
+.gem-key label { display: flex; justify-content: space-between; font: 600 11px var(--mono); letter-spacing: .14em; color: var(--cy); }
+.gem-row { display: flex; gap: 6px; margin: 8px 0 6px; }
+.gem-row input { flex: 1; min-width: 0; background: rgba(0,0,0,.35); border: 1px solid var(--cy-dim); color: var(--ice); padding: 8px 10px; font: 13px var(--mono); }
