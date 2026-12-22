@@ -1,6 +1,5 @@
 """Hesapla çalışan beyinler: sahte Claude Code / Codex CLI ile uçtan uca."""
 import json
-import stat
 import sys
 import textwrap
 
@@ -15,10 +14,10 @@ TOOLS = [ToolSpec("open_app", "Uygulama aç", {
 
 
 def fake(tmp_path, name, body):
-    p = tmp_path / name
-    p.write_text("#!" + sys.executable + "\n" + textwrap.dedent(body), encoding="utf-8")
-    p.chmod(p.stat().st_mode | stat.S_IEXEC)
-    return str(p)
+    """Sahte CLI: Windows'ta betikler doğrudan çalışmadığı için [python, betik] olarak verilir."""
+    p = tmp_path / (name + ".py")
+    p.write_text(textwrap.dedent(body), encoding="utf-8")
+    return [sys.executable, str(p)]
 
 
 FAKE_CLAUDE = r'''

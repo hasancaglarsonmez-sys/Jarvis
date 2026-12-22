@@ -27,7 +27,7 @@ from typing import Any, Optional
 
 from .base import (Provider, StreamGuard, parse_prompt_tool_calls, prompt_tools_instructions,
                    render_prompt_tool_history)
-from .types import LLMError, LLMResponse, Message, maybe_await
+from .types import LLMError, LLMResponse, Message
 
 log = logging.getLogger("jarvis.llm.cli")
 IS_WIN = sys.platform == "win32"
@@ -120,7 +120,12 @@ class CLIProvider(Provider):
         return cmd
 
     def _resolve(self) -> Optional[list[str]]:
-        custom = str(self.options.get("command") or "").strip()
+        custom = self.options.get("command")
+        if isinstance(custom, (list, tuple)):  # ör. ["node", "C:/.../cli.js"] ya da ["python", "betik.py"]
+            if custom and (Path(str(custom[0])).exists() or shutil.which(str(custom[0]))):
+                return [str(x) for x in custom]
+            custom = ""
+        custom = str(custom or "").strip()
         paths = [custom] if custom else []
         found = shutil.which(self.binary)
         if found:

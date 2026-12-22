@@ -82,6 +82,17 @@ def _git(cwd: Path, *args: str, check: bool = True) -> str:
     return r.stdout.strip()
 
 
+def _force_remove(func, path, _exc):
+    """rmtree yardımcısı: salt okunur dosyaları yazılabilir yapıp yeniden dener."""
+    import os
+    import stat
+    try:
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+    except OSError:
+        pass
+
+
 def source_checkout() -> Optional[tuple[Path, str]]:
     """Kaynaktan çalışıyorsa (git deposu) (depo kökü, masaüstü klasörünün göreli yolu)."""
     if getattr(sys, "frozen", False) or not shutil.which("git"):
@@ -362,6 +373,9 @@ class Upgrader:
             if top is not None:
                 await asyncio.to_thread(_git, top, "worktree", "remove", "--force", str(job.folder),
                                         check=False)
+                if job.folder.exists():  # Windows'ta kilitli/salt okunur dosyalar kalabilir
+                    await asyncio.to_thread(shutil.rmtree, job.folder, False, _force_remove)
+                    await asyncio.to_thread(_git, top, "worktree", "prune", check=False)
                 await asyncio.to_thread(_git, top, "branch", "-D", branch, check=False)
 
     async def _pytest(self, cwd: Path) -> tuple[int, str]:
