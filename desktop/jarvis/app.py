@@ -65,6 +65,9 @@ class JarvisCore:
         register_meta_tools(self.registry, self.memory)
         self.agent = Agent(cfg, self.router, self.registry, self.memory, self.bus)
         self.agent.upgrader = self.upgrader
+        from .media import MediaHub
+        self.media = MediaHub(self.bus)
+        self.agent.media = self.media
         self.agent.intents = FastIntents(self.registry)
         self.pairing = Pairing()
         self.live = LiveSession(self)

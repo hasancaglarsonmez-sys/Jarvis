@@ -68,6 +68,7 @@ async function start() {
     get mode() { return st.mode; },
     get settings() { return settings; },
     send(text, images = [], via = "ui") {
+      st.lastSent = Date.now();
       if (via !== "voice") st.voiceTurn = false;
       if (st.live?.active) { st.live.sendText(text); return; }
       if (st.mode === "host" && st.pcLive) { st.pc.liveText(text); return; }
@@ -121,6 +122,13 @@ async function start() {
       st.pc.screen(on, { fps: st.mode === "host" ? 1 : 2.5, width: small ? 1000 : 1280, quality: 55 });
     },
     input(ev) { st.pc?.input(ev); },
+    isRemote() { return !!st.pc?.remote; },
+    sentRecently(ms = 180000) { return Date.now() - (st.lastSent || 0) < ms; },
+    mediaResult(id, obj) { st.pc?.raw({ type: "media_result", id, ...obj }); },
+    async mediaUpload(id, blob, mime) {
+      const r = await fetch(st.pc.url(`/api/media/${id}`), { method: "POST", headers: { ...st.pc.headers(), "Content-Type": mime }, body: blob });
+      if (!r.ok) throw new Error("video gönderilemedi: HTTP " + r.status);
+    },
     upgradeResult(id, results) {
       if (!st.pc?.raw({ type: "upgrade_test_result", id, results })) st.pc?.api("/api/extensions", { method: "POST", body: { action: "test_result", id, results } }).catch(() => {});
     },
@@ -197,7 +205,7 @@ async function start() {
 
   // ------------------------------------------------------------ yönlendirme
   // Etkin arka ucun bütün olayları arayüze gider; diğerlerinden yalnızca ilgili olanlar.
-  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step", "upgrade_progress", "upgrade_test_request", "extensions_changed", "llm_notice"]);
+  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step", "upgrade_progress", "upgrade_test_request", "extensions_changed", "llm_notice", "camera_request", "ad_render", "ad_saved"]);
   function route(ev, from) {
     if (ev.type === "confirm_request") st.confirmOwner.set(ev.id, from === "pc" ? st.pc : from === "live" ? (ev.fromPC ? st.pc : st.local) : st.local);
     if (from === "live") {

@@ -1,4 +1,5 @@
 // Cihaz üzerinde (PC olmadan) çalışan araçlar.
+import { captureCamera, renderAd, normalizeScript } from "./adstudio.js";
 import * as circuit from "./circuit.js";
 import { fs, memory } from "./store.js";
 
@@ -57,6 +58,13 @@ export function runJavaScript(code, timeoutMs = 8000) {
     w.postMessage(code);
   });
 }
+
+const AD_PROMPT = (seconds, style, product) => `Bu fotoğraftaki ürün için ${seconds} saniyelik SİNEMATİK bir reklam filmi kurgula (lansman filmi kalitesinde). Stil: ${style}. ${product ? "Ürün: " + product + "." : ""}
+YALNIZCA şu JSON'u döndür:
+{"product":"ürün adı","tagline":"kısa slogan","palette":["#rrggbb ana","#rrggbb vurgu","#rrggbb koyu zemin"],"mood":"epic|tech|luxury|energetic|calm","bpm":110,"box":[x0,y0,x1,y1],
+"scenes":[{"t":3,"shot":"push-in|pull-out|pan-left|pan-right|tilt-up|tilt-down|orbit|macro|split|hero","fx":"light-sweep|particles|flare|grid|glitch|rays|none","headline":"EN ÇOK 4 KELİME","sub":"alt yazı","transition":"flash|fade|glitch|cut|whip"}],
+"endcard":{"title":"ürün adı","cta":"kısa çağrı"},"voiceover":"Türkçe seslendirme metni"}
+Kurallar: box ürünün fotoğraftaki konumu (0-1 oranları). 4-6 sahne, toplam ≈ ${seconds - 3} sn (sonra 3 sn son kart). Seslendirme en çok ${Math.floor(seconds * 2.3)} kelime. Ürünü doğru tanımla; teknik özellik uydurma. Metinler Türkçe.`;
 
 export function buildTools() {
   const T = [];
@@ -185,6 +193,30 @@ export function buildTools() {
     const bytes = await piFetch(ctx, "/camera.jpg?w=1024&h=576", { binary: true, timeout: 30000 });
     return { text: "Kamera görüntüsü ekte.", images: [{ data: b64(bytes), mime: "image/jpeg" }] };
   });
+
+  // ------------------------------------------------- kamera + reklam (PC'siz de çalışır)
+  let lastPhoto = null;
+  add("camera_snapshot", "Bu cihazın kamerasıyla fotoğraf çeker ve görür (\"kameraya bak\", \"elimde ne var\"). facing: environment (arka) / user (ön).",
+    S({ facing: P("string", "Kamera", { enum: ["environment", "user"] }), countdown: P("integer", "Geri sayım (sn)") }), async (a) => {
+      const url = await captureCamera({ facing: a.facing || "environment", countdown: a.countdown ?? 3 });
+      lastPhoto = { url, at: Date.now() };
+      return { text: "Kamera fotoğrafı ekte. Gördüğünü kısaca anlat.", images: [{ data: url.split(",")[1], mime: "image/jpeg" }] };
+    });
+  add("ad_create", "SİNEMATİK REKLAM FİLMİ: ürünün fotoğrafını çeker (ya da son çekileni kullanır), senaryo yazar, seslendirir, efektli filmi oluşturup video olarak verir (~1 dk). Önce kullanıcıdan ürünü kameraya göstermesini iste. aspect: 16:9 yatay, 9:16 Reels/TikTok, 1:1 gönderi.",
+    S({ product: P("string", "Ürün adı (biliniyorsa)"), style: P("string", "Stil, ör. sinematik premium / enerjik spor / lüks"), seconds: P("integer", "Süre 10-45 sn"), aspect: P("string", "Biçim", { enum: ["16:9", "9:16", "1:1"] }), new_photo: P("boolean", "Yeni fotoğraf çek") }),
+    async (a, ctx) => {
+      const seconds = Math.max(10, Math.min(45, a.seconds || 20));
+      if (a.new_photo || !lastPhoto || Date.now() - lastPhoto.at > 600000) lastPhoto = { url: await captureCamera({ countdown: 3 }), at: Date.now() };
+      const prompt = AD_PROMPT(seconds, a.style || "sinematik, premium", a.product);
+      const r = await ctx.router.chat([{ role: "user", text: prompt, images: [{ data: lastPhoto.url.split(",")[1], mime: "image/jpeg" }] }], { tier: "smart", signal: ctx.signal });
+      const m = /\{[\s\S]*\}/.exec(r.text || "");
+      if (!m) return "Senaryo üretilemedi, tekrar deneyin.";
+      let data; try { data = JSON.parse(m[0]); } catch { data = JSON.parse(m[0].replace(/,\s*([}\]])/g, "$1")); }
+      const script = normalizeScript(data, seconds, a.product);
+      const voice = await ctx.router.gemini?.tts?.(script.voiceover, { signal: ctx.signal }).catch(() => null);
+      const res = await renderAd({ script, image: lastPhoto.url, voice, aspect: a.aspect || "16:9" });
+      return `Reklam hazır (${script.duration.toFixed(0)} sn, ${voice ? "seslendirmeli" : "seslendirmesiz"}): ekranda oynuyor, "İndir" düğmesiyle kaydedilebilir (${res.name}). Ürün: ${script.product} — "${script.tagline}". Kullanıcıya kısaca söyle.`;
+    });
 
   // ---------------------------------------------------------------- PC
   add("pc_task", "Bilgisayardaki Jarvis'e görev gönderir ve sonucunu bekler: PC kontrolü (uygulama açma, tıklama, yazma), kod yazıp çalıştırma, Arduino derleme/karta yükleme, dosya işlemleri. Görevi açık ve eksiksiz yaz.",

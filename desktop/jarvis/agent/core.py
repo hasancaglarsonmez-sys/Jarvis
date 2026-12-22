@@ -25,6 +25,8 @@ log = logging.getLogger("jarvis.agent")
 ALWAYS_CATEGORIES = {"computer", "apps", "system", "web", "files", "memory", "meta"}
 
 KEYWORDS = {
+    "media": r"kamera|webcam|fotoğraf(ımı)? çek|reklam|tanıtım (film|video)|elimde(ki)? |bunu gör|"
+             r"ürün(ü|ümü)? (göster|tanıt)|commercial|\bad\b",
     "upgrade": r"arayüze .*(ekle|koy|yap)|özellik ekle|kendini (geliştir|güncelle|yükselt)|widget|"
                r"uzantı|eklenti|alışkanlık takip|habit|yılbaşı ışık|köşeye .*(ekle|koy)|"
                r"(kendine|sana) .*(özellik|ekle)|upgrade",
@@ -332,7 +334,8 @@ def _preview_args(args: dict) -> dict:
 def register_meta_tools(registry: Registry, memory: Memory):
     @registry.tool("Ek araç gruplarını yükler. Gruplar: code (kodlama/terminal), arduino, "
                    "circuit (devre şeması), pi (Raspberry Pi), browser (web otomasyonu), "
-                   "game (video oyunu oynama), upgrade (kendine/arayüze yeni özellik ekleme).",
+                   "game (video oyunu oynama), upgrade (kendine/arayüze yeni özellik ekleme), "
+                   "media (kamera, sinematik reklam filmi).",
                    category="meta", thread="loop")
     def load_tools(categories: list[str]) -> str:  # agent döngüsü özel olarak işler
         return "ok"

@@ -256,6 +256,16 @@ def create_app(core: "JarvisCore") -> FastAPI:
         p = core.router.get(provider)
         return {"models": await p.list_models() if p else []}
 
+    # ------------------------------------------------------ medya (reklam videosu yükleme)
+    @app.post("/api/media/{rid}", dependencies=[Depends(auth)])
+    async def media_upload(rid: str, request: Request):
+        data = await request.body()
+        if len(data) > 300 * 1024 * 1024:
+            raise HTTPException(413, "dosya çok büyük")
+        mime = request.headers.get("content-type", "video/webm").split(";")[0]
+        ok = core.media.resolve(rid, {"data": data, "mime": mime} if data else {"error": "boş video"})
+        return {"ok": ok}
+
     # ------------------------------------------------------ uzantılar (kendini geliştirme)
     @app.get("/api/extensions", dependencies=[Depends(auth)])
     async def extensions():
@@ -504,6 +514,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
                 await asyncio.sleep(max(0.0, interval - (time.time() - t0)))
 
         core.upgrader.clients += 1
+        core.media.clients += 1
         try:
             await send({"type": "hello", **core.state(),
                         "history": [{"role": r, "text": t}
@@ -568,6 +579,8 @@ def create_app(core: "JarvisCore") -> FastAPI:
                            if action == "stop" else core.live.toggle())
                 elif kind == "live_text":
                     await core.live.send_text(str(msg.get("text", "")))
+                elif kind == "media_result":
+                    core.media.resolve(str(msg.get("id", "")), msg)
                 elif kind == "upgrade_test_result":
                     core.upgrader.submit_results(str(msg.get("id", "")), msg.get("results") or [])
                 elif kind == "ping":
@@ -578,6 +591,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
             log.debug("ws hatası: %s", e)
         finally:
             core.upgrader.clients -= 1
+            core.media.clients -= 1
             unsubscribe()
             if screen_task:
                 screen_task.cancel()

@@ -6,6 +6,7 @@ import { GeminiProvider, OpenAIProvider } from "./llm.js";
 import { makeZip } from "./zip.js";
 import { RemoteInput, DEFAULT_PAD } from "./remote-input.js";
 import { ExtensionHost } from "./extensions.js";
+import { captureCamera, renderAd } from "./adstudio.js";
 
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -221,6 +222,11 @@ export function initUI(app) {
     if (p.steps.every((s) => ["done", "skipped", "failed"].includes(s.status))) setTimeout(() => { if (S.plan === p) box.classList.add("hidden"); }, 12000);
   }
 
+  // İsteği kim yaptıysa onun cihazı çeker: telefondan yazıldıysa telefon, PC'den/sesle ise PC penceresi
+  function mediaMine(ev) {
+    return ev.prefer === "remote" ? app.isRemote() && app.sentRecently() : !app.isRemote();
+  }
+
   // --------------------------------------------------- kendini geliştirme
   const ext = typeof document !== "undefined" ? new ExtensionHost({ app, notify: (t, speak) => { sys(t); if (speak) app.say(t.replace(/^🧩 /, "")); } }) : null;
   function upgradeProgress(ev) {
@@ -325,6 +331,20 @@ export function initUI(app) {
         ext?.runTests(ev).then((r) => { app.upgradeResult(ev.id, r); const ok = r.filter((x) => x.ok).length; sys(`🧪 ${ok}/${r.length} test geçti`); });
         break;
       case "upgrade_progress": upgradeProgress(ev); break;
+      case "camera_request":
+        if (!mediaMine(ev)) break;
+        captureCamera({ facing: ev.facing, countdown: ev.countdown })
+          .then((data) => app.mediaResult(ev.id, { data }))
+          .catch((e) => { app.mediaResult(ev.id, { error: e.message }); sys("📷 " + e.message); });
+        break;
+      case "ad_render":
+        if (!mediaMine(ev)) break;
+        sys("🎬 Reklam filmi oluşturuluyor…");
+        renderAd({ script: ev.script, image: ev.image, voice: ev.voice, aspect: ev.aspect, onSaved: (fn) => (S.adSaved = fn) })
+          .then((r) => app.mediaUpload(ev.id, r.blob, r.mime))
+          .catch((e) => { app.mediaResult(ev.id, { error: e.message }); sys("🎬 " + e.message); });
+        break;
+      case "ad_saved": S.adSaved?.(ev.path); sys("🎬 Reklam kaydedildi: " + ev.path); break;
       case "hello":
         if (app.pcConnected()) setTimeout(() => ext?.reload(), 300);
         messages.innerHTML = "";
