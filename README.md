@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. — kişisel yapay zekâ asistanı
 
-Holografik arayüzlü, sesle ve yazıyla çalışan bir asistan. Bilgisayarı sizin yerinize kullanır, kod yazıp çalıştırır, Arduino / ESP32 / Raspberry Pi projeleri hazırlar. **Gemini**, **Abacus.AI RouteLLM** ve **FreeLLMAPI** ile çalışır; biri yanıt vermezse sıradakine geçer.
+Holografik arayüzlü, sesle ve yazıyla çalışan bir asistan. Bilgisayarı sizin yerinize kullanır, kod yazıp çalıştırır, Arduino / ESP32 / Raspberry Pi projeleri hazırlar, oyun oynar, reklam filmi çeker ve kendine yeni özellik ekler. Beyin olarak **Gemini** (ücretsiz modeller, kota dolunca otomatik geçiş), **Claude** ve **ChatGPT** (API anahtarı değil, **kendi hesabınızla**), **Abacus.AI RouteLLM** ve **FreeLLMAPI** ile çalışır; biri yanıt vermezse sıradakine geçer.
 
 | Parça | Nerede çalışır | Ne yapar |
 |---|---|---|
@@ -18,6 +18,14 @@ Holografik arayüzlü, sesle ve yazıyla çalışan bir asistan. Bilgisayarı si
 - **Kod:** Programı yazar, çalıştırır, hatayı düzeltir (Python, JS, C++ …), dosyaları proje klasörüne kaydeder.
 - **Arduino / ESP32 / Pico:** Kodu, **Wokwi** simülasyon şemasını, SVG bağlantı şemasını, malzeme listesini ve README'yi oluşturur. PC'de `arduino-cli` ile derleyip karta yükler, seri monitörü okur.
 - **Raspberry Pi:** Komut ve Python çalıştırır, GPIO (LED, servo, PWM) sürer, kameradan fotoğraf çeker.
+- **Klavye kontrolü:** Tüm tuşlar, kısayollar, basılı tutma ve tuş dizileri (gerçek tarama kodlarıyla; oyunlar da algılar). Telefondan/iPad'den tam klavye çubuğu, fiziksel klavye ve oyun kumandası (WASD çubuğu + fare/kamera).
+- **Otonom oyun oynama:** “Minecraft'ta 5 odun topla”, “satrançta beyazla kazan”. Jarvis oyunu görür, klavye/fareyle gerçek zamanlı oynar; siz dokununca duraklar.
+- **Ekrana yazma:** Jarvis ekranın üstüne saydam bir katmanla işaret, kutu, ok, not ve altyazı çizer; tıklayacağı yeri önce gösterir. Katman tıklamaları engellemez, ekran görüntülerine girmez.
+- **“Ne görüyorsun?”:** Ekrandaki içeriği (ör. Google sonuçları) okuyup özetler.
+- **Çalışma düzeni:** “Çalışmaya başlıyorum, her şeyi ayarla” → tarayıcıda Instagram, X, Gmail sekmeleri; uygulamalar açılıp pencereler yan yana/arkada yerleşir. Düzeni adıyla kaydedip tek komutla geri kurar.
+- **Kamera + sinematik reklam:** “Bunun reklamını yap” → ürünü kameraya gösterirsiniz (PC kamerası ya da telefon), Jarvis ürünü tanır, senaryo yazar, seslendirir; kamera hareketleri, ışık süpürmesi, parçacıklar ve kinetik yazıyla ~1 dakikada filmi üretip kaydeder (yatay, dikey Reels/TikTok ya da kare).
+- **Kendini geliştirme:** “Sağ üst köşeye alışkanlık takipçisi ekle”, “arayüze yılbaşı ışıkları koy”. Jarvis kodu yazar (Claude Code hesabınızla ya da kendi beyniyle), **testlerini çalıştırır**, “X testin X'i geçti. **Kurayım mı?**” diye sorar; **onay vermeden hiçbir şey kurulmaz**. Kaynaktan çalışıyorsa kendi Python kodunu da değiştirebilir (tüm testler geçerse, onayla birleştirir, tek komutla geri alınır).
+- **ATÖLYE arayüzü:** Tam ekran, işletim sistemi gibi çok pencereli mavi şema görünümü: parçacık küresi, sinir ağı, terminal akışı, telemetri, dönen şema, sohbet ve ekran pencereleri. Pencereler sürüklenir, boyutlanır, yerleşim hatırlanır (▦ ya da Ctrl+Alt+A).
 - **Diğer:** Google ile güncel arama, web sayfası okuma, hava durumu, hatırlatma, hafıza (“adımı hatırla”).
 
 ---
@@ -37,7 +45,9 @@ Sağ üstteki **⚙ Ayarlar** → *Yapay zekâ*:
 
 | Sağlayıcı | Anahtar | Not |
 |---|---|---|
-| **Gemini** | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) (ücretsiz) | Canlı Mod ve Google araması için gerekli |
+| **Gemini** (önerilen) | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) (ücretsiz) | Canlı Mod ve Google araması için gerekli. *Yalnızca ücretsiz modeller* açıkken bir modelin kotası dolunca Jarvis sıradaki ücretsiz modele kendisi geçer ve kota açılınca geri döner |
+| **Claude** (hesabınla) | Anahtar yok: Claude Pro/Max hesabınız | Ayarlar → *Hesabımla kullan* → **Kur** → **Hesapla giriş yap**. Resmî Claude Code üzerinden çalışır; kullanım aboneliğinizden düşer |
+| **ChatGPT** (hesabınla) | Anahtar yok: ChatGPT Plus/Pro hesabınız | Aynı yerden **Kur** → **Hesapla giriş yap** (resmî Codex CLI). Kullanım aboneliğinizden düşer |
 | **Abacus.AI RouteLLM** | [routellm.abacus.ai](https://routellm.abacus.ai) | Base URL `https://routellm.abacus.ai/v1`, model `route-llm` |
 | **FreeLLMAPI** | Kendi [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) sunucunuz | Base URL ör. `http://localhost:3001/v1`, model `auto` |
 
@@ -50,6 +60,9 @@ Sağ üstteki **⚙ Ayarlar** → *Yapay zekâ*:
 | **Ctrl+Alt+L** | Canlı Mod aç/kapat |
 | **Ctrl+Alt+X** | Durdur (konuşmayı ve görevi) |
 | **Ctrl+Alt+H** | Pencereyi göster |
+| **Ctrl+Alt+A** | ATÖLYE (tam ekran çok pencereli arayüz) aç/kapat |
+
+PC penceresini doğrudan tam ekran ATÖLYE ile açmak için: Ayarlar → Sunucu → *Tam ekran ATÖLYE ile aç* ya da `Jarvis.exe --atolye`.
 
 **Canlı Mod ipucu:** Kulaklık kullanırsanız en hızlı ve doğal sohbeti alırsınız (Ayarlar → Canlı Mod → Ses çıkışı: Kulaklık). Hoparlörde Jarvis kendi sesini duymasın diye konuşurken yüksek sesle araya girmeniz gerekir. “Canlı modu kapat” demeniz yeterli.
 
@@ -100,11 +113,16 @@ PC'ye [arduino-cli](https://arduino.github.io/arduino-cli/latest/installation/) 
 - Yalnızca bu bilgisayardan açılan arayüz token'sız yetkilidir. Telefon/tablet eşleştirme token'ı kullanır. Tünel veya başka web siteleri üzerinden gelen istekler yerel sayılmaz.
 - API anahtarları PC'de `%APPDATA%\Jarvis\config.yaml` dosyasında, telefonda yalnızca o cihazın tarayıcı deposunda tutulur.
 - Ekrandaki veya web sayfalarındaki metinler Jarvis için talimat sayılmaz.
+- Jarvis'in kendine eklediği özellikler (uzantılar) korumalı bir çerçevede çalışır: internete, ana sayfaya ve diğer verilere erişemez. Her kurulumdan önce testler geçmeli ve sizin onayınız gelmeli. Ayarlar → *Kendini geliştirme* bölümünden gizleyebilir, önceki sürüme dönebilir ya da silebilirsiniz.
 
 ## Bilinen sınırlar
 - Canlı Mod model adları Google tarafından sık değişir. Bağlanamazsa Ayarlar → Canlı Mod → Model alanını [Live API belgelerindeki](https://ai.google.dev/gemini-api/docs/live-api) güncel adla değiştirin; Jarvis yedek modelleri kendisi dener.
 - Telefon uygulamasında Abacus/FreeLLMAPI'ye doğrudan erişim, sağlayıcının tarayıcı isteklerine (CORS) izin vermesine bağlıdır. Gemini izin verir. Diğerleri PC bağlıyken PC üzerinden sorunsuz çalışır.
 - iPhone'da uygulama tamamen kapatılırsa hatırlatmalar çalmaz; PC'ye kurdurmak daha güvenilirdir.
+- **Oyunlar:** Hile korumalı (anti-cheat) çevrimiçi oyunlar yapay girişi engelleyebilir ve hesabınız için risklidir; tek oyunculu oyunlarda kullanın. Yönetici olarak çalışan oyunlara giriş göndermek için Jarvis'i de yönetici olarak başlatın. Tam ekran yerine *kenarlıksız pencere* modu en iyi sonucu verir. Hızlı aksiyon oyunlarında karar süresi (~0,5–2 sn) sınırlayıcıdır.
+- **Claude/ChatGPT hesap modu** resmî Claude Code / Codex araçlarını kullanır; her yanıt birkaç saniye gecikebilir ve aboneliğinizin kullanım sınırlarına tabidir. Canlı Mod ve oyun modu için Gemini daha hızlıdır.
+- **Reklam stüdyosu:** Kamera için tarayıcı izni gerekir (telefonda uygulama https üzerinden açılmalı). PC'de seslendirme edge-tts ile, PC'siz modda Gemini ile yapılır; ikisi de yoksa film müzikle ama anlatımsız üretilir.
+- **Kendini geliştirme:** Testler arayüzde çalışır, bu yüzden Jarvis penceresi (ya da bağlı telefon) açık olmalı. Kaynak kodu modu yalnızca Jarvis kaynaktan (git deposu) çalışırken ve Claude Code kuruluyken kullanılabilir; değişiklikler yeniden başlatınca etkin olur.
 
 ## Geliştirme
 ```bash

@@ -38,7 +38,7 @@ async function start() {
     ["Holografik arayüz", true],
     [host ? `PC bağlantısı: ${health.host}` : "Cihaz ajanı (PC'siz mod)", true],
     ["Ses ve Canlı Mod modülleri", true],
-    ["Gemini · Abacus · FreeLLMAPI yönlendirici", true],
+    ["Gemini · Claude · ChatGPT · Abacus · FreeLLMAPI yönlendirici", true],
     "Hazır, efendim.",
   ]);
 
