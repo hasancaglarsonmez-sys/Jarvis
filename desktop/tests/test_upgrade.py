@@ -141,9 +141,9 @@ async def _source_flow(home, monkeypatch, approve, body):
             core.bus.resolve_confirm(ev["id"], approve)
     core.bus.subscribe(on)
     job = upg.start("çarpma ekle", "mul", mode="source")
-    for _ in range(1500):
+    for _ in range(3000):
         await asyncio.sleep(0.02)
-        if job.status in ("installed", "rejected", "failed"):
+        if job.finished:  # geçici çalışma ağacı temizliği de bitti
             break
     return top, job, events, upg
 

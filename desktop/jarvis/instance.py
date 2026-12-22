@@ -29,8 +29,15 @@ def probe(port: int, timeout: float = 1.0) -> Optional[dict]:
 
 
 def port_free(port: int) -> bool:
+    # Önce bağlanmayı dene: Windows, 127.0.0.1'de dinlenen portu 0.0.0.0'a bağlamaya izin verebilir
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as c:
+        c.settimeout(0.5)
+        if c.connect_ex(("127.0.0.1", port)) == 0:
+            return False
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        if os.name != "nt":  # Windows'ta SO_REUSEADDR dolu portu da "boş" gösterir
+        if os.name == "nt":
+            s.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", -5), 1)
+        else:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(("", port))

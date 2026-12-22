@@ -197,6 +197,7 @@ class Job:
     status: str = "writing"     # writing | testing | fixing | waiting | installed | rejected | failed
     engine: str = ""
     mode: str = "widget"        # widget (arayüz uzantısı) | source (kendi kaynak kodu)
+    finished: bool = False      # temizlik dahil her şey bitti
     results: list = field(default_factory=list)
     message: str = ""
     started: float = field(default_factory=time.time)
@@ -377,6 +378,7 @@ class Upgrader:
                     await asyncio.to_thread(shutil.rmtree, job.folder, False, _force_remove)
                     await asyncio.to_thread(_git, top, "worktree", "prune", check=False)
                 await asyncio.to_thread(_git, top, "branch", "-D", branch, check=False)
+            job.finished = True
 
     async def _pytest(self, cwd: Path) -> tuple[int, str]:
         proc = await asyncio.create_subprocess_exec(
