@@ -72,25 +72,28 @@ PC penceresini doğrudan tam ekran ATÖLYE ile açmak için: Ayarlar → Sunucu 
 
 Uygulama App Store'dan değil, **Safari'den** kurulur; kablo, Mac veya Xcode gerekmez.
 
-1. Uygulama adresini Safari'de açın (aşağıdaki “Yayınlama”ya bakın), ör. `https://KULLANICI.github.io/jarvis/`.
-2. **Paylaş** → **Ana Ekrana Ekle**. Jarvis tam ekran bir uygulama olarak açılır, internet yokken de arayüz yüklenir.
-3. ⚙ Ayarlar → Gemini anahtarını girin. Artık PC olmadan sohbet, kod, Arduino projesi, web araması, Raspberry Pi ve **Canlı Mod** (sürekli sesli sohbet, isterseniz kamera ile) çalışır.
+**En kolay yol (QR ile, 20 saniye):**
+1. PC'de Jarvis → sağ üstteki **📱** düğmesi büyük bir QR kod gösterir.
+2. iPhone/iPad **kamerasını** QR'a tutun, çıkan bağlantıya dokunun. Safari'de Jarvis açılır ve ekranda adım adım gösterir: **Paylaş** → **Ana Ekrana Ekle** → **Ekle**.
+3. Ana ekrandaki **Jarvis**'i açın, ücretsiz Gemini anahtarını **Yapıştır**'a basıp ekleyin ([buradan alınır](https://aistudio.google.com/apikey): Google ile giriş → *Create API key* → kopyala).
 
-### PC'ye bağlanma
-1. PC'de Jarvis → **⇄** düğmesi 6 haneli kodu ve adresi gösterir.
-2. Telefonda **⇄** → PC adresi + kod → *Eşleştir*.
-3. Bağlıyken: mesajlar PC'deki Jarvis'e gider. **EKRAN** sekmesinde PC ekranı canlı görünür; dokunmak tıklar, basılı tutmak sağ tıklar, iki parmak kaydırır. **CANLI** düğmesi telefondan konuşurken PC'yi yönetmenizi sağlar: Jarvis PC ekranını görür ve PC araçlarını kullanır. PC kapanırsa uygulama kendiliğinden telefonda çalışmaya devam eder.
+Artık PC olmadan sohbet, kod, Arduino projesi, web araması, Raspberry Pi ve **Canlı Mod** (sürekli sesli sohbet, isterseniz kamera ile) çalışır. PC yoksa uygulama adresini (`https://KULLANICI.github.io/Jarvis/`) Safari'ye yazmanız da yeterli.
 
-**Neden Tailscale?** Ana ekrandaki uygulama HTTPS ile açılır. Tarayıcılar HTTPS sayfanın `http://192.168…` adreslerine erişmesine izin vermez. Bu yüzden:
-- PC'ye ve telefona ücretsiz [Tailscale](https://tailscale.com/download) kurun (aynı hesap).
-- PC'de ⇄ → **Tailscale ile HTTPS aç**. Çıkan `https://pc-adi.….ts.net` adresini telefonda kullanın. Bu adres evde de dışarıda da çalışır.
+### PC'yi telefondan yönetmek
+- **Ev dışında da çalışan yol (önerilen, bir kez yapılır):** PC'de 📱 → *Uzaktan bağlantı* listesi adımları tek tek işaretler: PC'ye ve telefona ücretsiz [Tailscale](https://tailscale.com/download) (aynı hesap) → **HTTPS adresini aç**. Sonra telefondaki Jarvis'te ⇄ → **PC'DEKİ QR'I OKUT** → PC'deki QR'ı okutun. Adres veya kod yazmanız gerekmez.
+- **Kurulumsuz hızlı yol (aynı Wi-Fi):** PC'de 📱 → *Kurulumsuz hızlı yol* QR'ını telefon kamerasıyla okutun. Jarvis telefonun tarayıcısında açılır ve PC'ye kendiliğinden bağlanır. Bu yolda telefonun mikrofonu/kamerası ve PC'siz kullanım olmaz.
 
-### Yayınlama (uygulama adresi)
-Uygulama dosyaları `desktop/jarvis/ui/static/` klasöründedir; `.github/workflows/pages.yml` bunları GitHub Pages'e yükler:
-1. Depo **Settings → Pages → Source: GitHub Actions**.
-2. Değişikliği `main` dalına alın veya *Actions → PWA (GitHub Pages) → Run workflow*.
+Bağlıyken mesajlar PC'deki Jarvis'e gider. **EKRAN** sekmesinde PC ekranı canlı görünür; dokunmak tıklar, basılı tutmak sağ tıklar, iki parmak kaydırır. **CANLI** düğmesi telefondan konuşurken PC'yi yönetmenizi sağlar. PC kapanırsa uygulama kendiliğinden telefonda çalışmaya devam eder.
 
-> ⚠️ Ücretsiz GitHub planında Pages yalnızca **herkese açık** depolarda çalışır. Depo özelse ya herkese açık yapın (API anahtarları depoda değil, cihazda saklanır) ya da GitHub Pro kullanın. Alternatif: klasörü Netlify / Cloudflare Pages'e sürükleyip bırakın.
+> Neden Tailscale? Ana ekrandaki uygulama HTTPS ile açılır; tarayıcılar HTTPS sayfanın `http://192.168…` adreslerine erişmesine izin vermez. Tailscale, PC'ye ücretsiz ve yalnızca sizin cihazlarınızın görebildiği bir `https://pc-adi.….ts.net` adresi verir.
+
+### Yayınlama (uygulama adresi, depo sahibi bir kez yapar)
+Uygulama dosyaları `desktop/jarvis/ui/static/` klasöründedir; `.github/workflows/pages.yml` bunları GitHub Pages'e yükler. Jarvis.exe, QR'a kendi deposunun Pages adresini koyar (yayında değilse PC panelinde uyarır).
+1. Depo **Settings → General → Danger Zone → Change visibility → Public** (ücretsiz planda Pages için gerekli; API anahtarları depoda değil, cihazda saklanır).
+2. **Settings → Pages → Source: GitHub Actions**.
+3. *Actions → PWA (GitHub Pages) → Run workflow* (ya da `main`'e yeni bir değişiklik).
+
+> Depo özel kalacaksa GitHub Pro gerekir. Alternatif: `static` klasörünü Netlify / Cloudflare Pages'e sürükleyip bırakın ve adresi Ayarlar'daki `server.app_url`'e yazın.
 
 ---
 

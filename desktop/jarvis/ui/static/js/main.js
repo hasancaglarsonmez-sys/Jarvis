@@ -7,6 +7,7 @@ import { LocalBackend } from "./backend-local.js";
 import { DeviceVoice } from "./voice.js";
 import { WebLive } from "./live-web.js";
 import { initUI, deviceName, localProjects } from "./ui.js";
+import { parsePairLink, installGuide, isIOS, isStandalone } from "./phone.js";
 import { GeminiProvider } from "./llm.js";
 
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
@@ -26,7 +27,7 @@ async function probeSameOrigin() {
   } catch { return null; }
 }
 
-export const UI_VERSION = "1.1.0";
+export const UI_VERSION = "1.2.0";
 
 async function start() {
   backgroundFx(document.getElementById("fx"));
@@ -34,6 +35,10 @@ async function start() {
   const host = !!health && LOCAL.test(location.hostname);
   let settings = loadSettings();
   if (health && !host && !settings.pc.url) settings.pc.url = location.origin;   // PC'den sunulan sayfa (ör. Tailscale)
+  // PC'deki QR'dan gelindiyse (#pair=…&code=…): kodu adres çubuğundan sil, birazdan eşleştir
+  const link = location.hash.includes("pair=") ? parsePairLink(location.href) : null;
+  const pendingPair = !host && link?.pc && /^\d{6}$/.test(link.code) ? link : null;
+  if (link) history.replaceState(null, "", location.pathname + location.search);
 
   const ver = document.getElementById("ver");
   if (ver) ver.textContent = "v" + (host ? health.version || UI_VERSION : UI_VERSION);
@@ -355,7 +360,32 @@ Tarih/saat: ${new Date().toLocaleString("tr-TR")}${facts ? "\nHatırladıkların
     if (!st.active) chooseActive();
     if (health && !settings.pc.token) ui.sys("Bu sayfa bir PC'deki Jarvis'ten açıldı — ⇄ ile eşleştirin.");
     registerSW();
-    maybeInstallHint();
+    phoneSetup(pendingPair);
+  }
+
+  // Açılış animasyonu bitince (rehber onun altında kalmasın)
+  function booted() {
+    return new Promise((ok) => {
+      const b = document.getElementById("boot");
+      if (!b || b.classList.contains("done")) return ok();
+      const o = new MutationObserver(() => { if (b.classList.contains("done")) { o.disconnect(); ok(); } });
+      o.observe(b, { attributes: true, attributeFilter: ["class"] });
+      setTimeout(() => { o.disconnect(); ok(); }, 8000);
+    });
+  }
+  // Telefon: Safari sekmesindeyse "Ana Ekrana Ekle" rehberi; QR'dan gelindiyse PC'ye bağlan
+  function phoneSetup(pending) {
+    const pair = async () => {
+      if (!pending) return;
+      ui.sys("PC'ye bağlanılıyor…");
+      try { await app.pairPC(pending.pc, pending.code, deviceName()); ui.sys(`✓ ${settings.pc.name || "PC"} bağlandı`); }
+      catch (e) { ui.openPair({ pc: pending.pc, code: pending.code, error: e.message }); }
+    };
+    const tab = window.isSecureContext && !isStandalone();   // http (aynı Wi-Fi) sayfası ana ekrana eklenince çevrimdışı çalışamaz
+    if (tab && isIOS() && !sessionStorage.getItem("jarvis.installSkip")) return booted().then(() => installGuide({ pairing: !!pending, onSkip: pair }));
+    if (tab && /Android/.test(navigator.userAgent) && !sessionStorage.getItem("jarvis.installSkip"))
+      document.addEventListener("jarvis-installable", () => installGuide({ pairing: !!pending }), { once: true });
+    pair();
   }
 }
 
@@ -367,19 +397,6 @@ function registerSW() {
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !reloaded) { reloaded = true; location.reload(); } });
   navigator.serviceWorker.register("sw.js").then((r) => r.update?.()).catch(() => { /* çevrimdışı önbellek olmadan da çalışır */ });
 }
-function maybeInstallHint() {
-  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
-  if (standalone || !ios || localStorage.getItem("jarvis.installHint")) return;
-  localStorage.setItem("jarvis.installHint", "1");
-  setTimeout(() => {
-    const m = document.createElement("div");
-    m.className = "msg system";
-    m.innerHTML = "📲 Uygulama gibi kullanmak için Safari'de <b>Paylaş</b> → <b>Ana Ekrana Ekle</b>.";
-    document.getElementById("messages").appendChild(m);
-  }, 2500);
-}
-
 start().catch((e) => {
   console.error(e);
   const m = document.getElementById("messages");

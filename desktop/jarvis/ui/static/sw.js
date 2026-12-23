@@ -1,10 +1,10 @@
 // Jarvis PWA servis çalışanı: arayüz dosyalarını önbelleğe alır, internet yokken de açılır.
 // Ağ öncelikli: çevrimiçiyken her zaman en yeni sürüm gelir.
-const CACHE = "jarvis-ui-v5";
+const CACHE = "jarvis-ui-v6";
 const SHELL = [
   "./", "index.html", "manifest.webmanifest", "css/hud.css",
   "js/main.js", "js/ui.js", "js/hud.js", "js/store.js", "js/llm.js", "js/tools.js", "js/circuit.js", "js/zip.js",
-  "js/backend-local.js", "js/backend-pc.js", "js/voice.js", "js/live-web.js", "js/remote-input.js", "js/gemini-free.js", "js/extensions.js", "js/adstudio.js", "js/workshop.js",
+  "js/backend-local.js", "js/backend-pc.js", "js/voice.js", "js/live-web.js", "js/remote-input.js", "js/gemini-free.js", "js/extensions.js", "js/adstudio.js", "js/workshop.js", "js/phone.js", "js/vendor/qrcode.js",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/icon.svg",
 ];
 

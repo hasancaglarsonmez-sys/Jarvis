@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import secrets
 import socket
 import sys
 import threading
 import time
-from typing import Optional
 
 log = logging.getLogger("jarvis.pairing")
 SERVICE_TYPE = "_jarvis._tcp.local."
@@ -141,6 +141,7 @@ def tailscale_info(port: int, refresh: bool = False) -> dict | None:
             dns = ((st.get("Self") or {}).get("DNSName") or "").rstrip(".")
             serve = _run([exe, "serve", "status", "--json"]).stdout.decode("utf-8", "replace")
             info = {"installed": True, "running": st.get("BackendState") == "Running",
+                     "state": st.get("BackendState", ""),
                     "dns": dns, "url": f"https://{dns}" if dns else "",
                     "serving": f":{port}" in serve or f"127.0.0.1:{port}" in serve}
         except Exception as e:
@@ -150,11 +151,76 @@ def tailscale_info(port: int, refresh: bool = False) -> dict | None:
 
 
 def tailscale_serve(port: int) -> dict:
+    import subprocess
     exe = _tailscale_exe()
     if not exe:
         return {"ok": False, "error": "Tailscale kurulu değil (https://tailscale.com/download)"}
-    r = _run([exe, "serve", "--bg", str(port)], timeout=20)
+    try:
+        r = _run([exe, "serve", "--bg", str(port)], timeout=20)
+        ok, out = r.returncode == 0, (r.stdout or b"") + (r.stderr or b"")
+    except subprocess.TimeoutExpired as e:
+        # HTTPS ağda kapalıysa Tailscale bir etkinleştirme bağlantısı yazıp bekler
+        ok, out = False, (e.stdout or b"") + (e.stderr or b"")
+    text = out.decode("utf-8", "replace") if isinstance(out, bytes) else str(out)
     info = tailscale_info(port, refresh=True) or {}
-    ok = r.returncode == 0
-    return {"ok": ok, "url": info.get("url", ""),
-            "output": (r.stdout + r.stderr).decode("utf-8", "replace")[-800:]}
+    res = {"ok": ok, "url": info.get("url", ""), "output": text[-800:]}
+    link = re.search(r"https://login\.tailscale\.com/\S+", text)
+    if not ok and link:
+        res["enable_url"] = link.group(0).rstrip(".,)")
+        res["error"] = ("Tailscale'de HTTPS kapalı. Açılan sayfada 'Enable' deyin, "
+                        "sonra 'HTTPS adresini aç'a tekrar basın.")
+    elif not ok:
+        res["error"] = text.strip()[-300:] or "Tailscale yanıt vermedi"
+    return res
+
+
+# ------------------------------------------------------------- telefon uygulaması adresi
+_APP_CACHE: dict = {}
+
+
+def _github_pages(remote: str) -> str:
+    """git@github.com:sahip/Depo.git → https://sahip.github.io/Depo/"""
+    m = re.search(r"github\.com[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", remote.strip())
+    return f"https://{m.group(1).lower()}.github.io/{m.group(2)}/" if m else ""
+
+
+def app_url(configured: str = "") -> str:
+    """Telefon uygulamasının (PWA) kalıcı adresi: ayar → derleme bilgisi → git deposu."""
+    if configured.strip():
+        u = configured.strip()
+        return u if u.endswith("/") else u + "/"
+    if "auto" not in _APP_CACHE:
+        url = ""
+        try:
+            from .. import _build  # CI derlemesinde yazılır (Jarvis.exe)
+            url = getattr(_build, "APP_URL", "")
+        except ImportError:
+            try:
+                from pathlib import Path
+                here = Path(__file__).resolve().parent
+                r = _run(["git", "-C", str(here), "config", "--get", "remote.origin.url"], timeout=4)
+                url = _github_pages(r.stdout.decode("utf-8", "replace")) if r.returncode == 0 else ""
+            except Exception:
+                url = ""
+        _APP_CACHE["auto"] = url
+    return _APP_CACHE["auto"]
+
+
+def url_live(url: str, ttl: float = 600) -> bool:
+    """Adres gerçekten yayında mı (ör. GitHub Pages açılmış mı)? 10 dk önbellekli."""
+    if not url:
+        return False
+    hit = _APP_CACHE.get(("live", url))
+    if hit and time.time() - hit[0] < (ttl if hit[1] else 60):
+        return hit[1]
+    import urllib.request
+    ok = False
+    try:
+        req = urllib.request.Request(url + "manifest.webmanifest", method="GET",
+                                     headers={"User-Agent": "Jarvis"})
+        with urllib.request.urlopen(req, timeout=4) as r:
+            ok = r.status == 200 and b"Jarvis" in r.read(4096)
+    except Exception:
+        ok = False
+    _APP_CACHE[("live", url)] = (time.time(), ok)
+    return ok

@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import logging
+import mimetypes
 import secrets
 import socket
 import sys
@@ -25,7 +26,7 @@ from pydantic import BaseModel
 
 from .. import __version__
 from ..llm.types import ImagePart
-from .pairing import lan_ips, tailscale_info, tailscale_serve
+from .pairing import app_url, lan_ips, tailscale_info, tailscale_serve, url_live
 
 if TYPE_CHECKING:
     from ..app import JarvisCore
@@ -173,8 +174,11 @@ def create_app(core: "JarvisCore") -> FastAPI:
     async def pair_code():
         code, ttl = core.pairing.current()
         ts = await asyncio.to_thread(tailscale_info, core.cfg.server.port)
+        url = await asyncio.to_thread(app_url, core.cfg.server.app_url)
+        live = await asyncio.to_thread(url_live, url) if url else False
         return {"code": code, "expires_in": ttl, "ips": lan_ips(),
-                "port": core.cfg.server.port, "tailscale": ts}
+                "port": core.cfg.server.port, "tailscale": ts,
+                "app_url": url, "app_live": live}
 
     @app.post("/api/tunnel/tailscale", dependencies=[Depends(local_only)])
     async def tunnel_tailscale():
@@ -616,6 +620,12 @@ def create_app(core: "JarvisCore") -> FastAPI:
     if STATIC.exists():
         app.mount("/", NoCacheStatic(directory=str(STATIC), html=True), name="ui")
     return app
+
+
+# Windows kayıt defteri .js'i bazen text/plain gösterir; o zaman modüller yüklenmez.
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/javascript", ".mjs")
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 
 class NoCacheStatic(StaticFiles):

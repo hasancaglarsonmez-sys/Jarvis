@@ -8,6 +8,7 @@ import { RemoteInput, DEFAULT_PAD } from "./remote-input.js";
 import { ExtensionHost } from "./extensions.js";
 import { captureCamera, renderAd } from "./adstudio.js";
 import { Workshop } from "./workshop.js";
+import { qrSvg, pairLink, parsePairLink, scanQR } from "./phone.js";
 
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -165,13 +166,15 @@ export function initUI(app) {
       <p>${esc(info)}</p>
       ${needKey ? `<div class="gem-key hud-box">
         <label for="w-gem">GEMINI API ANAHTARI <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">ücretsiz al ↗</a></label>
-        <div class="gem-row"><input id="w-gem" type="password" placeholder="AIza…" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn primary" id="w-gem-save">Kaydet ve başla</button></div>
-        <div class="muted" id="w-gem-out">Sohbet, PC kontrolü, Canlı Mod ve oyun modu Gemini ile çalışır. Abacus / FreeLLMAPI Ayarlar'da.</div></div>` : ""}
+        <div class="gem-row"><input id="w-gem" type="password" placeholder="AIza…" autocomplete="off" autocapitalize="off" spellcheck="false">${navigator.clipboard?.readText ? '<button class="btn" id="w-gem-paste">Yapıştır</button>' : ""}<button class="btn primary" id="w-gem-save">Kaydet ve başla</button></div>
+        <div class="muted" id="w-gem-out">Anahtar almak 1 dakika: <b>ücretsiz al ↗</b> → Google hesabıyla giriş → <b>Create API key</b> → kopyala → buraya <b>Yapıştır</b>. Sohbet, PC kontrolü, Canlı Mod ve oyun modu Gemini ile çalışır.</div></div>` : ""}
       <div class="row" style="justify-content:center;display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn ${needKey ? "" : "primary"}" data-w="settings">Ayarları aç</button>${app.mode === "device" ? '<button class="btn" data-w="pair">PC\'ye bağlan</button>' : ""}</div>`;
+      <button class="btn ${needKey ? "" : "primary"}" data-w="settings">Ayarları aç</button>${app.mode === "device" ? '<button class="btn" data-w="pair">📷 PC\'ye bağlan (QR)</button>' : '<button class="btn" data-w="pair">📱 Telefona kur</button>'}</div>`;
     w.classList.remove("hidden");
     w.querySelector('[data-w="settings"]').onclick = () => openSettings();
     const p = w.querySelector('[data-w="pair"]'); if (p) p.onclick = () => openPair();
+    const paste = w.querySelector("#w-gem-paste");
+    if (paste) paste.onclick = async () => { try { const t = (await navigator.clipboard.readText()).trim(); if (t) { $("#w-gem").value = t; $("#w-gem-save").click(); } } catch { $("#w-gem").focus(); } };
     const save = w.querySelector("#w-gem-save");
     if (save) {
       const go = async () => {
@@ -627,37 +630,69 @@ export function initUI(app) {
   closeOnBg("#pair", () => clearInterval(pairTimer));
   closeOnBg("#projects");
   $("#btn-pair").onclick = () => openPair();
+  if (app.mode === "host") Object.assign($("#btn-pair"), { textContent: "📱", title: "Telefona / iPad'e kur" });
   $("#btn-projects").onclick = () => openProjects();
   $("#btn-settings").onclick = () => openSettings();
   $("#settings-close").onclick = $("#settings-cancel").onclick = () => $("#settings").classList.add("hidden");
   $("#settings").addEventListener("click", (e) => { if (e.target.id === "settings") $("#settings").classList.add("hidden"); });
 
   // ------------------------------------------------------------ eşleştir
-  async function openPair() {
+  let tsNote = "";   // Tailscale düğmesinin son sonucu (panel yenilense de kalsın)
+  async function openPair(prefill = null) {
     const body = $("#pair-body");
     $("#pair").classList.remove("hidden");
     clearInterval(pairTimer);
     if (app.mode === "host") {
       const render = async () => {
         let d;
-        try { d = await app.api("/api/pair/code"); } catch (e) { body.innerHTML = `<h2>EŞLEŞTİRME</h2><p class="muted">${esc(e.message)}</p>`; return; }
+        try { d = await app.api("/api/pair/code"); } catch (e) { body.innerHTML = `<h2>TELEFONA KUR</h2><p class="muted">${esc(e.message)}</p>`; return; }
+        const prevOpen = body.querySelector("details[data-k]") ? new Set($$("details[data-k]", body).filter((x) => x.open).map((x) => x.dataset.k)) : null;
         const ts = d.tailscale || {};
-        const lan = d.ips.map((ip) => `http://${ip}:${d.port}`);
-        body.innerHTML = `<h2>iPHONE / iPAD EŞLEŞTİR</h2>
-          <p class="muted">Telefonda Jarvis uygulamasını açın → ⇄ → PC adresi + bu kod.</p>
-          <div class="code-big">${esc(d.code)}</div>
-          <p class="muted" style="text-align:center">Kalan süre ${Math.floor(d.expires_in / 60)}:${String(d.expires_in % 60).padStart(2, "0")}</p>
-          <fieldset><legend>PC adresi</legend>
-            ${ts.url ? `<div class="kv">🔒 ${esc(ts.url)}</div><p class="muted">Tailscale HTTPS — her yerden çalışır (önerilen; telefon uygulaması HTTPS ister).</p>` :
-              `<p class="muted">${ts.installed ? "Tailscale kurulu; HTTPS adresi için açın:" : "Telefon uygulaması (HTTPS) için <a href='https://tailscale.com/download' target='_blank'>Tailscale</a> kurun (ücretsiz), sonra:"}</p>
-               <button class="btn gold" id="ts-on" ${ts.installed ? "" : "disabled"}>Tailscale ile HTTPS aç</button>`}
-            <p class="muted" style="margin-top:10px">Aynı Wi-Fi (yalnızca tarayıcıda http ile açınca):</p>${lan.map((u) => `<div class="kv">${esc(u)}</div>`).join("")}
-          </fieldset>
+        const lan = `http://${d.ips[0]}:${d.port}`;
+        const remote = ts.url && ts.serving ? ts.url : "";
+        // Kalıcı uygulama adresi (GitHub Pages) → yoksa PC'nin Tailscale HTTPS adresi → yoksa aynı Wi-Fi
+        const appBase = d.app_live ? d.app_url : remote ? remote + "/" : "";
+        const main = appBase ? pairLink(appBase, remote, d.code) : pairLink(lan + "/", lan, d.code);
+        const ttl = `${Math.floor(d.expires_in / 60)}:${String(d.expires_in % 60).padStart(2, "0")}`;
+        const chk = (state, html) => `<li class="${state === true ? "ok" : state === null ? "info" : ""}"><span class="ck">${state === true ? "✓" : state === null ? "•" : "○"}</span><div>${html}</div></li>`;
+        body.innerHTML = `<h2>📱 TELEFONA / iPAD'E KUR</h2>
+          ${appBase ? "" : `<div class="install-warn">${d.app_url ? `Telefon uygulamasının adresi (<span class="kv">${esc(d.app_url)}</span>) henüz yayında değil: depo ayarlarında GitHub Pages açılınca bu QR kalıcı uygulamayı açar.` : "Telefon uygulamasının kalıcı adresi yok."} Şimdilik QR, aynı Wi-Fi'da Jarvis'i telefon tarayıcısında açar.</div>`}
+          <div class="phone-setup">
+            <div class="qr-box">${qrSvg(main, { label: "Telefon kamerasıyla okutun" })}<div class="kv">${esc((appBase || lan + "/").replace(/^https?:\/\//, ""))}</div></div>
+            <ol class="install-steps">
+              <li><span class="n">1</span><div>Telefonun <b>kamerasını</b> açın, bu QR'a tutun, çıkan bağlantıya dokunun.</div></li>
+              ${appBase ? `<li><span class="n">2</span><div>Safari'de <b>Paylaş → Ana Ekrana Ekle → Ekle</b>.<small>Telefon da ekranda adım adım gösterir.</small></div></li>
+              <li><span class="n">3</span><div>Ana ekrandaki <b>Jarvis</b>'i açın, ücretsiz <b>Gemini anahtarını</b> yapıştırın.<small>PC kapalıyken de çalışır.</small></div></li>
+              <li><span class="n">4</span><div>${remote ? "PC'yi telefondan yönetmek için uygulamada <b>QR OKUT</b>'a basıp bu QR'ı bir kez daha okutun." : "PC'yi telefondan yönetmek isterseniz aşağıdaki <b>Uzaktan bağlantı</b> adımlarını bir kez yapın."}</div></li>`
+              : `<li><span class="n">2</span><div>Jarvis telefonda açılır ve bu PC'ye kendiliğinden bağlanır.<small>Telefon ile PC aynı Wi-Fi'da olmalı.</small></div></li>`}
+            </ol>
+          </div>
+          <p class="muted pair-code">Eşleştirme kodu <b>${esc(d.code)}</b> · ${ttl} sonra yenilenir · QR kendiliğinden güncellenir</p>
+          <details data-k="remote" ${remote ? "" : "open"}><summary>Uzaktan bağlantı ${remote ? "<b class=\"okc\">✓ hazır</b>" : "(bir kez yapılır, ev dışında da çalışır)"}</summary>
+            <ol class="checks">
+              ${chk(!!ts.installed, `Bu PC'ye <b>Tailscale</b> kurun (ücretsiz). <a href="https://tailscale.com/download/windows" target="_blank" rel="noopener">İndir ↗</a>`)}
+              ${chk(!!ts.running, `Tailscale'de oturum açın: saatin yanındaki Tailscale simgesi → <b>Log in</b> (Google hesabıyla olur).`)}
+              ${chk(null, `Telefona da <b>Tailscale</b> kurup <b>aynı hesapla</b> açın. <a href="https://tailscale.com/download/ios" target="_blank" rel="noopener">App Store ↗</a>`)}
+              ${chk(!!remote, remote ? `Güvenli adres açık: <span class="kv">${esc(remote)}</span>` : `<button class="btn gold" id="ts-on" ${ts.running ? "" : "disabled"}>HTTPS adresini aç</button><div class="muted" id="ts-res">${tsNote}</div>`)}
+            </ol>
+          </details>
+          <details data-k="lan"><summary>Kurulumsuz hızlı yol (aynı Wi-Fi, tarayıcıda)</summary>
+            <div class="phone-setup"><div class="qr-box sm">${qrSvg(pairLink(lan + "/", lan, d.code))}</div>
+            <p class="muted">Telefon bu PC ile aynı Wi-Fi'daysa okutun: Jarvis telefonun tarayıcısında açılır ve PC'ye bağlanır. Bu yolda telefon mikrofonu, kamerası ve PC'siz kullanım olmaz.<br>${d.ips.map((ip) => `<span class="kv">http://${esc(ip)}:${d.port}</span>`).join(" · ")}</p></div>
+          </details>
           <fieldset><legend>Eşleşmiş cihazlar</legend><div id="devices"><span class="muted">yükleniyor…</span></div></fieldset>
           <div class="row"><button class="btn" id="pair-close">Kapat</button></div>`;
+        if (prevOpen) $$("details[data-k]", body).forEach((x) => (x.open = prevOpen.has(x.dataset.k)));
         $("#pair-close").onclick = () => { $("#pair").classList.add("hidden"); clearInterval(pairTimer); };
         const t = $("#ts-on");
-        if (t) t.onclick = async () => { t.textContent = "açılıyor…"; try { const r = await app.api("/api/tunnel/tailscale", { method: "POST" }); if (!r.ok) alert(r.error || "Açılamadı"); } catch (e) { alert(e.message); } render(); };
+        if (t) t.onclick = async () => {
+          t.disabled = true; t.textContent = "açılıyor…";
+          try {
+            const r = await app.api("/api/tunnel/tailscale", { method: "POST" });
+            tsNote = r.ok ? "" : esc(r.error || "Açılamadı") + (r.enable_url ? ` <a href="${esc(r.enable_url)}" target="_blank" rel="noopener">Tailscale sayfasını aç ↗</a>` : "");
+          } catch (e) { tsNote = esc(e.message); }
+          render();
+        };
         const list = await app.api("/api/devices").catch(() => []);
         const dv = $("#devices");
         if (!dv) return;
@@ -671,26 +706,42 @@ export function initUI(app) {
         });
       };
       await render();
-      pairTimer = setInterval(() => { const ttl = body.querySelector(".code-big + p"); if (ttl && !document.hidden) render(); }, 15000);
+      pairTimer = setInterval(() => { if (body.querySelector(".pair-code") && !document.hidden) render(); }, 15000);
       return;
     }
     // cihaz modu: PC'ye bağlan
     const s = app.settings;
     const connected = app.pcConnected();
     body.innerHTML = `<h2>PC BAĞLANTISI</h2>
-      ${connected ? `<p>✓ <b>${esc(s.pc.name || "PC")}</b> bağlı · <span class="kv">${esc(s.pc.url)}</span></p>` : s.pc.token ? `<p class="muted">Kayıtlı PC: <span class="kv">${esc(s.pc.url)}</span> — şu an ulaşılamıyor. PC'de Jarvis açık mı?</p>` : '<p class="muted">PC\'de Jarvis → ⇄ düğmesi kodu ve adresi gösterir. PC yokken de çalışırım; bağlanınca PC\'yi uzaktan yönetirim.</p>'}
-      <div class="field"><label>PC adresi</label><input type="url" id="pc-url" value="${esc(s.pc.url)}" placeholder="https://pc-adi.tail1234.ts.net"></div>
-      <div class="field"><label>6 haneli kod</label><input type="text" id="pc-code" inputmode="numeric" maxlength="6" placeholder="123456"></div>
+      ${connected ? `<p>✓ <b>${esc(s.pc.name || "PC")}</b> bağlı · <span class="kv">${esc(s.pc.url)}</span></p>` : s.pc.token ? `<p class="muted">Kayıtlı PC: <span class="kv">${esc(s.pc.url)}</span> — şu an ulaşılamıyor. PC'de Jarvis açık mı?</p>` : '<p class="muted">PC olmadan da çalışırım; bağlanınca PC\'yi buradan yönetirsiniz.</p>'}
+      <button class="btn primary wide" id="pc-scan">📷 PC'DEKİ QR'I OKUT</button>
+      <p class="muted" style="font-size:12px">PC'de Jarvis → <b>📱</b> düğmesi QR'ı gösterir.</p>
+      <details id="pc-manual" ${prefill?.error ? "open" : ""}><summary>Elle gir</summary>
+      <div class="field"><label>PC adresi</label><input type="url" id="pc-url" value="${esc(prefill?.pc || s.pc.url)}" placeholder="https://pc-adi.tail1234.ts.net"></div>
+      <div class="field"><label>6 haneli kod</label><input type="text" id="pc-code" inputmode="numeric" maxlength="6" placeholder="123456" value="${esc(prefill?.code || "")}"></div>
       <div class="field"><label>Bu cihazın adı</label><input type="text" id="pc-dev" value="${esc(deviceName())}"></div>
-      <div class="test-result" id="pc-res"></div>
-      <div class="row">${s.pc.token ? '<button class="btn danger" id="pc-forget">Unut</button>' : ""}<button class="btn" id="pc-close">Kapat</button><button class="btn primary" id="pc-go">Eşleştir</button></div>`;
+      </details>
+      <div class="test-result" id="pc-res">${prefill?.error ? "✗ " + esc(prefill.error) : ""}</div>
+      <div class="row">${s.pc.token ? '<button class="btn danger" id="pc-forget">Unut</button>' : ""}<button class="btn" id="pc-close">Kapat</button><button class="btn" id="pc-go">Eşleştir</button></div>`;
     $("#pc-close").onclick = () => $("#pair").classList.add("hidden");
     const f = $("#pc-forget"); if (f) f.onclick = () => { app.forgetPC(); $("#pair").classList.add("hidden"); };
-    $("#pc-go").onclick = async () => {
+    const go = async () => {
       const res = $("#pc-res");
       res.textContent = "bağlanılıyor…";
       try { await app.pairPC($("#pc-url").value.trim(), $("#pc-code").value.trim(), $("#pc-dev").value.trim() || deviceName()); res.textContent = "✓ eşleşti"; setTimeout(() => $("#pair").classList.add("hidden"), 700); }
-      catch (e) { res.textContent = "✗ " + e.message; }
+      catch (e) { res.textContent = "✗ " + e.message; $("#pc-manual").open = true; }
+    };
+    $("#pc-go").onclick = go;
+    $("#pc-scan").onclick = async () => {
+      const res = $("#pc-res");
+      const text = await scanQR();
+      if (!text) return;
+      const l = parsePairLink(text);
+      if (!l) { res.textContent = "✗ Bu bir Jarvis QR'ı değil."; return; }
+      if (!l.pc || !l.code) { res.innerHTML = "Bu QR yalnızca kurulum içindir. PC'yi telefondan yönetmek için PC'de 📱 → <b>Uzaktan bağlantı</b> adımlarını yapın, sonra yeni QR'ı okutun."; return; }
+      if (location.protocol === "https:" && l.pc.startsWith("http:")) { res.innerHTML = "Bu QR aynı Wi-Fi'daki tarayıcı içindir. Uygulamadan bağlanmak için PC'de 📱 → <b>Uzaktan bağlantı</b> adımlarını yapın (bir kez)."; return; }
+      $("#pc-url").value = l.pc; $("#pc-code").value = l.code;
+      go();
     };
   }
 

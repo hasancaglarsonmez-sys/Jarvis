@@ -202,3 +202,12 @@ def test_game_api_and_remote_input_routing(core):
     assert rel["type"] == "release" and rel["keys"] == ["shift"] and rel["buttons"] == ["left"]
     acts = [c.get("action") for c in calls if c.get("type") == "input"]
     assert acts == ["tap", "key_down", "button", "mouse_rel"]
+
+
+def test_pair_code_carries_app_address(core):
+    from jarvis.server.api import create_app
+    core.cfg.server.app_url = "https://live.example.io/Jarvis/"
+    local = TestClient(create_app(core), base_url="http://127.0.0.1:8765")
+    d = local.get("/api/pair/code").json()
+    assert d["app_url"] == "https://live.example.io/Jarvis/" and d["app_live"] is True
+    assert len(d["code"]) == 6 and d["port"]

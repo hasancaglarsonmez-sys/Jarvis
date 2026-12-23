@@ -153,6 +153,7 @@ class ServerConfig(BaseModel):
     devices: list[DeviceToken] = Field(default_factory=list)
     open_window: bool = True
     workshop: bool = False       # pencere tam ekran ATÖLYE arayüzüyle açılır
+    app_url: str = ""   # telefon uygulaması adresi; boşsa GitHub Pages adresi kendiliğinden bulunur
 
 
 class ComputerConfig(BaseModel):

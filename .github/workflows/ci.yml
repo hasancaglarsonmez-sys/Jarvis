@@ -60,6 +60,12 @@ jobs:
         run: python -m pytest -q
       - name: Araç kaydı yükleniyor mu
         run: python -c "from jarvis.config import Config; from jarvis.tools import load_all; r = load_all(Config()); print(len(r.specs()), 'araç')"
+      - name: Telefon uygulaması adresi (GitHub Pages)
+        shell: pwsh
+        run: |
+          $o, $r = "${{ github.repository }}".Split("/")
+          "APP_URL = `"https://$($o.ToLower()).github.io/$r/`"" | Out-File -FilePath jarvis/_build.py -Encoding utf8
+          Get-Content jarvis/_build.py
       - name: PyInstaller ile derle
         run: pyinstaller --noconfirm --clean packaging/jarvis.spec
       - name: Açılış testi (exe sunucuyu başlatıp arayüzü veriyor mu)
@@ -86,6 +92,9 @@ jobs:
           }
           $page = Invoke-WebRequest http://127.0.0.1:8790/ -UseBasicParsing
           if ($page.Content -notmatch "J.A.R.V.I.S.") { throw "Arayüz sunulmuyor" }
+          $pair = Invoke-RestMethod http://127.0.0.1:8790/api/pair/code
+          if (-not $pair.app_url) { throw "Telefon uygulaması adresi exe'ye girmemiş" }
+          Write-Host ("Telefon uygulaması: " + $pair.app_url)
           $tools = Invoke-RestMethod http://127.0.0.1:8790/api/tools/specs
           Write-Host ("Canlı Mod araçları: " + $tools.tools.Count)
           Stop-Process -Id $p.Id -Force

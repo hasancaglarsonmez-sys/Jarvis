@@ -470,3 +470,46 @@ body.workshop #top { position: relative; z-index: 30; background: linear-gradien
 .ws-sep { width: 1px; margin: 2px 4px; background: rgba(90, 216, 255, .25); }
 #btn-ws.on { color: var(--gold); border-color: var(--gold); }
 #ver { font-weight: 600; color: var(--gold); margin-left: 6px; letter-spacing: .1em; }
+
+/* ---------------------------------------------------- telefona kurulum */
+#pair .hud-box { width: min(96vw, 620px); }
+.phone-setup { display: flex; gap: 16px; align-items: flex-start; margin: 6px 0 4px; }
+.qr-box { flex: 0 0 auto; width: 210px; text-align: center; }
+.qr-box svg { display: block; width: 100%; height: auto; border-radius: 6px; box-shadow: 0 0 0 1px var(--cy-dim), 0 0 24px rgba(90, 216, 255, .25); }
+.qr-box .kv { margin-top: 6px; font-size: 10px; }
+.qr-box.sm { width: 130px; }
+.install-steps, .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; flex: 1; }
+.install-steps li, .checks li { display: flex; gap: 10px; align-items: flex-start; line-height: 1.4; }
+.install-steps .n { flex: 0 0 24px; height: 24px; display: grid; place-items: center; border: 1px solid var(--cy); color: var(--cy); font: 600 12px var(--mono); border-radius: 50%; box-shadow: var(--glow); }
+.install-steps small, .checks small { display: block; color: var(--cy2); opacity: .8; font-size: 11.5px; margin-top: 2px; }
+.install-steps .ico { width: 20px; height: 20px; vertical-align: -5px; color: #4aa8ff; margin-left: 2px; }
+.checks .ck { flex: 0 0 22px; height: 22px; display: grid; place-items: center; border: 1px solid var(--cy-dim); border-radius: 50%; font-size: 12px; color: var(--cy2); }
+.checks li.ok .ck { border-color: #4dff9a; color: #4dff9a; }
+.checks li.ok > div { opacity: .7; }
+.checks li.info .ck { border-style: dashed; }
+.pair-code { text-align: center; font-size: 12px; margin: 10px 0 6px; }
+.pair-code b { font: 600 15px var(--mono); letter-spacing: .25em; color: var(--ice); }
+#pair details { border: 1px solid var(--cy-dim); padding: 8px 10px; margin: 8px 0; background: rgba(90, 216, 255, .03); }
+#pair summary { cursor: pointer; font: 600 11.5px var(--mono); letter-spacing: .12em; color: var(--cy); }
+#pair details[open] summary { margin-bottom: 10px; }
+#pair .okc { color: #4dff9a; }
+.install-warn { border: 1px solid rgba(255, 195, 90, .5); background: rgba(255, 195, 90, .08); color: #ffe2a8; padding: 8px 10px; font-size: 12.5px; margin: 6px 0 10px; line-height: 1.45; }
+.btn.wide { width: 100%; padding: 13px; font-size: 14px; margin: 6px 0 4px; }
+@media (max-width: 560px) { .phone-setup { flex-direction: column; align-items: center; } .qr-box { width: 190px; } }
+
+.install { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; background: radial-gradient(ellipse at 50% 30%, rgba(10, 40, 60, .96), rgba(1, 5, 10, .98)); }
+.install-card { width: min(94vw, 420px); padding: 20px 18px; }
+.install-card h2 { margin: 2px 0 6px; font: 600 15px var(--mono); letter-spacing: .3em; color: var(--ice); text-align: center; }
+.install-card > p { text-align: center; margin: 0 0 14px; }
+.install-logo { text-align: center; font: 600 11px var(--mono); letter-spacing: .5em; color: var(--cy); text-shadow: var(--glow); }
+.install-card .install-steps { gap: 13px; font-size: 15px; }
+.install-card .row { display: flex; gap: 8px; justify-content: center; margin-top: 18px; flex-wrap: wrap; }
+.install-arrow { position: fixed; left: 50%; bottom: max(8px, env(safe-area-inset-bottom)); transform: translateX(-50%); font-size: 30px; color: var(--cy); text-shadow: var(--glow); animation: nudge 1.1s ease-in-out infinite; pointer-events: none; }
+@keyframes nudge { 50% { transform: translate(-50%, 8px); } }
+
+.scan .hud-box { width: min(94vw, 440px); }
+.scan-view { position: relative; aspect-ratio: 1; background: #000; overflow: hidden; border: 1px solid var(--cy-dim); }
+.scan-view video { width: 100%; height: 100%; object-fit: cover; }
+.scan-frame { position: absolute; inset: 14%; border: 2px solid var(--cy); box-shadow: 0 0 0 999px rgba(0, 0, 0, .35), var(--glow); border-radius: 10px; animation: blink 1.6s ease-in-out infinite; }
+.scan-msg { font-size: 12.5px; margin: 10px 0 6px; }
+.scan-paste summary { cursor: pointer; font-size: 12px; color: var(--cy2); }
