@@ -249,6 +249,28 @@ export class GeminiProvider {
     return text + (sources.length ? "\n\nKaynaklar:\n" + [...new Set(sources)].slice(0, 8).join("\n") : "");
   }
 
+  /** Google Haritalar ile temellendirilmiş yanıt (yakındaki yerler). Desteklemeyen modelde sıradakine geçer. */
+  async mapsGrounded(prompt, { lat, lng, signal } = {}) {
+    const body = { contents: [{ role: "user", parts: [{ text: prompt }] }], tools: [{ googleMaps: {} }],
+      toolConfig: { retrievalConfig: { latLng: { latitude: lat, longitude: lng }, languageCode: "tr" } } };
+    const models = [...new Set([this.cfg.fast, "gemini-flash-latest", "gemini-2.5-flash", "gemini-pro-latest", "gemini-2.5-pro", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"].filter((m) => m && !isGemma(m)))];
+    let last = null;
+    for (const model of models) {
+      try {
+        const r = await fetch(`${this.base}/models/${model}:generateContent`, { method: "POST", signal, headers: { "Content-Type": "application/json", "x-goog-api-key": this.cfg.apiKey }, body: JSON.stringify(body) });
+        if (!r.ok) { last = new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`); continue; }
+        const j = await r.json();
+        const cand = j.candidates?.[0] || {};
+        const text = (cand.content?.parts || []).filter((p) => p.text && !p.thought).map((p) => p.text).join("");
+        const gm = cand.groundingMetadata || {};
+        const chunks = (gm.groundingChunks || []).map((c) => c.maps).filter(Boolean);
+        if (!text) { last = new Error("boş yanıt"); continue; }
+        return { text, chunks, model, widget: gm.googleMapsWidgetContextToken || "" };
+      } catch (e) { if (e.name === "AbortError") throw e; last = e; }
+    }
+    throw last || new Error("Google Haritalar desteği olan model bulunamadı");
+  }
+
   /** Seslendirme (PC'siz modda reklam anlatımı için): Gemini TTS → WAV adresi; olmazsa null. */
   async tts(text, { voice = "Charon", signal } = {}) {
     if (!this.configured || !text?.trim()) return null;

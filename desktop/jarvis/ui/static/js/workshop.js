@@ -69,6 +69,9 @@ export class Workshop {
     this.adopt("activity", [boxOf("#activity")], { strip: true });
     this.adopt("game", [$("#game-box")], { strip: true });
     this.adopt("quick", [boxOf("#quick")], { strip: true });
+    // atölye görünümünde şema penceresi ana ekrandaki mavi şema çizimini kullanır (simülasyondaki pinler orada görünür)
+    const film = document.body.classList.contains("film") && $("#flank-l");
+    if (film) this.adopt("schema", [$("#flank-l")], { strip: true });
     this.make("globe", (body) => {
       const c = document.createElement("canvas"); body.appendChild(c);
       const core = $("#core-wrap");
@@ -77,7 +80,7 @@ export class Workshop {
     });
     this.make("nodes", (body) => { const c = document.createElement("canvas"); body.appendChild(c); this.anims.push(neural(c, this)); });
     this.make("graphs", (body) => { const c = document.createElement("canvas"); body.appendChild(c); this.anims.push(graphs(c, this)); });
-    this.make("schema", (body) => { const c = document.createElement("canvas"); body.appendChild(c); this.anims.push(schematic(c, this)); });
+    if (!film) this.make("schema", (body) => { const c = document.createElement("canvas"); body.appendChild(c); this.anims.push(schematic(c, this)); });
     this.make("term", (body) => {
       body.innerHTML = `<div class="ws-term"><div class="ws-hex"></div><pre class="ws-log"></pre></div>`;
       this.termEl = body.querySelector(".ws-log");
@@ -362,10 +365,13 @@ function globe(c, ws) {
       g.strokeStyle = `rgba(${col},0.08)`; g.stroke();
     }
     // noktalar (derinliğe göre)
+    const film = document.body.classList.contains("film") && st !== "error";
     for (const p of pts) {
       const [x, y, z] = proj(p);
       const a = 0.25 + 0.75 * ((z + 1) / 2);
-      g.fillStyle = `rgba(${col},${a * (0.75 + energy * 0.25)})`;
+      // atölye görünümü: kürenin bir yanı mavi-mor, öbür yanı yeşil-sarı (renkli tayf)
+      g.fillStyle = film ? `hsla(${(250 - clamp((p[0] * 0.55 + p[1] * 0.65 + p[2] * 0.2 + 1.2) / 2.4, 0, 1) * 250) | 0},85%,${(52 + z * 10) | 0}%,${(a * (0.8 + energy * 0.2)).toFixed(2)})`
+        : `rgba(${col},${a * (0.75 + energy * 0.25)})`;
       const s = (z > 0.5 ? 2.4 : 1.5) * dpr;
       g.fillRect(x - s / 2, y - s / 2, s, s);
     }

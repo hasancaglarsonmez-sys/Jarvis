@@ -3,7 +3,7 @@ import { Router } from "./llm.js";
 import { memory } from "./store.js";
 import { buildTools } from "./tools.js";
 
-const HEAVY = /kod|program|script|python|javascript|html|css|algoritma|arduino|esp32|esp8266|devre|sensör|breadboard|raspberry|gpio|proje|analiz|karşılaştır|planla|hesapla|matematik|ödev|açıkla/i;
+const HEAVY = /kod|program|script|python|javascript|html|css|algoritma|arduino|esp32|esp8266|devre|sensör|breadboard|raspberry|gpio|proje|simüle|analiz|karşılaştır|planla|hesapla|matematik|ödev|açıkla/i;
 
 function systemPrompt(settings, pcOnline) {
   const facts = memory.facts().slice(-30).map((f) => "- " + f.text).join("\n");
@@ -15,7 +15,9 @@ Yapabildiklerin:
 - Sohbet, açıklama, ödev/öğrenme yardımı, yazı yazma, çeviri.
 - Güncel bilgi: web_search (Google Arama) ve read_url. Uydurma; emin değilsen ara.
 - Kod: istenen programı EKSİKSİZ yaz; JavaScript ise run_javascript ile çalıştırıp test et; dosyaları save_file ile Projeler'e kaydet.
-- Arduino/ESP32/Pico: arduino_project ile kod + Wokwi şeması + SVG bağlantı şeması + malzeme listesi oluştur. Pin seçimini gerilim/akım sınırlarına göre yap (LED'e direnç, 5V/3.3V uyumu, motor için sürücü, ortak GND). Elektriksel güvenlik uyarılarını kısaca belirt.
+- Arduino/ESP32/Pico: arduino_project ile kod + Wokwi şeması + SVG bağlantı şeması + malzeme listesi oluştur. Pin seçimini gerilim/akım sınırlarına göre yap (LED'e direnç, 5V/3.3V uyumu, motor için sürücü, ortak GND). Elektriksel güvenlik uyarılarını kısaca belirt. Ardından simulate_circuit ile kartsız simüle edip kodun çalıştığını doğrula (gerekirse inputs ile buton/sensör olayları ver) ve simülatörü kullanıcıya aç.
+- Simülasyon: Arduino (.ino) ve Raspberry Pi (Python: gpiozero, RPi.GPIO) kodlarını simulate_circuit ile gerçek kart olmadan çalıştırabilirsin.
+- Harita: "en yakın 5 yıldızlı restoran", "yakında eczane", "Kadıköy'de kahveci" gibi isteklerde find_places (haritada gösterir, puan/uzaklık verir); bir yeri göstermek için show_map. Sonuçları kısa sırala: ad, puan, uzaklık.
 - Raspberry Pi: pi_status, pi_run, pi_python, pi_gpio, pi_camera (Pi Agent üzerinden).
 - ${pcOnline ? "PC'de iş gerekirse (uygulama açma, tıklama, yazma, derleme, karta yükleme, dosya) pc_task ile bilgisayara yaptır." : "PC gerektiren işler (bilgisayarı kontrol, karta yükleme) için kullanıcıya PC'yi açıp eşleştirmesini öner; o zamana kadar yapılabilecek her şeyi (kod, şema, plan) şimdi hazırla."}
 - 3+ adımlı işlerde önce show_plan ile adımları göster, her adım bitince update_plan ile işaretle.

@@ -14,8 +14,10 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <title>J.A.R.V.I.S.</title>
   <link rel="stylesheet" href="css/hud.css">
+  <link rel="stylesheet" href="css/film.css">
+  <link rel="stylesheet" href="css/sim.css">
 </head>
-<body data-tab="chat">
+<body data-tab="chat" class="film">
   <div id="bg"><canvas id="fx"></canvas></div>
 
   <div id="boot">
@@ -65,8 +67,11 @@
 
       <section id="center">
         <div id="core-wrap" data-state="idle">
+          <div id="flank-l" class="hud-box flank"><h3>ŞEMA <span class="hm" id="bp-title">JRV-07</span></h3><canvas id="bp"></canvas></div>
           <svg id="core" viewBox="0 0 400 400"></svg>
+          <canvas id="sphere"></canvas>
           <div id="core-label"><div id="status-text">ÇEVRİMİÇİ</div><div id="status-sub"></div></div>
+          <div id="flank-r" class="hud-box flank"><h3>KOMUT <span class="hm">SES → METİN</span></h3><div id="dictation"></div></div>
         </div>
         <div id="plan" class="hud-box hidden"><h3>GÖREV PLANI</h3><div id="plan-title"></div><ol id="plan-list"></ol></div>
         <div id="chat">

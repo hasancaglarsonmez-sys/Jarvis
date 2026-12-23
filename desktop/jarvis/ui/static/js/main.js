@@ -27,7 +27,7 @@ async function probeSameOrigin() {
   } catch { return null; }
 }
 
-export const UI_VERSION = "1.2.0";
+export const UI_VERSION = "1.3.0";
 
 async function start() {
   backgroundFx(document.getElementById("fx"));
@@ -214,7 +214,7 @@ async function start() {
 
   // ------------------------------------------------------------ yönlendirme
   // Etkin arka ucun bütün olayları arayüze gider; diğerlerinden yalnızca ilgili olanlar.
-  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step", "upgrade_progress", "upgrade_test_request", "extensions_changed", "llm_notice", "camera_request", "ad_render", "ad_saved"]);
+  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step", "upgrade_progress", "upgrade_test_request", "extensions_changed", "llm_notice", "camera_request", "ad_render", "ad_saved", "sim_request", "geo_request"]);
   function route(ev, from) {
     if (ev.type === "confirm_request") st.confirmOwner.set(ev.id, from === "pc" ? st.pc : from === "live" ? (ev.fromPC ? st.pc : st.local) : st.local);
     if (from === "live") {

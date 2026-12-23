@@ -32,8 +32,12 @@ jobs:
           node-version: "22"
       - name: Web arayüzü (JS modülleri) sözdizimi
         run: |
-          for f in jarvis/ui/static/js/*.js jarvis/ui/static/sw.js; do node --check "$f"; done
+          for f in jarvis/ui/static/js/*.js jarvis/ui/static/js/sim/*.js jarvis/ui/static/sw.js; do node --check "$f"; done
           python -c "import json; json.load(open('jarvis/ui/static/manifest.webmanifest'))"
+      - name: Arduino / Raspberry Pi simülatörü testleri
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pyo" pyodide@314.0.8
+          PYODIDE_DIR="$RUNNER_TEMP/pyo/node_modules/pyodide/" node --test tests/js/*.test.mjs
       - name: Pi Agent sözdizimi
         run: python -m py_compile ../pi-agent/jarvis_pi_agent.py
 

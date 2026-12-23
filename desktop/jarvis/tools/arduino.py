@@ -158,7 +158,8 @@ def arduino_project(name: str, board: str, code: str, description: str = "",
     text = (f"Proje oluşturuldu: {root}\nDosyalar: {safe}.ino, diagram.json, wokwi.toml, "
             f"libraries.txt, wiring.svg, README.md\nBOM: " +
             ", ".join(f"{i['qty']}x {i['part']}" for i in items) +
-            f"\nSonraki adım: arduino_compile(project='{safe}')")
+            f"\nSonraki adım: arduino_compile(project='{safe}'); kart yoksa ya da önce denemek için "
+            f"simulate_project(project='{safe}') ile kartsız simüle et.")
     return ToolResult(text=text, data={"path": str(root)})
 
 

@@ -9,6 +9,10 @@ import { ExtensionHost } from "./extensions.js";
 import { captureCamera, renderAd } from "./adstudio.js";
 import { Workshop } from "./workshop.js";
 import { qrSvg, pairLink, parsePairLink, scanQR } from "./phone.js";
+import { spectralSphere, blueprint, dictation, filmTheme, setFilmTheme } from "./film.js";
+import { openSimulator } from "./sim/panel.js";
+import { simulate, formatSummary, pickSimFile } from "./sim/index.js";
+import { openMap, getLocation } from "./maps.js";
 
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -90,7 +94,17 @@ const QUICK = [
 
 export function initUI(app) {
   const messages = $("#messages"), activity = $("#activity"), input = $("#input");
-  const core = buildCore($("#core"));
+  setFilmTheme(filmTheme());
+  const reactor = buildCore($("#core"));
+  const sphere = spectralSphere($("#sphere"), { compact: matchMedia("(max-width: 760px)").matches });
+  const bp = blueprint($("#bp"));
+  const band = dictation($("#dictation"));
+  const core = {
+    setLevel(v) { reactor.setLevel(v); sphere.setLevel(v); },
+    setMode(m) { reactor.setMode(m); sphere.setMode(m); bp.setMode(m); },
+  };
+  /** Şema penceresinde bir proje göster (ör. simülasyondaki pinler); null → varsayılan çizim. */
+  function showBlueprint(spec) { bp.show(spec); $("#bp-title").textContent = spec?.title ? String(spec.title).toUpperCase().slice(0, 22) : "JRV-07"; }
   const S = { status: "idle", voice: "idle", live: null, conn: "connecting", current: null, step: -1, attachments: [],
     confirm: null, livePartial: { user: null, assistant: null }, screenOn: false, plan: null, lastFrame: 0 };
 
@@ -195,6 +209,8 @@ export function initUI(app) {
 
   // ----------------------------------------------------------- aktivite
   function actStart(ev) {
+    const a0 = Object.values(ev.args || {}).find((v) => typeof v === "string") || "";
+    band.line(`› ${ev.name}${a0 ? ": " + a0.slice(0, 48) : ""}`);
     const el = document.createElement("div");
     el.className = "act run";
     el.id = "act-" + ev.id;
@@ -388,6 +404,7 @@ export function initUI(app) {
         S.current = null; S.step = -1;
         if (ev.source === "live" || ev.session === "live") liveFinal("user", ev);
         else addMsg("user", ev.text + (ev.queued ? "\n\n_(sırada — görev sürerken eklendi)_" : ""), { source: ev.source });
+        if (ev.text) band.say(ev.text);
         break;
       case "text_delta": {
         const el = ensureAssistant();
@@ -437,9 +454,43 @@ export function initUI(app) {
       case "artifact":
         if (ev.kind === "svg" && ev.svg) {
           const node = safeSvg(ev.svg);
-          if (node) { const el = addMsg("assistant", `**${ev.title || "Bağlantı şeması"}**`); el.appendChild(node); scroll(); }
+          if (node) {
+            const el = addMsg("assistant", `**${ev.title || "Bağlantı şeması"}**`); el.appendChild(node);
+            if (ev.project) {
+              const b = document.createElement("button");
+              b.className = "btn primary sim-go"; b.textContent = "▶ SİMÜLE ET";
+              b.onclick = () => simProjectByPath(ev.project, ev.title);
+              el.appendChild(b);
+            }
+            scroll();
+          }
         }
         break;
+      case "sim_open": simOpen(ev); break;
+      case "map_show":
+        if (ev.prefer && (ev.prefer === "remote") !== app.isRemote()) break;  // haritayı isteyen cihazda aç
+        $("#projects").classList.add("hidden");
+        setTab("chat");
+        openMap(ev).catch((e) => sys("🗺 " + e.message));
+        break;
+      case "geo_request":
+        if (!mediaMine(ev)) break;
+        getLocation({ home: ev.home || "", allowGps: true })
+          .then((c) => app.mediaResult(ev.id, c))
+          .catch((e) => app.mediaResult(ev.id, { error: e.message }));
+        break;
+      case "sim_request": {
+        if (!mediaMine(ev)) break;
+        const kind = ev.sim || "arduino";
+        sys(`🔌 ${kind === "pi" ? "Raspberry Pi" : "Arduino"} simülasyonu çalışıyor…`);
+        simulate({ kind, code: ev.code, board: ev.board, seconds: ev.seconds, inputs: ev.inputs || [] })
+          .then((sum) => {
+            app.mediaResult(ev.id, { summary: formatSummary(sum, { name: ev.name, kind }), error_text: sum?.error || "" });
+            if (ev.show) simOpen({ ...ev, kind });
+          })
+          .catch((e) => app.mediaResult(ev.id, { error: e.message }));
+        break;
+      }
       case "files_changed": if (!$("#projects").classList.contains("hidden")) openProjects(); break;
       case "device_paired": sys(`📱 ${ev.name} eşleştirildi`); if (!$("#pair").classList.contains("hidden")) openPair(); break;
       case "settings_changed": app.refreshState?.(); break;
@@ -761,7 +812,8 @@ export function initUI(app) {
   async function viewProject(p) {
     const v = $("#proj-view");
     const files = p.files;
-    v.innerHTML = `<div class="proj-tabs">${files.map((f, i) => `<button class="mini" data-f="${i}">${esc(f.name)}</button>`).join("")}<button class="mini" id="proj-zip">⇩ ZIP</button>
+    const simf = pickSimFile(files);
+    v.innerHTML = `<div class="proj-tabs">${simf ? '<button class="mini primary" id="proj-sim">▶ SİMÜLE ET</button>' : ""}${files.map((f, i) => `<button class="mini" data-f="${i}">${esc(f.name)}</button>`).join("")}<button class="mini" id="proj-zip">⇩ ZIP</button>
       ${p.board ? `<a class="mini" href="https://wokwi.com/projects/new/${WOKWI_NEW[p.board] || "arduino-uno"}" target="_blank" rel="noopener" style="text-decoration:none;padding:2px 8px">WOKWI ↗</a>` : ""}</div><div id="proj-file"></div>`;
     const show = async (i) => {
       const f = files[i], out = $("#proj-file");
@@ -772,6 +824,7 @@ export function initUI(app) {
       else { out.className = ""; const pre = document.createElement("pre"); pre.textContent = content; out.appendChild(pre); }
     };
     $$("[data-f]", v).forEach((b) => (b.onclick = () => show(+b.dataset.f)));
+    if (simf) $("#proj-sim").onclick = () => simProject(p);
     $("#proj-zip").onclick = async () => {
       const entries = [];
       for (const f of files) entries.push({ name: `${p.name}/${f.name}`, content: await app.readProjectFile(p, f) });
@@ -781,6 +834,36 @@ export function initUI(app) {
     };
     const first = files.findIndex((f) => f.name.endsWith(".svg"));
     show(first >= 0 ? first : 0);
+  }
+
+  // --------------------------------------------------------- simülatör
+  function simOpen(ev) {
+    $("#projects").classList.add("hidden");
+    setTab("chat");
+    openSimulator({
+      name: ev.name, kind: ev.kind, code: ev.code, board: ev.board, diagram: ev.diagram, file: ev.file,
+      onPins: (pins) => showBlueprint({ title: ev.name || "SİMÜLASYON", board: ev.board, pins }),
+      onClose: () => showBlueprint(null),
+    });
+  }
+  async function simProject(p) {
+    const pick = pickSimFile(p.files);
+    if (!pick) { sys("Bu projede simüle edilecek .ino ya da .py dosyası yok."); return; }
+    const code = await app.readProjectFile(p, pick.file);
+    let diagram = null;
+    const dj = p.files.find((f) => /(^|\/)diagram\.json$/.test(f.name));
+    if (dj) { try { diagram = JSON.parse(await app.readProjectFile(p, dj)); } catch { /* */ } }
+    let board = p.board;
+    if (!board && diagram?.parts?.[0]?.type) board = /esp32/.test(diagram.parts[0].type) ? "esp32" : /nano/.test(diagram.parts[0].type) ? "nano" : /mega/.test(diagram.parts[0].type) ? "mega" : /pico/.test(diagram.parts[0].type) ? "pico" : "uno";
+    simOpen({ name: p.name, kind: pick.kind, code, board: board || "uno", diagram, file: pick.file.name });
+  }
+  async function simProjectByPath(path, title) {
+    try {
+      const list = await app.projects();
+      const p = list.find((x) => x.path === path || x.path.endsWith("/" + path) || path.endsWith(x.path));
+      if (p) return simProject(p);
+      sys("Proje bulunamadı: " + path);
+    } catch (e) { sys("Simülasyon açılamadı: " + e.message); }
   }
 
   // ------------------------------------------------------------- ayarlar
@@ -831,11 +914,13 @@ export function initUI(app) {
     const s = hostSettings, b = $("#settings-body");
     let html = `<fieldset><legend>Genel</legend>
       ${fld("Adınız", txt("agent.user_name", s.agent.user_name))}
+      ${fld("Ev konumu", txt("agent.home_location", s.agent.home_location, "text", "ör. Kadıköy, İstanbul ya da 40.99,29.03"), "\"En yakın … bul\" aramalarında konum alınamazsa kullanılır.")}
       ${fld("Çalışma klasörü", txt("workspace", s.workspace, "text", "~/JarvisProjects"))}
       ${fld("Hızlı yerel komutlar", chk("agent.fast_intents", s.agent.fast_intents))}
       ${fld("Adım onayı", chk("agent.step_confirm", s.agent.step_confirm), "PC'de her eylemden önce sorar (adım adım kontrol).")}
       ${fld("Maks. adım", txt("agent.max_steps", s.agent.max_steps, "number"))}
       ${fld("Arayüz sesleri", `<input type="checkbox" id="ui-sounds" ${soundsOn ? "checked" : ""}>`)}
+      ${fld("Görünüm", `<select id="ui-theme"><option value="film" ${filmTheme() ? "selected" : ""}>Atölye (film ekranları)</option><option value="classic" ${filmTheme() ? "" : "selected"}>Klasik HUD</option></select>`)}
     </fieldset><fieldset><legend>Yapay zekâ</legend>
       ${fld("Ana beyin", sel("_primary", s.llm.order[0] || "gemini", s.llm.providers.map((p) => [p.name, PROV_LABEL[p.name] || p.name])), "Önce bu denenir; dolu/hatalıysa sıradakine geçilir.")}`;
     const card = (p, i, hl = false) => {
@@ -940,6 +1025,7 @@ export function initUI(app) {
     </fieldset>`;
     const b2 = b; b2.innerHTML = html;
     $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
+    $("#ui-theme").onchange = (e) => setFilmTheme(e.target.value === "film");
     $$("[data-test]", b).forEach((btn) => (btn.onclick = async () => {
       const out = $("#tr-" + btn.dataset.test);
       out.textContent = "test ediliyor…";
@@ -1016,8 +1102,10 @@ export function initUI(app) {
     const s = app.settings, b = $("#settings-body");
     let html = `<fieldset><legend>Genel</legend>
       ${fld("Adınız", txt("userName", s.userName))}
+      ${fld("Ev konumu", txt("homeLocation", s.homeLocation, "text", "ör. Kadıköy, İstanbul ya da 40.99,29.03"), "Konum izni yoksa harita aramalarında kullanılır.")}
       ${fld("Çalışma şekli", sel("mode", s.mode, [["auto", "Otomatik (PC varsa PC, yoksa bu cihaz)"], ["pc", "Her zaman PC"], ["local", "Her zaman bu cihaz"]]))}
       ${fld("Arayüz sesleri", `<input type="checkbox" id="ui-sounds" ${soundsOn ? "checked" : ""}>`)}
+      ${fld("Görünüm", `<select id="ui-theme"><option value="film" ${filmTheme() ? "selected" : ""}>Atölye (film ekranları)</option><option value="classic" ${filmTheme() ? "" : "selected"}>Klasik HUD</option></select>`)}
     </fieldset><fieldset><legend>Yapay zekâ (bu cihaz)</legend>
       ${fld("Ana beyin", sel("_primary", s.providers[0]?.name, s.providers.map((p) => [p.name, PROV_LABEL[p.name] || p.name])))}
       <p class="muted">Anahtarlar yalnızca bu cihazda saklanır ve doğrudan sağlayıcıya gönderilir. Claude/ChatGPT hesap modu PC'ye bağlıyken PC üzerinden çalışır.</p>`;
@@ -1059,6 +1147,7 @@ export function initUI(app) {
     </fieldset><p class="muted" style="text-align:center">J.A.R.V.I.S. web uygulaması · ${location.protocol === "https:" ? "güvenli bağlantı" : "http"}</p>`;
     b.innerHTML = html;
     $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
+    $("#ui-theme").onchange = (e) => setFilmTheme(e.target.value === "film");
     $("#set-pair").onclick = () => { $("#settings").classList.add("hidden"); openPair(); };
     $("#clr-hist").onclick = () => { memory.clearHistory(); messages.innerHTML = ""; sys("Sohbet geçmişi silindi"); };
     $("#clr-mem").onclick = () => {
@@ -1094,7 +1183,7 @@ export function initUI(app) {
   }
 
   return {
-    handle, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen,
+    handle, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen, showBlueprint, simOpen,
     setStepBtn, setSpeakBtn, core, state: S,
     setPartial(t) { sub(t ? "“" + t + "”" : ""); },
     setVoice(v) { S.voice = v; refreshCore(); },

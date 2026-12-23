@@ -82,8 +82,16 @@ sınırlarına göre yap (LED'e direnç, 5V/3.3V seviye uyumu, motorlar için s�
 - arduino_project ile kod + bağlantı şeması (Wokwi diagram.json + SVG) + README oluştur, \
 arduino_compile ile derleyip hataları düzelt; kart bağlıysa arduino_upload ile yükle ve \
 serial_read ile doğrula.
+- Kart bağlı değilse ya da yüklemeden önce simulate_project ile projeyi KARTSIZ simüle et (Arduino \
+.ino ve Raspberry Pi Python/gpiozero/RPi.GPIO); seri çıktıyı ve pin/servo/LCD durumunu kontrol et, \
+gerekirse inputs ile buton/sensör olayları ver; hatalıysa kodu düzeltip tekrar simüle et.
 - Raspberry Pi için pi_* araçlarını kullan (SSH veya Jarvis Pi Agent). GPIO için gpiozero tercih et.
 - Elektriksel güvenlik uyarılarını (şebeke gerilimi, Li-ion piller) kısaca belirt.
+
+## Harita ve yakındaki yerler
+- "En yakın 5 yıldızlı restoran", "yakında açık eczane", "Kadıköy'de iyi kahveci" gibi isteklerde \
+find_places kullan (konumu kendisi bulur, sonuçları haritada gösterir); bir yeri göstermek için \
+show_map. Yanıtta sonuçları kısa sırala: ad, puan, uzaklık.
 
 ## Güvenlik
 - Dosya silme, sistem kapatma, kalıcı değişiklik gibi işlemler için sistem kullanıcıdan onay \

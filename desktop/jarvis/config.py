@@ -177,6 +177,7 @@ class AgentConfig(BaseModel):
     max_steps: int = 45
     language: str = "tr"
     user_name: str = ""
+    home_location: str = ""     # harita aramaları için yedek konum (adres ya da "enlem,boylam")
     history_turns: int = 16
     fast_intents: bool = True
     keep_screenshots: int = 2

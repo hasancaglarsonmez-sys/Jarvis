@@ -18,6 +18,8 @@ Holografik arayüzlü, sesle ve yazıyla çalışan bir asistan. Bilgisayarı si
 - **Kod:** Programı yazar, çalıştırır, hatayı düzeltir (Python, JS, C++ …), dosyaları proje klasörüne kaydeder.
 - **Arduino / ESP32 / Pico:** Kodu, **Wokwi** simülasyon şemasını, SVG bağlantı şemasını, malzeme listesini ve README'yi oluşturur. PC'de `arduino-cli` ile derleyip karta yükler, seri monitörü okur.
 - **Raspberry Pi:** Komut ve Python çalıştırır, GPIO (LED, servo, PWM) sürer, kameradan fotoğraf çeker.
+- **Kartsız simülatör (Arduino + Raspberry Pi):** “Park sensörünü simüle et” → Jarvis kodu uygulamanın içinde, gerçek kart olmadan çalıştırır. LED'ler yanar, servo döner, LCD/OLED yazar, NeoPixel renklenir, buzzer öter; seri monitörü görürsünüz. Butona basabilir, potansiyometre, mesafe, sıcaklık ve nem kaydırıcılarını oynatabilirsiniz. Raspberry Pi Python kodları (gpiozero, RPi.GPIO) tarayıcıda çalışan Python'la (Pyodide) simüle edilir. PC'siz telefonda da çalışır. Jarvis yaptığı projeyi kendisi simüle edip doğrular.
+- **Harita ve yakındaki yerler:** “Bana en yakın 5 yıldızlı restoranı bul”, “yakında açık eczane var mı”, “Kadıköy'de iyi bir kahveci”. Jarvis konumunuzu alır, Gemini anahtarı varsa **Google Haritalar** verisiyle puan, yorum sayısı, adres ve uzaklığı bulur, sonuçları atölye görünümlü bir **harita penceresinde** numaralı işaretlerle ve *YOL TARİFİ* bağlantılarıyla gösterir. Anahtar yoksa OpenStreetMap kullanılır (puan bilgisi olmadan).
 - **Klavye kontrolü:** Tüm tuşlar, kısayollar, basılı tutma ve tuş dizileri (gerçek tarama kodlarıyla; oyunlar da algılar). Telefondan/iPad'den tam klavye çubuğu, fiziksel klavye ve oyun kumandası (WASD çubuğu + fare/kamera).
 - **Otonom oyun oynama:** “Minecraft'ta 5 odun topla”, “satrançta beyazla kazan”. Jarvis oyunu görür, klavye/fareyle gerçek zamanlı oynar; siz dokununca duraklar.
 - **Ekrana yazma:** Jarvis ekranın üstüne saydam bir katmanla işaret, kutu, ok, not ve altyazı çizer; tıklayacağı yeri önce gösterir. Katman tıklamaları engellemez, ekran görüntülerine girmez.
@@ -25,6 +27,7 @@ Holografik arayüzlü, sesle ve yazıyla çalışan bir asistan. Bilgisayarı si
 - **Çalışma düzeni:** “Çalışmaya başlıyorum, her şeyi ayarla” → tarayıcıda Instagram, X, Gmail sekmeleri; uygulamalar açılıp pencereler yan yana/arkada yerleşir. Düzeni adıyla kaydedip tek komutla geri kurar.
 - **Kamera + sinematik reklam:** “Bunun reklamını yap” → ürünü kameraya gösterirsiniz (PC kamerası ya da telefon), Jarvis ürünü tanır, senaryo yazar, seslendirir; kamera hareketleri, ışık süpürmesi, parçacıklar ve kinetik yazıyla ~1 dakikada filmi üretip kaydeder (yatay, dikey Reels/TikTok ya da kare).
 - **Kendini geliştirme:** “Sağ üst köşeye alışkanlık takipçisi ekle”, “arayüze yılbaşı ışıkları koy”. Jarvis kodu yazar (Claude Code hesabınızla ya da kendi beyniyle), **testlerini çalıştırır**, “X testin X'i geçti. **Kurayım mı?**” diye sorar; **onay vermeden hiçbir şey kurulmaz**. Kaynaktan çalışıyorsa kendi Python kodunu da değiştirebilir (tüm testler geçerse, onayla birleştirir, tek komutla geri alınır).
+- **Film atölyesi görünümü:** Açık gri başlık şeritli paneller, yanlarda dönen şema (drone ya da simüle edilen kartın pin çağrıları) ve sesli komutları büyük harflerle yazan komut şeridi, ortada gökkuşağı parçacık küresi. Telefonda da aynı görünüm. Ayarlar → *Görünüm*'den klasik HUD'a dönülebilir.
 - **ATÖLYE arayüzü:** Tam ekran, işletim sistemi gibi çok pencereli mavi şema görünümü: parçacık küresi, sinir ağı, terminal akışı, telemetri, dönen şema, sohbet ve ekran pencereleri. Pencereler sürüklenir, boyutlanır, yerleşim hatırlanır (▦ ya da Ctrl+Alt+A).
 - **Diğer:** Google ile güncel arama, web sayfası okuma, hava durumu, hatırlatma, hafıza (“adımı hatırla”).
 
@@ -107,7 +110,9 @@ curl -fsSL https://raw.githubusercontent.com/KULLANICI/jarvis/main/pi-agent/inst
 Kurulum sonunda adres ve **token** yazılır. Bunları Jarvis → Ayarlar → Raspberry Pi bölümüne girin. Telefon uygulaması HTTPS olduğu için telefondan doğrudan erişimde Pi'de de `tailscale serve 8770` kullanın; PC bağlıysa Pi'ye PC üzerinden erişilir.
 
 ## 4. Arduino
-PC'ye [arduino-cli](https://arduino.github.io/arduino-cli/latest/installation/) kurun (veya Jarvis'e “arduino-cli'yi kur” deyin). “Arduino Uno ile park sensörü yap ve karta yükle” dediğinizde Jarvis kodu ve şemayı hazırlar, kartı bulur, derler ve yükler. Şemaları **⌬ Projeler**'den görüp ZIP olarak indirebilir, *WOKWI ↗* ile tarayıcıda simüle edebilirsiniz.
+PC'ye [arduino-cli](https://arduino.github.io/arduino-cli/latest/installation/) kurun (veya Jarvis'e “arduino-cli'yi kur” deyin). “Arduino Uno ile park sensörü yap ve karta yükle” dediğinizde Jarvis kodu ve şemayı hazırlar, kartı bulur, derler ve yükler. Şemaları **⌬ Projeler**'den görüp ZIP olarak indirebilir, **▶ SİMÜLE ET** ile uygulamanın içinde kartsız çalıştırabilir ya da *WOKWI ↗* ile tarayıcıda açabilirsiniz.
+
+**Simülatörün desteklediği parçalar:** dijital/analog pinler, PWM, buton/anahtar, potansiyometre, LDR, HC-SR04 mesafe, DHT11/22, PIR, servo, buzzer (`tone`), 16x2 LCD (I2C dahil), SSD1306 OLED, NeoPixel/FastLED, RGB LED, step motor, DC motor, 74HC595, seri port (okuma/yazma), `millis()`, kesmeler. Raspberry Pi'de gpiozero (LED, Button, Buzzer, Servo, Motor, DistanceSensor, MotionSensor, MCP3008 …) ve RPi.GPIO (PWM, olay algılama). Tanımadığı bir kütüphanede uyarı verir ve devam eder. İlk Raspberry Pi simülasyonu Python çalışma ortamını internetten bir kez indirir (~12 MB).
 
 ---
 
@@ -125,6 +130,8 @@ PC'ye [arduino-cli](https://arduino.github.io/arduino-cli/latest/installation/) 
 - **Oyunlar:** Hile korumalı (anti-cheat) çevrimiçi oyunlar yapay girişi engelleyebilir ve hesabınız için risklidir; tek oyunculu oyunlarda kullanın. Yönetici olarak çalışan oyunlara giriş göndermek için Jarvis'i de yönetici olarak başlatın. Tam ekran yerine *kenarlıksız pencere* modu en iyi sonucu verir. Hızlı aksiyon oyunlarında karar süresi (~0,5–2 sn) sınırlayıcıdır.
 - **Claude/ChatGPT hesap modu** resmî Claude Code / Codex araçlarını kullanır; her yanıt birkaç saniye gecikebilir ve aboneliğinizin kullanım sınırlarına tabidir. Canlı Mod ve oyun modu için Gemini daha hızlıdır.
 - **Reklam stüdyosu:** Kamera için tarayıcı izni gerekir (telefonda uygulama https üzerinden açılmalı). PC'de seslendirme edge-tts ile, PC'siz modda Gemini ile yapılır; ikisi de yoksa film müzikle ama anlatımsız üretilir.
+- **Simülatör** gerçek zamanlı bir yaklaşım yapar: zamanlama hassas protokoller (ör. bit bit WS2812 sürme, ham I2C kayıtları) ve ağ işlemleri (WiFi, HTTP) taklit edilir ya da atlanır. C++'ın şablon, işaretçi aritmetiği gibi ileri özellikleri desteklenmeyebilir. Sonucu gerçek kartla doğrulayın.
+- **Harita:** Konum için tarayıcı/telefon konum izni gerekir; izin yoksa Ayarlar → *Ev konumu* ya da yaklaşık IP konumu kullanılır. Puan ve yorum bilgisi yalnızca Gemini (Google Haritalar) ile gelir. Harita görüntüsü OpenStreetMap/CARTO karolarıyla çizilir.
 - **Kendini geliştirme:** Testler arayüzde çalışır, bu yüzden Jarvis penceresi (ya da bağlı telefon) açık olmalı. Kaynak kodu modu yalnızca Jarvis kaynaktan (git deposu) çalışırken ve Claude Code kuruluyken kullanılabilir; değişiklikler yeniden başlatınca etkin olur.
 
 ## Geliştirme
@@ -132,6 +139,7 @@ PC'ye [arduino-cli](https://arduino.github.io/arduino-cli/latest/installation/) 
 cd desktop
 pip install -r requirements-dev.txt
 python -m pytest -q          # testler
+node --test tests/js/*.test.mjs  # simülatör testleri (PYODIDE_DIR verilirse Raspberry Pi testleri de)
 python -m jarvis --console   # terminal modu
 pyinstaller packaging/jarvis.spec   # Jarvis.exe
 ```

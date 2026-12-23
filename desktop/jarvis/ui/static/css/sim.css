@@ -1,0 +1,108 @@
+/* Simülatör paneli (Arduino / Raspberry Pi) — atölye görünümüyle uyumlu */
+#sim { z-index: 60; }
+.modal .hud-box.sim-box { width: min(1080px, 96vw); max-height: 92vh; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.sim-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sim-bar .grow { flex: 1; }
+.sim-clock { font: 600 15px ui-monospace, Consolas, monospace; color: var(--ice); letter-spacing: .08em; padding: 0 8px; }
+.sim-status { font: 700 11px var(--cond, var(--mono)); letter-spacing: .2em; color: var(--cy); }
+.sim-warn { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--gold); max-height: 70px; overflow: auto; }
+.sim-warn:empty { display: none; }
+.sim-warn .err { color: #ff8a80; }
+.sim-grid { display: grid; grid-template-columns: 190px 1fr; gap: 8px; min-height: 0; flex: 1; overflow: hidden; }
+.sim-sub { font: 700 10px var(--cond, var(--mono)); letter-spacing: .2em; color: var(--muted); margin-bottom: 4px; }
+.sim-board { border: 1px solid var(--line); padding: 6px; overflow: auto; background: repeating-linear-gradient(0deg, rgba(92,200,228,.04) 0 1px, transparent 1px 14px), repeating-linear-gradient(90deg, rgba(92,200,228,.04) 0 1px, transparent 1px 14px); }
+.sim-pins { display: flex; flex-direction: column; gap: 3px; }
+.sim-pin { display: grid; grid-template-columns: 58px 40px 1fr; gap: 4px; align-items: center; font: 11px ui-monospace, Consolas, monospace; color: var(--muted); padding: 2px 4px; border-left: 2px solid #284451; }
+.sim-pin b { color: var(--text); }
+.sim-pin i { font-style: normal; text-align: right; }
+.sim-pin.on { border-left-color: #ffd690; color: #ffd690; }
+.sim-pin.on b { color: #fff; }
+.sim-parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); grid-auto-rows: min-content; gap: 8px; overflow: auto; align-content: start; }
+.sim-card { border: 1px solid #2b4855; background: rgba(8, 22, 30, .9); display: flex; flex-direction: column; min-height: 112px; }
+.sim-card.wide { grid-column: span 2; }
+.sim-ct { background: var(--chrome, linear-gradient(180deg, #c3d6df, #9db7c3)); color: var(--chrome-ink, #0b1e27); font: 700 10px var(--cond, var(--mono)); letter-spacing: .12em; padding: 3px 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sim-cb { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 8px; }
+.sim-cb label { display: flex; flex-direction: column; width: 100%; font-size: 11px; color: var(--muted); gap: 2px; }
+.sim-cb input[type=range] { width: 100%; accent-color: #9fdaee; }
+.sim-val { font: 600 13px ui-monospace, Consolas, monospace; color: var(--ice); }
+.sim-mini { font-size: 10.5px; }
+.sim-led { --c: #ff3b30; --l: 0; width: 34px; height: 34px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--c) 60%, #000);
+  background: radial-gradient(circle at 40% 35%, #fff calc(var(--l) * 18%), var(--c) calc(20% + var(--l) * 30%), color-mix(in srgb, var(--c) 25%, #000) 75%);
+  opacity: calc(.35 + var(--l) * .65); box-shadow: 0 0 calc(var(--l) * 26px) calc(var(--l) * 6px) var(--c); transition: opacity .06s, box-shadow .06s; }
+.sim-push { width: 64px; height: 64px; border-radius: 50%; border: 3px solid #3b6170; background: radial-gradient(circle at 40% 35%, #5a7d8b, #1c3440); color: #d8eef5; font: 700 11px var(--cond, var(--mono)); letter-spacing: .1em; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+.sim-push.on { background: radial-gradient(circle at 40% 35%, #ffe0a3, #c98a22); color: #2b1800; border-color: #ffd690; transform: scale(.95); }
+.sim-servo { width: 120px; color: #9fdaee; }
+.sim-servo .arm { transition: transform .18s ease-out; }
+.sim-buzz { font-size: 28px; color: var(--muted); }
+.sim-card.on .sim-buzz { color: #ffd690; animation: buzz .12s linear infinite; }
+@keyframes buzz { 50% { transform: translateX(1px) scale(1.06); } }
+.sim-lcd { font: 18px/1.15 ui-monospace, "Lucida Console", Consolas, monospace; background: #6fbf3a; color: #12210a; padding: 6px 8px; border: 4px solid #1d2a12; box-shadow: inset 0 0 12px rgba(0,0,0,.35); letter-spacing: .02em; }
+.sim-lcd span { display: inline-block; width: .62em; text-align: center; background: rgba(0,0,0,.05); margin-right: 1px; }
+.sim-lcd.off { background: #2c3a22; color: #1f2a17; }
+.sim-oled { width: 256px; max-width: 100%; image-rendering: pixelated; border: 3px solid #111; background: #03070b; }
+.sim-pix { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.sim-pix i { width: 18px; height: 18px; border-radius: 50%; background: #111; border: 1px solid #333; }
+.sim-dial { width: 54px; height: 54px; border-radius: 50%; border: 2px solid #3b6170; position: relative; }
+.sim-dial i { position: absolute; left: 50%; top: 4px; width: 3px; height: 23px; margin-left: -1.5px; background: #ffd690; transform-origin: 50% 23px; transition: transform .1s; }
+.sim-fan { font-size: 34px; color: #9fdaee; animation: spin 0s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.sim-bits { display: flex; gap: 4px; }
+.sim-bits i { width: 12px; height: 12px; border-radius: 50%; background: #2a1a1a; }
+.sim-bits i.on { background: #ff3b30; box-shadow: 0 0 8px #ff3b30; }
+.sim-switch input { display: none; }
+.sim-switch span { display: block; width: 48px; height: 24px; border-radius: 12px; background: #1c3440; border: 1px solid #3b6170; position: relative; cursor: pointer; }
+.sim-switch span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #9fb7c2; transition: left .12s; }
+.sim-switch input:checked + span::after { left: 27px; background: #ffd690; }
+.sim-serial { display: flex; flex-direction: column; min-height: 0; }
+.sim-serial pre { margin: 0; height: 128px; overflow: auto; background: #04101a; border: 1px solid #23404d; padding: 6px 8px; font: 12px/1.35 ui-monospace, Consolas, monospace; color: #bfe6f3; white-space: pre-wrap; }
+.sim-send { display: flex; gap: 6px; margin-top: 4px; }
+.sim-send input { flex: 1; min-width: 0; background: rgba(0,0,0,.35); border: 1px solid var(--cy-dim); color: var(--ice); padding: 6px 8px; font: 12px ui-monospace, Consolas, monospace; }
+.sim-src { max-height: 30vh; overflow: auto; margin: 0; font: 11.5px/1.4 ui-monospace, Consolas, monospace; background: #04101a; border: 1px solid #23404d; padding: 8px; }
+.sim-src.hidden { display: none; }
+@media (max-width: 760px) {
+  .modal .hud-box.sim-box { width: 100vw; max-height: none; height: 100%; padding: 0 8px 10px; }
+  .sim-grid { grid-template-columns: 1fr; grid-template-rows: auto auto; align-content: start; overflow: auto; }
+  .sim-board { max-height: 112px; min-height: 64px; flex: none; }
+  .sim-pins { flex-direction: row; flex-wrap: wrap; }
+  .sim-pin { grid-template-columns: auto auto auto; }
+  .sim-parts { grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; }
+  .sim-card.wide { grid-column: span 2; }
+  .sim-serial pre { height: 96px; }
+}
+.msg .sim-go { margin-top: 8px; }
+.mini.primary { background: var(--chrome, #c3d6df); color: var(--chrome-ink, #0b1e27); border-color: #c9dbe3; font-weight: 700; }
+
+/* ------------------------------------------------------------- harita */
+#map { z-index: 58; }
+.modal .hud-box.map-box { width: min(1180px, 96vw); height: min(780px, 90vh); max-height: 90vh; overflow: hidden; display: flex; flex-direction: column; gap: 8px; }
+.map-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 330px; gap: 8px; }
+#map-canvas { min-height: 260px; border: 1px solid #2b4855; background: #071219; }
+.map-list { overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.map-item { display: flex; gap: 8px; padding: 8px; border: 1px solid #2b4855; background: rgba(8, 22, 30, .9); cursor: pointer; font-size: 13px; }
+.map-item.on, .map-item:hover { border-color: #9fdaee; }
+.map-n { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--chrome, #c3d6df); color: var(--chrome-ink, #0b1e27); font: 700 12px/24px var(--cond, var(--mono)); text-align: center; }
+.map-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.map-info b { color: var(--ice); }
+.map-stars { color: #ffd060; letter-spacing: .05em; }
+.map-stars span { color: var(--text); letter-spacing: 0; margin-left: 4px; }
+.map-note { color: #a9cfdc; font-size: 12px; }
+.map-links { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 3px; }
+.map-links a { font: 700 10.5px var(--cond, var(--mono)); letter-spacing: .12em; color: #9fdaee; text-decoration: none; }
+.map-foot { display: flex; align-items: center; gap: 8px; font-size: 11px; }
+.map-foot .grow { flex: 1; }
+.map-pin { display: grid; place-items: center; border-radius: 50%; font: 700 12px var(--cond, var(--mono)); }
+.map-pin.place { background: #ffd690; color: #2b1800; border: 2px solid #fff3d6; box-shadow: 0 0 0 4px rgba(255, 214, 144, .25), 0 0 14px rgba(255, 214, 144, .6); }
+.map-pin.me { background: #5cc8e4; border: 3px solid #e6f4f9; box-shadow: 0 0 0 8px rgba(92, 200, 228, .25); width: 18px !important; height: 18px !important; margin: -9px 0 0 -9px !important; }
+.map-pin.spot { background: #ff6b5b; border: 2px solid #fff; }
+#map .leaflet-container { background: #071219; font-family: var(--sans); }
+#map .leaflet-popup-content-wrapper, #map .leaflet-popup-tip { background: #0d2430; color: var(--ice); border: 1px solid #3b6170; }
+#map .leaflet-control-attribution { background: rgba(5, 12, 17, .75); color: #7f9aa6; }
+#map .leaflet-control-attribution a { color: #9fdaee; }
+#map .leaflet-bar a { background: #0d2430; color: #cfe8f1; border-color: #2b4855; }
+@media (max-width: 760px) {
+  .modal .hud-box.map-box { width: 100vw; height: 100%; max-height: none; padding: 0 8px 10px; }
+  .map-body { grid-template-columns: 1fr; grid-template-rows: 55% 1fr; }
+}
+.sim-push.small { font-size: 9.5px; letter-spacing: .04em; }
+@media (max-width: 760px) { #sim.modal, #map.modal { padding: 0; } }
+#map .leaflet-marker-icon.map-pin { display: grid; place-items: center; box-sizing: border-box; line-height: 1; }

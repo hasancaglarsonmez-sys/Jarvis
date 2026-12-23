@@ -35,8 +35,9 @@ KEYWORDS = {
             r"uygulama (yaz|geliştir|yap)|web ?sitesi (yap|yaz)|proje oluştur|terminal|komut",
     "arduino": r"arduino|esp32|esp8266|devre|sensör|sensor|led\b|servo|motor|breadboard|"
                r"\bpin\b|röle|buzzer|ultrasonik|hc-sr04|lcd|oled|dht|wokwi|micropython|pico|"
-               r"lehim|direnç|transist|potansiyometre|seri port|serial|mikrodenetleyici|kart",
-    "pi": r"raspberry|\bpi\b|gpio|ssh|raspbian|pi os",
+               r"lehim|direnç|transist|potansiyometre|seri port|serial|mikrodenetleyici|kart|"
+               r"simüle|simülasyon|simulat",
+    "pi": r"raspberry|\bpi\b|gpio|ssh|raspbian|pi os|gpiozero",
     "browser": r"site|sayfa|tarayıcı|browser|form doldur|giriş yap|login|sipariş|bilet|"
                r"rezervasyon|gmail|instagram|twitter|linkedin|amazon|trendyol|hepsiburada|"
                r"youtube|google'?da",

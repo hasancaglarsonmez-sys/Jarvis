@@ -2,6 +2,8 @@
 import { captureCamera, renderAd, normalizeScript } from "./adstudio.js";
 import * as circuit from "./circuit.js";
 import { fs, memory } from "./store.js";
+import { simulate, formatSummary, pickSimFile, detectKind } from "./sim/index.js";
+import { findPlaces, placesText, geocode, getLocation } from "./maps.js";
 
 const S = (props, required = []) => ({ type: "object", properties: props, ...(required.length ? { required } : {}) });
 const P = (type, description, extra = {}) => ({ type, description, ...extra });
@@ -148,7 +150,48 @@ export function buildTools() {
       ctx.emit({ type: "files_changed" });
       ctx.emit({ type: "artifact", kind: "svg", title: a.name, svg, project: dir });
       const b = circuit.bom(a.board, comps, extra).map((i) => `- ${i.qty}× ${i.part}`).join("\n");
-      return `Proje oluşturuldu: ${dir}/\nDosyalar: ${Object.keys(files).join(", ")}\nMalzemeler:\n${b}\nBağlantı şeması kullanıcıya gösterildi. PC bağlıysa pc_task ile derleyip karta yükleyebilirsin; değilse wokwi.com'da simüle edilebilir.`;
+      return `Proje oluşturuldu: ${dir}/\nDosyalar: ${Object.keys(files).join(", ")}\nMalzemeler:\n${b}\nBağlantı şeması kullanıcıya gösterildi. PC bağlıysa pc_task ile derleyip karta yükleyebilirsin; değilse simulate_circuit(project='${dir}') ile burada kartsız simüle et.`;
+    });
+
+  const inputItem = S({ at: P("number", "Simülasyonun kaçıncı ms'sinde"), pin: P("string", "Pin, ör. 2, A0, GPIO17"), value: P("number", "Dijital 0/1 ya da analog 0-1023"),
+    distance_cm: P("number", "Mesafe sensörü (cm)"), temp: P("number", "Sıcaklık °C"), hum: P("number", "Nem %"), serial: P("string", "Seri porta gönderilecek metin"), motion: P("integer", "PIR hareket 1/0") });
+  add("simulate_circuit", "Arduino (.ino, C++) ya da Raspberry Pi (Python, gpiozero/RPi.GPIO) projesini GERÇEK KART OLMADAN simüle eder: kodu sanal zamanda çalıştırır, pin değişimlerini, seri çıktıyı, servo/LCD/OLED/NeoPixel/buzzer durumunu döndürür ve kullanıcıya etkileşimli simülatör panelini açar (butona basma, potansiyometre, mesafe, sıcaklık kaydırıcıları). Proje yaptıktan sonra çalıştığını doğrulamak için kullan. inputs ile buton basma vb. olayları zamanla ver.",
+    S({ project: P("string", "Proje klasörü (ör. arduino/park_sensoru) — ya da code ver"), code: P("string", "Simüle edilecek kod"), kind: P("string", "Tür", { enum: ["arduino", "pi"] }),
+      board: P("string", "Kart (uno, nano, mega, esp32, pico)"), seconds: P("number", "Sanal süre (sn, varsayılan 5, en fazla 60)"), inputs: P("array", "Zamanlanmış girdiler", { items: inputItem }),
+      show: P("boolean", "Simülatör panelini kullanıcıya aç (varsayılan true)") }), async (a, ctx) => {
+      let code = a.code || "", kind = a.kind, board = a.board || "uno", name = a.project || "kod", diagram = null, file = "";
+      if (a.project) {
+        const dir = a.project.replace(/\/$/, "");
+        const files = (await fs.list(dir)).map((f) => ({ name: f.path.slice(dir.length + 1), path: f.path, content: f.content }));
+        const pick = pickSimFile(files);
+        if (!pick && !code) return `"${dir}" içinde .ino ya da .py dosyası yok.`;
+        if (pick) { code = pick.file.content; kind = kind || pick.kind; file = pick.file.name; }
+        const dj = files.find((f) => f.name === "diagram.json"), pj = files.find((f) => f.name === "project.json");
+        try { diagram = dj ? JSON.parse(dj.content) : null; } catch { /* */ }
+        try { board = a.board || JSON.parse(pj?.content || "{}").board || board; } catch { /* */ }
+        name = dir.split("/").pop();
+      }
+      if (!code.trim()) return "Simüle edilecek kod yok (project ya da code ver).";
+      kind = detectKind({ code, kind, file });
+      const sum = await simulate({ kind, code, board, seconds: a.seconds || 5, inputs: Array.isArray(a.inputs) ? a.inputs : [] });
+      if (a.show !== false) ctx.emit({ type: "sim_open", name, kind, code, board, diagram, file });
+      return formatSummary(sum, { name, kind }) + (a.show !== false ? "\nEtkileşimli simülatör kullanıcıya açıldı." : "");
+    });
+
+  add("find_places", "Yakındaki yerleri bulur ve HARİTADA gösterir: restoran, kafe, eczane, otel, benzinlik… \"Bana en yakın 5 yıldızlı restoranı bul\", \"yakında açık eczane\", \"Kadıköy'de iyi bir kahveci\" gibi isteklerde kullan. Konum yoksa cihazın konumunu alır. Puan/yorum/adres/uzaklık/yol tarifi döndürür (Gemini anahtarı varsa Google Haritalar verisiyle).",
+    S({ query: P("string", "Ne aranıyor, kullanıcının sözleriyle (ör. 'en yüksek puanlı restoran')"), near: P("string", "Belirli bir yer/adres çevresinde (boşsa kullanıcının konumu)"),
+      count: P("integer", "Kaç sonuç (varsayılan 5)"), min_rating: P("number", "En düşük puan (ör. 4.5)") }, ["query"]), async (a, ctx) => {
+      const res = await findPlaces({ query: a.query, near: a.near || "", count: a.count || 5, minRating: a.min_rating || 0, gemini: ctx.router.gemini, home: ctx.settings.homeLocation || "", signal: ctx.signal });
+      ctx.emit({ type: "map_show", title: a.query, center: res.center, places: res.places, source: res.source, here: res.center.source ? res.center : null });
+      return placesText(res, a.query);
+    });
+
+  add("show_map", "Bir yeri, adresi ya da kullanıcının konumunu haritada gösterir (\"haritada Galata Kulesi'ni göster\", \"neredeyim\").",
+    S({ place: P("string", "Yer adı / adres / 'enlem,boylam' (boşsa kullanıcının konumu)"), zoom: P("integer", "Yakınlaştırma 3-18 (varsayılan 15)") }), async (a, ctx) => {
+      const c = a.place ? await geocode(a.place) : await getLocation({ home: ctx.settings.homeLocation || "" });
+      if (!c) return `"${a.place}" bulunamadı.`;
+      ctx.emit({ type: "map_show", title: a.place || "KONUMUNUZ", center: c, places: [], zoom: a.zoom || 15, here: a.place ? null : c });
+      return `${c.label || a.place} haritada gösterildi (${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}).`;
     });
 
   add("open_url", "Bir adresi yeni sekmede/ilgili uygulamada açar (https://, maps:, tel:, mailto:).", S({ url: P("string", "Adres") }, ["url"]), (a) => {
