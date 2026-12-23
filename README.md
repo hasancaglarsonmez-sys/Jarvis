@@ -88,10 +88,10 @@ Bağlıyken mesajlar PC'deki Jarvis'e gider. **EKRAN** sekmesinde PC ekranı can
 > Neden Tailscale? Ana ekrandaki uygulama HTTPS ile açılır; tarayıcılar HTTPS sayfanın `http://192.168…` adreslerine erişmesine izin vermez. Tailscale, PC'ye ücretsiz ve yalnızca sizin cihazlarınızın görebildiği bir `https://pc-adi.….ts.net` adresi verir.
 
 ### Yayınlama (uygulama adresi, depo sahibi bir kez yapar)
-Uygulama dosyaları `desktop/jarvis/ui/static/` klasöründedir; `.github/workflows/pages.yml` bunları GitHub Pages'e yükler. Jarvis.exe, QR'a kendi deposunun Pages adresini koyar (yayında değilse PC panelinde uyarır).
+Uygulama dosyaları `desktop/jarvis/ui/static/` klasöründedir; `.github/workflows/static.yml` yalnızca bu klasörü GitHub Pages'e yükler. Jarvis.exe, QR'a kendi deposunun Pages adresini koyar (yayında değilse PC panelinde uyarır).
 1. Depo **Settings → General → Danger Zone → Change visibility → Public** (ücretsiz planda Pages için gerekli; API anahtarları depoda değil, cihazda saklanır).
 2. **Settings → Pages → Source: GitHub Actions**.
-3. *Actions → PWA (GitHub Pages) → Run workflow* (ya da `main`'e yeni bir değişiklik).
+3. *Actions → Deploy static content to Pages → Run workflow* (ya da `main`'e yeni bir değişiklik).
 
 > Depo özel kalacaksa GitHub Pro gerekir. Alternatif: `static` klasörünü Netlify / Cloudflare Pages'e sürükleyip bırakın ve adresi Ayarlar'daki `server.app_url`'e yazın.
 

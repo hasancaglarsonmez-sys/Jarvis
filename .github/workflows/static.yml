@@ -1,4 +1,5 @@
-# Simple workflow for deploying static content to GitHub Pages
+# iPhone/iPad uygulamasını (PWA) GitHub Pages'te yayınlar.
+# Gerekli: depo Settings → Pages → Source: "GitHub Actions" (ücretsiz planda depo herkese açık olmalı).
 name: Deploy static content to Pages
 
 on:
@@ -36,8 +37,9 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          # Upload entire repository
-          path: '.'
+          # Yalnızca telefon uygulaması (PWA): https://<kullanıcı>.github.io/<depo>/ adresinde açılır.
+          # Jarvis.exe QR'a bu adresi koyar; deponun tamamı yüklenirse uygulama bulunamaz.
+          path: desktop/jarvis/ui/static
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
