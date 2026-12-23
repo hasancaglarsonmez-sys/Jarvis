@@ -11,7 +11,7 @@ log = logging.getLogger("jarvis.tools")
 
 def load_all(cfg=None) -> Registry:
     from . import (arduino, browser, coding, files, game, maps, media_tools,  # noqa: F401
-                   raspberry, simulator, system, upgrade_tools, web)
+                   model3d, raspberry, simulator, system, upgrade_tools, web)
     from .computer import tools as computer_tools  # noqa: F401
     from .computer import workspace  # noqa: F401
     if cfg is not None:

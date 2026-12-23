@@ -105,6 +105,8 @@ class LiveConfig(BaseModel):
     media_resolution: Literal["", "MEDIA_RESOLUTION_LOW", "MEDIA_RESOLUTION_MEDIUM",
                               "MEDIA_RESOLUTION_HIGH"] = ""
     silence_ms: int = 700
+    speech_gate: bool = True        # kimse konuşmuyorken ortam sesi yerine sessizlik gönder
+    min_speech: float = 520.0       # konuşma sayılacak en düşük mikrofon seviyesi (int16 RMS)
     auto_start: bool = False
 
 

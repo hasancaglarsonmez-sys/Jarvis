@@ -12,7 +12,10 @@ import { qrSvg, pairLink, parsePairLink, scanQR } from "./phone.js";
 import { spectralSphere, blueprint, dictation, filmTheme, setFilmTheme } from "./film.js";
 import { openSimulator } from "./sim/panel.js";
 import { simulate, formatSummary, pickSimFile } from "./sim/index.js";
-import { openMap, getLocation } from "./maps.js";
+import { openMap, getLocation, setTileSource, TILE_SOURCES } from "./maps.js";
+
+const model3d = () => import("./model3d/viewer.js");  // three.js yalnızca 3D açılınca yüklenir
+const BINARY = /\.(png|jpe?g|gif|webp|stl|glb|mp4|webm|zip|bin|hex|elf)$/i;
 
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -491,6 +494,22 @@ export function initUI(app) {
           .catch((e) => app.mediaResult(ev.id, { error: e.message }));
         break;
       }
+      case "model3d_render": {
+        if (!mediaMine(ev)) break;
+        sys("◈ 3D model çiziliyor…");
+        model3d().then(({ renderPreview, b64 }) => renderPreview(ev.spec, { mode: "solid" }).then((r) => {
+          const stl = r.stl && r.stl.byteLength < 15e6 ? b64(r.stl) : "";
+          app.mediaResult(ev.id, { png: r.png, stl, spec: r.spec, warnings: r.warnings, stats: r.stats, parts: r.parts });
+          model3dCard({ ...ev, spec: r.spec, png: r.png });
+          if (ev.show !== false) open3d({ ...ev, spec: r.spec, warnings: r.warnings });
+        })).catch((e) => app.mediaResult(ev.id, { error: e.message }));
+        break;
+      }
+      case "model3d_show":
+        if (ev.prefer && (ev.prefer === "remote") !== app.isRemote()) break;  // isteyen cihazda aç
+        if (ev.png) model3dCard(ev);
+        if (ev.show !== false) open3d(ev);
+        break;
       case "files_changed": if (!$("#projects").classList.contains("hidden")) openProjects(); break;
       case "device_paired": sys(`📱 ${ev.name} eşleştirildi`); if (!$("#pair").classList.contains("hidden")) openPair(); break;
       case "settings_changed": app.refreshState?.(); break;
@@ -813,27 +832,65 @@ export function initUI(app) {
     const v = $("#proj-view");
     const files = p.files;
     const simf = pickSimFile(files);
-    v.innerHTML = `<div class="proj-tabs">${simf ? '<button class="mini primary" id="proj-sim">▶ SİMÜLE ET</button>' : ""}${files.map((f, i) => `<button class="mini" data-f="${i}">${esc(f.name)}</button>`).join("")}<button class="mini" id="proj-zip">⇩ ZIP</button>
+    const m3f = files.find((f) => /(^|\/)model\.json$/.test(f.name));
+    v.innerHTML = `<div class="proj-tabs">${m3f ? '<button class="mini primary" id="proj-3d">◈ 3D GÖRÜNTÜLE</button>' : ""}${simf ? '<button class="mini primary" id="proj-sim">▶ SİMÜLE ET</button>' : ""}${files.map((f, i) => `<button class="mini" data-f="${i}">${esc(f.name)}</button>`).join("")}<button class="mini" id="proj-zip">⇩ ZIP</button>
       ${p.board ? `<a class="mini" href="https://wokwi.com/projects/new/${WOKWI_NEW[p.board] || "arduino-uno"}" target="_blank" rel="noopener" style="text-decoration:none;padding:2px 8px">WOKWI ↗</a>` : ""}</div><div id="proj-file"></div>`;
     const show = async (i) => {
       const f = files[i], out = $("#proj-file");
       const content = await app.readProjectFile(p, f);
       out.innerHTML = "";
+      if (BINARY.test(f.name)) { out.className = "muted"; out.textContent = "İkili dosya (önizleme yok) — 3D modeller için ◈ 3D GÖRÜNTÜLE ile STL/GLB/PNG indirilebilir."; return; }
       if (f.name.endsWith(".svg")) { const n = safeSvg(content); if (n) out.appendChild(n); }
       else if (f.name.endsWith(".md")) { out.className = "msg assistant"; out.style.maxWidth = "100%"; out.innerHTML = md(content); }
       else { out.className = ""; const pre = document.createElement("pre"); pre.textContent = content; out.appendChild(pre); }
     };
     $$("[data-f]", v).forEach((b) => (b.onclick = () => show(+b.dataset.f)));
     if (simf) $("#proj-sim").onclick = () => simProject(p);
+    if (m3f) $("#proj-3d").onclick = async () => {
+      try { open3d({ spec: JSON.parse(await app.readProjectFile(p, m3f)), name: p.name, path: p.path }); } catch (e) { sys("◈ model.json okunamadı: " + e.message); }
+    };
     $("#proj-zip").onclick = async () => {
       const entries = [];
-      for (const f of files) entries.push({ name: `${p.name}/${f.name}`, content: await app.readProjectFile(p, f) });
+      for (const f of files) if (!BINARY.test(f.name)) entries.push({ name: `${p.name}/${f.name}`, content: await app.readProjectFile(p, f) });
       const blob = new Blob([makeZip(entries)], { type: "application/zip" });
       const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `${p.name}.zip` });
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     };
     const first = files.findIndex((f) => f.name.endsWith(".svg"));
-    show(first >= 0 ? first : 0);
+    const text0 = files.findIndex((f) => !BINARY.test(f.name));
+    show(first >= 0 ? first : Math.max(0, text0));
+  }
+
+  // ---------------------------------------------------- harita karoları
+  function mapTilesField() {
+    let v = "dark";
+    try { v = localStorage.getItem("jarvis.mapTiles") || "dark"; } catch { /* */ }
+    const custom = !TILE_SOURCES[v];
+    return fld("Harita görünümü", `<select id="ui-maptiles"><option value="dark" ${v === "dark" ? "selected" : ""}>Koyu (OpenStreetMap, anahtarsız)</option><option value="light" ${v === "light" ? "selected" : ""}>Açık (OpenStreetMap, anahtarsız)</option><option value="custom" ${custom ? "selected" : ""}>Özel karo adresi…</option></select>
+      <input id="ui-maptiles-url" class="${custom ? "" : "hidden"}" value="${esc(custom ? v : "")}" placeholder="https://…/{z}/{x}/{y}.png?key=ANAHTAR" autocomplete="off" spellcheck="false">`,
+    "Özel adres: MapTiler/Stadia/Mapbox gibi kendi anahtarınızla. Koyu boyamak için adresin sonuna #dark ekleyin.");
+  }
+  function bindMapTiles() {
+    const s = $("#ui-maptiles"), u = $("#ui-maptiles-url");
+    if (!s) return;
+    s.onchange = () => { u.classList.toggle("hidden", s.value !== "custom"); if (s.value !== "custom") setTileSource(s.value); else if (u.value) setTileSource(u.value.trim()); };
+    u.onchange = () => { if (/^https:\/\/\S*\{z\}/.test(u.value.trim())) setTileSource(u.value.trim()); else sys("Karo adresi https:// ile başlamalı ve {z}/{x}/{y} içermeli."); };
+  }
+
+  // ------------------------------------------------------------ 3D tasarım
+  function open3d(ev) {
+    $("#projects").classList.add("hidden");
+    model3d().then(({ openModel3d }) => openModel3d(ev)).catch((e) => sys("◈ 3D: " + e.message));
+  }
+  function model3dCard(ev) {
+    const el = addMsg("assistant", `**◈ 3D TASARIM · ${String(ev.name || ev.spec?.name || "Model").replace(/[*_`]/g, "")}**`);
+    el.classList.add("m3-card");
+    if (ev.png) { const img = new Image(); img.src = ev.png; img.alt = "3D önizleme"; el.appendChild(img); }
+    const b = document.createElement("button");
+    b.className = "btn primary"; b.textContent = "◈ 3D GÖRÜNTÜLE";
+    b.onclick = () => open3d({ ...ev, png: undefined, show: true });
+    el.appendChild(b);
+    scroll();
   }
 
   // --------------------------------------------------------- simülatör
@@ -921,6 +978,7 @@ export function initUI(app) {
       ${fld("Maks. adım", txt("agent.max_steps", s.agent.max_steps, "number"))}
       ${fld("Arayüz sesleri", `<input type="checkbox" id="ui-sounds" ${soundsOn ? "checked" : ""}>`)}
       ${fld("Görünüm", `<select id="ui-theme"><option value="film" ${filmTheme() ? "selected" : ""}>Atölye (film ekranları)</option><option value="classic" ${filmTheme() ? "" : "selected"}>Klasik HUD</option></select>`)}
+      ${mapTilesField()}
     </fieldset><fieldset><legend>Yapay zekâ</legend>
       ${fld("Ana beyin", sel("_primary", s.llm.order[0] || "gemini", s.llm.providers.map((p) => [p.name, PROV_LABEL[p.name] || p.name])), "Önce bu denenir; dolu/hatalıysa sıradakine geçilir.")}`;
     const card = (p, i, hl = false) => {
@@ -980,6 +1038,8 @@ export function initUI(app) {
       ${fld("Kare genişliği", txt("live.frame_width", lv.frame_width, "number"))}
       ${fld("Ses çıkışı", sel("live.audio_mode", lv.audio_mode, [["speaker", "Hoparlör (yankı koruması)"], ["headphones", "Kulaklık (en hızlı)"]]))}
       ${fld("Söz kesme eşiği", txt("live.barge_in_level", lv.barge_in_level, "number"), "Hoparlörde Jarvis konuşurken sözünü kesmek için gereken ses yüksekliği.")}
+      ${fld("Konuşma kapısı", chk("live.speech_gate", lv.speech_gate !== false), "Kimse konuşmuyorken ortam sesi gönderilmez; Jarvis gürültüden hayali cümleler duymaz. Kısık sesle konuşuyorsanız eşiği düşürün.")}
+      ${fld("Konuşma eşiği", txt("live.min_speech", lv.min_speech ?? 520, "number"), "Konuşma sayılacak en düşük ses (varsayılan 520).")}
       ${fld("Sessizlik (ms)", txt("live.silence_ms", lv.silence_ms, "number"))}
       ${fld("Açılışta başlat", chk("live.auto_start", lv.auto_start))}
     </fieldset><fieldset><legend>Ses</legend>
@@ -1026,6 +1086,7 @@ export function initUI(app) {
     const b2 = b; b2.innerHTML = html;
     $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
     $("#ui-theme").onchange = (e) => setFilmTheme(e.target.value === "film");
+    bindMapTiles();
     $$("[data-test]", b).forEach((btn) => (btn.onclick = async () => {
       const out = $("#tr-" + btn.dataset.test);
       out.textContent = "test ediliyor…";
@@ -1106,6 +1167,7 @@ export function initUI(app) {
       ${fld("Çalışma şekli", sel("mode", s.mode, [["auto", "Otomatik (PC varsa PC, yoksa bu cihaz)"], ["pc", "Her zaman PC"], ["local", "Her zaman bu cihaz"]]))}
       ${fld("Arayüz sesleri", `<input type="checkbox" id="ui-sounds" ${soundsOn ? "checked" : ""}>`)}
       ${fld("Görünüm", `<select id="ui-theme"><option value="film" ${filmTheme() ? "selected" : ""}>Atölye (film ekranları)</option><option value="classic" ${filmTheme() ? "" : "selected"}>Klasik HUD</option></select>`)}
+      ${mapTilesField()}
     </fieldset><fieldset><legend>Yapay zekâ (bu cihaz)</legend>
       ${fld("Ana beyin", sel("_primary", s.providers[0]?.name, s.providers.map((p) => [p.name, PROV_LABEL[p.name] || p.name])))}
       <p class="muted">Anahtarlar yalnızca bu cihazda saklanır ve doğrudan sağlayıcıya gönderilir. Claude/ChatGPT hesap modu PC'ye bağlıyken PC üzerinden çalışır.</p>`;
@@ -1130,6 +1192,7 @@ export function initUI(app) {
       ${fld("Model", txt("live.model", s.live.model))}
       ${fld("Ses", sel("live.voice", s.live.voice, LIVE_VOICES))}
       ${fld("Kamera", chk("live.camera", s.live.camera), "PC bağlı değilken kamerayı Jarvis'e göster (PC bağlıyken PC ekranı gösterilir).")}
+      ${fld("Konuşma kapısı", chk("live.speechGate", s.live.speechGate !== false), "Kimse konuşmuyorken ortam sesi gönderilmez; Jarvis gürültüden/TV'den hayali cümleler duymaz.")}
     </fieldset><fieldset><legend>Ses</legend>
       ${fld("Yanıtları seslendir", chk("voice.speak", s.voice.speak))}
       ${fld("Dil", sel("voice.lang", s.voice.lang, [["tr-TR", "Türkçe"], ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["de-DE", "Deutsch"]]))}
@@ -1148,6 +1211,7 @@ export function initUI(app) {
     b.innerHTML = html;
     $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
     $("#ui-theme").onchange = (e) => setFilmTheme(e.target.value === "film");
+    bindMapTiles();
     $("#set-pair").onclick = () => { $("#settings").classList.add("hidden"); openPair(); };
     $("#clr-hist").onclick = () => { memory.clearHistory(); messages.innerHTML = ""; sys("Sohbet geçmişi silindi"); };
     $("#clr-mem").onclick = () => {
@@ -1204,8 +1268,9 @@ export async function localProjects() {
   const groups = new Map();
   for (const f of all) {
     const parts = f.path.split("/");
-    const key = parts.length > 2 && parts[0] === "arduino" ? parts.slice(0, 2).join("/") : parts.length > 1 ? parts[0] : "(kök)";
-    if (!groups.has(key)) groups.set(key, { path: key, name: key.split("/").pop(), files: [], kind: parts[0] === "arduino" ? "arduino" : "dosya" });
+    const grouped = parts[0] === "arduino" || parts[0] === "pi" || parts[0] === "3d";
+    const key = parts.length > 2 && grouped ? parts.slice(0, 2).join("/") : parts.length > 1 ? parts[0] : "(kök)";
+    if (!groups.has(key)) groups.set(key, { path: key, name: key.split("/").pop(), files: [], kind: grouped ? parts[0] : "dosya" });
     groups.get(key).files.push({ name: f.path.slice(key === "(kök)" ? 0 : key.length + 1), path: f.path });
   }
   for (const g of groups.values()) {

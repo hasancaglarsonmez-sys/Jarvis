@@ -33,6 +33,8 @@ class STT:
         self.language = None if language in ("", "auto") else language
         self.gemini = gemini  # GeminiProvider (yedek)
         self.loop = loop
+        # Whisper ipucu; gürültüde aynen geri gelirse is_hallucination bunu eler
+        self.prompt = "Jarvis, bilgisayar, Arduino, Raspberry Pi, aç, kapat."
         self._model = None
         self._lock = threading.Lock()
         if engine == "auto":
@@ -71,8 +73,11 @@ class STT:
                 audio = pcm.astype(np.float32) / 32768.0
                 segments, _ = model.transcribe(
                     audio, language=self.language, beam_size=1, vad_filter=True,
-                    initial_prompt="Jarvis, bilgisayar, Arduino, Raspberry Pi, aç, kapat.")
-                return " ".join(s.text.strip() for s in segments).strip()
+                    condition_on_previous_text=False, initial_prompt=self.prompt)
+                # konuşma olmayan (gürültüden uydurulmuş) parçaları at
+                return " ".join(s.text.strip() for s in segments
+                                if not (getattr(s, "no_speech_prob", 0) > 0.6
+                                        and getattr(s, "avg_logprob", 0) < -0.9)).strip()
             except Exception as e:
                 log.warning("Whisper başarısız (%s); Gemini deneniyor", e)
         if self.gemini is not None and self.gemini.configured and self.loop is not None:

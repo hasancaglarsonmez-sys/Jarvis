@@ -1,0 +1,21 @@
+{
+  "name": "Keşif Dronu X4",
+  "description": "250 mm sınıfı dört rotorlu keşif dronu: karbon gövde, alüminyum kollar, fırçasız motorlar, pervane korumaları, kamera gimbalı ve iniş kızakları.",
+  "style": "holo",
+  "parts": [
+    { "id": "govde", "name": "Gövde plakası", "shape": "box", "size": [86, 6, 86], "radius": 6, "pos": [0, 60, 0], "material": "carbon", "label": "Karbon gövde" },
+    { "id": "kapak", "name": "Üst kapak", "shape": "lathe", "profile": [[0, 0], [34, 0], [30, 10], [18, 18], [0, 20]], "pos": [0, 3, 0], "parent": "govde", "material": "plastic", "color": "#d9dde3" },
+    { "id": "pil", "name": "Li-Po pil", "shape": "box", "size": [70, 22, 34], "radius": 3, "pos": [0, -14, 0], "parent": "govde", "material": "plastic", "color": "#2a3440", "label": "4S Li-Po pil" },
+    { "id": "kol", "name": "Kol", "shape": "box", "size": [92, 8, 14], "radius": 3, "pos": [72, 0, 0], "parent": "govde", "material": "aluminum", "array": { "count": 4, "radial": "y", "start": 45 } },
+    { "id": "motor", "name": "Fırçasız motor", "shape": "cylinder", "r": 14, "h": 16, "pos": [40, 12, 0], "parent": "kol", "material": "steel", "label": "2306 motor" },
+    { "id": "mil", "name": "Motor mili", "shape": "cylinder", "r": 2.5, "h": 10, "pos": [0, 13, 0], "parent": "motor", "material": "chrome" },
+    { "id": "pervane", "name": "Pervane kanadı", "shape": "extrude", "points": [[0, -4], [30, -7], [62, -3], [64, 0], [60, 3], [30, 6], [0, 4]], "depth": 1.6, "axis": "y", "pos": [0, 6, 0], "parent": "mil", "material": "plastic", "color": "#5ad8ff", "mirror": "x" },
+    { "id": "koruma", "name": "Pervane koruması", "shape": "torus", "r": 68, "tube": 2, "pos": [40, 31, 0], "parent": "kol", "material": "carbon" },
+    { "id": "baglanti", "name": "Gimbal bağlantısı", "shape": "cylinder", "r": 3, "h": 14, "pos": [0, -10, 34], "parent": "govde", "material": "aluminum" },
+    { "id": "gimbal", "name": "Gimbal", "shape": "sphere", "r": 15, "pos": [0, -30, 34], "parent": "govde", "material": "aluminum", "label": "3 eksen gimbal" },
+    { "id": "lens", "name": "Kamera lensi", "shape": "cylinder", "r": 7, "h": 8, "axis": "z", "pos": [0, 0, 13], "parent": "gimbal", "material": "glass" },
+    { "id": "kizak", "name": "İniş kızağı", "shape": "tube", "path": [[0, -3, -12], [0, -38, -22], [0, -52, -36], [0, -52, 36], [0, -38, 22], [0, -3, 12]], "r": 2.2, "smooth": false, "pos": [30, 0, 0], "parent": "govde", "material": "carbon", "mirror": "x", "label": "İniş kızağı" },
+    { "id": "led", "name": "Durum LED'i", "shape": "sphere", "r": 3, "pos": [0, 4, -40], "parent": "govde", "material": "led", "color": "#ff4a3d" }
+  ],
+  "dims": [ { "from": [-79.2, 72, 79.2], "to": [79.2, 72, -79.2], "text": "224 mm motor arası" } ]
+}

@@ -10,7 +10,10 @@ import logging
 import queue
 import re
 import threading
+import time
 from typing import Optional
+
+from .echo import SpokenLog
 
 log = logging.getLogger("jarvis.tts")
 
@@ -55,6 +58,9 @@ class TTS:
         self._thread = threading.Thread(target=self._run, daemon=True, name="tts")
         self._thread.start()
         self.on_state = None  # callable(bool) konuşma başladı/bitti
+        self.level = 0.0          # çalınan sesin seviyesi (yankı kapısı için)
+        self.last_end = 0.0       # son konuşmanın bittiği an
+        self.spoken = SpokenLog()  # son söylenenler (metin yankı filtresi)
 
     @property
     def speaking(self) -> bool:
@@ -65,6 +71,7 @@ class TTS:
             return
         t = speakable(text)
         if t:
+            self.spoken.add(t)
             self.q.put(t)
 
     def stop(self):
@@ -112,6 +119,9 @@ class TTS:
 
     def _set_state(self, on: bool):
         (self._speaking.set if on else self._speaking.clear)()
+        if not on:
+            self.level = 0.0
+            self.last_end = time.time()
         if self.on_state:
             try:
                 self.on_state(on)
@@ -145,9 +155,12 @@ class TTS:
         if audio[0] == "pcm":
             import sounddevice as sd
             _, arr, sr = audio
+            import numpy as np
+            self.level = float(np.sqrt(np.mean(arr.astype(np.float32) ** 2))) if arr.size else 0.0
             sd.play(arr, sr)
             sd.wait()
         else:
+            self.level = 3000.0  # SAPI seviyesi bilinmiyor: tipik konuşma seviyesi say
             try:
                 import pyttsx3  # type: ignore
                 eng = pyttsx3.init()

@@ -24,7 +24,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install fastapi "uvicorn[standard]" pydantic httpx websockets python-multipart PyYAML \
-            zeroconf psutil Pillow mss pyperclip paramiko pyserial pytest pytest-asyncio
+            zeroconf psutil Pillow mss pyperclip paramiko pyserial numpy pytest pytest-asyncio
       - name: Python testleri
         run: python -m pytest -q
       - uses: actions/setup-node@v4
@@ -32,7 +32,7 @@ jobs:
           node-version: "22"
       - name: Web arayüzü (JS modülleri) sözdizimi
         run: |
-          for f in jarvis/ui/static/js/*.js jarvis/ui/static/js/sim/*.js jarvis/ui/static/sw.js; do node --check "$f"; done
+          for f in jarvis/ui/static/js/*.js jarvis/ui/static/js/sim/*.js jarvis/ui/static/js/model3d/*.js jarvis/ui/static/sw.js; do node --check "$f"; done
           python -c "import json; json.load(open('jarvis/ui/static/manifest.webmanifest'))"
       - name: Arduino / Raspberry Pi simülatörü testleri
         run: |

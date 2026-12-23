@@ -1,6 +1,7 @@
 // Tarayıcıda Canlı Mod (Gemini Live API, WebSocket): sürekli dinleme + sesli yanıt + görüntü.
 // Görüntü kaynağı: PC bağlıysa PC ekranı (PC araçlarıyla telefondan yönetim), değilse isteğe bağlı kamera.
 import { functionDeclarations } from "./llm.js";
+import { EchoGate, SpokenLog, isEcho, isHallucination } from "./echo.js";
 
 const WS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 const FALLBACK = ["gemini-2.5-flash-native-audio-preview-12-2025", "gemini-live-2.5-flash-preview"];
@@ -33,7 +34,13 @@ export class WebLive {
    * @param {object} o  {apiKey, model, voice, tools: [{name,description,parameters,run}], pc: PCBackend|null,
    *                     camera: bool, systemPrompt, emit(ev)}
    */
-  constructor(o) { Object.assign(this, o); this.state = "off"; this.handle = null; this.stopping = false; this.sources = []; this.userText = ""; this.botText = ""; }
+  constructor(o) {
+    Object.assign(this, o); this.state = "off"; this.handle = null; this.stopping = false; this.sources = []; this.userText = ""; this.botText = "";
+    // Yankı koruması: Jarvis konuşurken hoparlörden dönen kendi sesi Gemini'ye gönderilmez
+    // Konuşma kapısı: kimse konuşmuyorken ortam gürültüsü yerine sessizlik gider (hayali cümle olmasın)
+    this.gate = new EchoGate({ minBarge: 1200, vad: this.speechGate !== false }); this.botLog = new SpokenLog(); this.userInGuard = false; this.outLevel = 0;
+    this.muteTurn = false;
+  }
   get active() { return this.state !== "off"; }
   setState(s) { this.state = s; this.emit({ type: "live_state", active: s !== "off", state: s, model: this.usedModel || this.model, where: "device" }); }
 
@@ -105,7 +112,7 @@ export class WebLive {
         if (!minimal) Object.assign(setup, {
           inputAudioTranscription: {}, outputAudioTranscription: {}, contextWindowCompression: { slidingWindow: {} },
           sessionResumption: this.handle ? { handle: this.handle } : {},
-          realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 700, prefixPaddingMs: 200 }, activityHandling: "START_OF_ACTIVITY_INTERRUPTS" },
+          realtimeInputConfig: { automaticActivityDetection: { startOfSpeechSensitivity: "START_SENSITIVITY_LOW", silenceDurationMs: 700, prefixPaddingMs: 300 }, activityHandling: "START_OF_ACTIVITY_INTERRUPTS" },
         });
         ws.send(JSON.stringify({ setup }));
       };
@@ -137,7 +144,12 @@ export class WebLive {
     const src = this.ctx.createMediaStreamSource(this.stream);
     const onChunk = (pcm, level) => {
       this.emit({ type: "live_level", mic: level * 9000 });
-      if (this.state !== "off" && this.state !== "connecting") this.send({ realtimeInput: { audio: { data: b64(pcm), mimeType: "audio/pcm;rate=16000" } } });
+      if (this.state === "off" || this.state === "connecting") return;
+      const playing = this.sources.length > 0;
+      let chunks = this.gate.process(pcm, level * 32767, this.outLevel, playing);
+      // kapı kapalı ve Jarvis susuyor: gürültü yerine sessizlik (sunucu konuşma algılayıcısı doğru çalışsın)
+      if (!chunks.length && this.gate.vad && !playing && !this.gate.guarded()) chunks = [new ArrayBuffer(pcm.byteLength)];
+      for (const c of chunks) this.send({ realtimeInput: { audio: { data: b64(c), mimeType: "audio/pcm;rate=16000" } } });
     };
     if (this.ctx.audioWorklet) {
       const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
@@ -167,10 +179,11 @@ export class WebLive {
     const t = Math.max(this.ctx.currentTime + 0.03, this.playAt);
     s.start(t); this.playAt = t + buf.duration;
     this.sources.push(s);
+    this.outLevel = 0.6 * this.outLevel + 0.4 * Math.sqrt(sum / n) * 32767;
     s.onended = () => { this.sources = this.sources.filter((x) => x !== s); if (!this.sources.length && this.state === "speaking") this.setState("listening"); };
     this.emit({ type: "live_level", out: Math.sqrt(sum / n) * 9000 });
   }
-  hush() { for (const s of this.sources) { try { s.stop(); } catch { /* */ } } this.sources = []; this.playAt = 0; }
+  hush() { for (const s of this.sources) { try { s.stop(); } catch { /* */ } } this.sources = []; this.playAt = 0; this.outLevel = 0; }
 
   // ------------------------------------------------------------- görüntü
   async setupCamera() {
@@ -212,20 +225,33 @@ export class WebLive {
   onContent(sc) {
     if (sc.interrupted) { this.hush(); this.flushBot(true); this.setState("listening"); }
     const it = sc.inputTranscription?.text;
-    if (it) { this.userText += it; this.emit({ type: "live_transcript", role: "user", text: it }); }
+    if (it) {
+      if (this.sources.length || this.gate.guarded()) this.userInGuard = true;
+      this.userText += it; this.emit({ type: "live_transcript", role: "user", text: it });
+    }
     if (sc.modelTurn) {
       if (this.userText.trim()) this.flushUser();
       for (const p of sc.modelTurn.parts || []) {
+        if (this.muteTurn) continue;   // gürültüden uydurulmuş söze verilen yanıt seslendirilmez
         if (p.inlineData && String(p.inlineData.mimeType).startsWith("audio/")) { this.play(unb64(p.inlineData.data)); if (this.state !== "acting") this.setState("speaking"); }
         else if (p.text && !p.thought) { this.botText += p.text; this.emit({ type: "live_transcript", role: "assistant", text: p.text }); }
       }
     }
     const ot = sc.outputTranscription?.text;
-    if (ot) { this.botText += ot; this.emit({ type: "live_transcript", role: "assistant", text: ot }); }
-    if (sc.turnComplete) { if (this.userText.trim()) this.flushUser(); this.flushBot(); }
+    if (ot && !this.muteTurn) { this.botText += ot; this.emit({ type: "live_transcript", role: "assistant", text: ot }); }
+    if (sc.turnComplete) {
+      if (this.userText.trim()) this.flushUser();
+      if (this.muteTurn) { this.muteTurn = false; this.botText = ""; this.setState("listening"); } else this.flushBot();
+    }
   }
-  flushUser() { const t = this.userText.replace(/\s+/g, " ").trim(); this.userText = ""; if (t) this.emit({ type: "user_message", text: t, source: "live" }); }
-  flushBot(cut = false) { const t = this.botText.replace(/\s+/g, " ").trim(); this.botText = ""; if (t) this.emit({ type: "assistant_message", text: t + (cut ? " …" : ""), final: true, provider: "gemini-live", model: this.usedModel }); }
+  flushUser() {
+    const t = this.userText.replace(/\s+/g, " ").trim(), guard = this.userInGuard;
+    this.userText = ""; this.userInGuard = false;
+    if (t && isEcho(t, [...this.botLog.recent(), this.botText], guard)) { console.info("Canlı Mod: kendi sesim yok sayıldı:", t); return; }
+    if (t && isHallucination(t)) { console.info("Canlı Mod: gürültüden uydurulmuş söz yok sayıldı:", t); this.muteTurn = true; this.hush(); return; }
+    if (t) this.emit({ type: "user_message", text: t, source: "live" });
+  }
+  flushBot(cut = false) { const t = this.botText.replace(/\s+/g, " ").trim(); this.botText = ""; if (t) this.botLog.add(t); if (t) this.emit({ type: "assistant_message", text: t + (cut ? " …" : ""), final: true, provider: "gemini-live", model: this.usedModel }); }
 
   async runTools(calls) {
     this.setState("acting");

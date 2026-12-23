@@ -661,11 +661,12 @@ def list_projects(workspace: Path) -> list[dict]:
     if not workspace.exists():
         return out
     dirs: list[tuple[Path, str]] = []
-    ard = workspace / "arduino"
-    if ard.is_dir():
-        dirs += [(d, "arduino") for d in ard.iterdir() if d.is_dir()]
+    grouped = {"arduino": "arduino", "pi": "pi", "3d": "3d"}  # bu klasörlerin her alt klasörü bir proje
+    for top, kind in grouped.items():
+        if (workspace / top).is_dir():
+            dirs += [(d, kind) for d in (workspace / top).iterdir() if d.is_dir() and not d.name.startswith(".")]
     dirs += [(d, "klasör") for d in workspace.iterdir()
-             if d.is_dir() and d.name != "arduino" and not d.name.startswith(".")]
+             if d.is_dir() and d.name not in grouped and not d.name.startswith(".")]
     for d, kind in sorted(dirs, key=lambda x: -x[0].stat().st_mtime)[:60]:
         meta: dict = {}
         pj = d / "project.json"

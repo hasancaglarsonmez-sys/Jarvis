@@ -46,6 +46,9 @@ KEYWORDS = {
             r"pubg|zelda|mario|tetris|yılan oyunu",
 }
 KEYWORDS["circuit"] = KEYWORDS["arduino"]
+KEYWORDS["design"] = (r"\b3 ?d\b|üç boyut|3 boyut|tasarla|tasarım|modelle|\bmodel(i|ini|ini)? (yap|çiz|göster|aç)|"
+                      r"\bstl\b|\bcad\b|\bglb\b|dişli|mekanik parça|prototip|hologram|holo\b|maket|"
+                      r"kasa(sı)? (yap|tasarla)|muhafaza|enclosure|3d yazıcı|yazıcıdan bas")
 
 FAST_HINT = re.compile(
     r"\b(aç|kapat|başlat|tıkla|yaz|git|ara|oynat|durdur|ses|pencere|küçült|büyüt|kaydır|"
@@ -95,7 +98,7 @@ def classify(text: str) -> tuple[str, set[str]]:
     for cat, pat in KEYWORDS.items():
         if re.search(pat, low):
             cats.add(cat)
-    heavy = cats & {"code", "arduino", "pi", "circuit"}
+    heavy = cats & {"code", "arduino", "pi", "circuit", "design"}
     if heavy or len(text) > 220:
         tier = "smart"
     elif FAST_HINT.search(low):

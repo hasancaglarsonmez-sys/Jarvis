@@ -106,3 +106,5 @@
 .sim-push.small { font-size: 9.5px; letter-spacing: .04em; }
 @media (max-width: 760px) { #sim.modal, #map.modal { padding: 0; } }
 #map .leaflet-marker-icon.map-pin { display: grid; place-items: center; box-sizing: border-box; line-height: 1; }
+/* OpenStreetMap karoları (anahtarsız) film ekranına uygun koyu boyanır */
+#map .leaflet-tile-pane.dark-tiles { filter: invert(1) hue-rotate(185deg) brightness(.82) contrast(1.1) saturate(.6); }

@@ -4,6 +4,19 @@ import * as circuit from "./circuit.js";
 import { fs, memory } from "./store.js";
 import { simulate, formatSummary, pickSimFile, detectKind } from "./sim/index.js";
 import { findPlaces, placesText, geocode, getLocation } from "./maps.js";
+import { parseSpec, specHelp } from "./model3d/spec.js";
+
+const slug3d = (s) => String(s || "model").toLocaleLowerCase("tr").replace(/ç/g, "c").replace(/ğ/g, "g").replace(/ı/g, "i").replace(/ö/g, "o").replace(/ş/g, "s").replace(/ü/g, "u")
+  .normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "model";
+const fmt3 = (v) => (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10);
+export function model3dSummary(name, dir, r) {
+  const st = r.stats || {};
+  return [`3D model "${name}" kaydedildi: ${dir}/model.json.`,
+    st.size ? `Ölçü: ${st.size.map(fmt3).join(" × ")} mm · ${st.instances} parça örneği · ${st.triangles} üçgen.` : "",
+    (r.parts || []).length ? "Parçalar: " + r.parts.slice(0, 40).map((p) => `${p.name} (${p.shape}${p.count > 1 ? " ×" + p.count : ""}${p.dims ? ", " + p.dims.map(fmt3).join(" × ") + " mm" : ""})`).join("; ") : "",
+    "Önizleme ekte (izometrik, ön, üst, patlatılmış). Parçalar doğru yerde ve birbirine bağlı mı, oranlar doğru mu bak; yanlışsa tarifi düzeltip design_3d'yi AYNI adla tekrar çağır. Kullanıcıya görüntüleyicide döndürüp patlatabileceğini, STL/GLB indirebileceğini söyle.",
+    (r.warnings || []).length ? "Uyarılar: " + r.warnings.slice(0, 12).join(" ") : ""].filter(Boolean).join("\n");
+}
 
 const S = (props, required = []) => ({ type: "object", properties: props, ...(required.length ? { required } : {}) });
 const P = (type, description, extra = {}) => ({ type, description, ...extra });
@@ -176,6 +189,37 @@ export function buildTools() {
       const sum = await simulate({ kind, code, board, seconds: a.seconds || 5, inputs: Array.isArray(a.inputs) ? a.inputs : [] });
       if (a.show !== false) ctx.emit({ type: "sim_open", name, kind, code, board, diagram, file });
       return formatSummary(sum, { name, kind }) + (a.show !== false ? "\nEtkileşimli simülatör kullanıcıya açıldı." : "");
+    });
+
+  add("design_3d", "3D TASARIM / MODEL yapar: mekanik parça, cihaz kasası, drone, robot kol, dişli kutusu, motor, araç, mimari maket, konsept tasarım… Parçalı 3D modeli JSON tarif olarak yazarsın; film atölyesindeki gibi holografik görüntüleyicide gösterilir (döndürme, patlatma, parça listesi, etiketler, STL/GLB indirme). Sonuçta 4 görünümlü önizleme resmi gelir: ona bakıp tasarımı düzelt. Gerçekçi mm ölçüler ver, parçaları birbirine oturt, önemli parçalara label koy. Telifli karakter/zırh tasarımlarını kopyalama.",
+    S({ name: P("string", "Modelin adı (ör. 'Mini drone')"), spec: P("string", "Tarif JSON: {name, description, style:'holo|gold|solid|spectrum', parts:[{id, name, shape, …, pos, rot, material, color, label, parent, axis, array, mirror}], dims:[{from,to,text}]}. Birim mm, açı derece, Y yukarı. " + specHelp()),
+      description: P("string", "Kısa açıklama"), show: P("boolean", "Görüntüleyiciyi kullanıcıya aç (varsayılan true)") }, ["name", "spec"]), async (a, ctx) => {
+      let spec, warnings;
+      try { ({ spec, warnings } = parseSpec(a.spec)); } catch (e) { return "HATA: " + e.message + "\n" + specHelp(); }
+      spec.name = a.name || spec.name;
+      if (a.description) spec.description = a.description;
+      const { renderPreview } = await import("./model3d/viewer.js");
+      let r;
+      try { r = await renderPreview(spec, { mode: "solid", stl: false }); } catch (e) { return "HATA: Model çizilemedi: " + e.message; }
+      r.warnings = [...new Set([...warnings, ...r.warnings])];
+      const dir = `3d/${slug3d(spec.name)}`;
+      await fs.write(`${dir}/model.json`, JSON.stringify(r.spec, null, 2));
+      await fs.write(`${dir}/project.json`, JSON.stringify({ name: spec.name, kind: "3d", description: spec.description || "" }, null, 2));
+      ctx.emit({ type: "files_changed" });
+      ctx.emit({ type: "model3d_show", spec: r.spec, name: spec.name, path: dir, warnings: r.warnings, png: r.png, show: a.show !== false });
+      return { text: model3dSummary(spec.name, dir, r), images: [{ data: r.png.split(",")[1], mime: "image/png" }] };
+    });
+
+  add("open_3d", "Kayıtlı bir 3D modeli holografik görüntüleyicide açar (3d/<ad>/model.json). Modeli değiştirmek için önce read_file ile model.json'u oku, sonra design_3d'yi aynı adla düzeltilmiş tarifle çağır.",
+    S({ name: P("string", "Modelin adı ya da klasörü"), mode: P("string", "Görünüm", { enum: ["holo", "gold", "solid", "spectrum"] }) }, ["name"]), async (a, ctx) => {
+      const all = (await fs.list("3d")).filter((f) => f.path.endsWith("/model.json"));
+      const want = slug3d(String(a.name).replace(/^3d\//, "").replace(/\/model\.json$/, ""));
+      const f = all.find((x) => x.path === `3d/${want}/model.json`) || all.find((x) => x.path.includes(want));
+      if (!f) return `3D model bulunamadı: ${a.name}.` + (all.length ? " Kayıtlı modeller: " + all.map((x) => x.path.split("/")[1]).join(", ") : "");
+      let spec;
+      try { spec = JSON.parse(f.content ?? (await fs.read(f.path))); } catch (e) { return "model.json okunamadı: " + e.message; }
+      ctx.emit({ type: "model3d_show", spec, name: spec.name || a.name, path: f.path.replace(/\/model\.json$/, ""), mode: a.mode });
+      return `"${spec.name || a.name}" 3D görüntüleyicide açıldı.`;
     });
 
   add("find_places", "Yakındaki yerleri bulur ve HARİTADA gösterir: restoran, kafe, eczane, otel, benzinlik… \"Bana en yakın 5 yıldızlı restoranı bul\", \"yakında açık eczane\", \"Kadıköy'de iyi bir kahveci\" gibi isteklerde kullan. Konum yoksa cihazın konumunu alır. Puan/yorum/adres/uzaklık/yol tarifi döndürür (Gemini anahtarı varsa Google Haritalar verisiyle).",

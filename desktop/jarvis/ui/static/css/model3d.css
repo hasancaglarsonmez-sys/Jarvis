@@ -1,0 +1,65 @@
+/* 3D tasarım penceresi (film atölyesi holo görüntüleyici) */
+#model3d { z-index: 59; }
+.modal .hud-box.m3-box { width: min(1280px, 97vw); height: min(820px, 92vh); max-height: 92vh; overflow: hidden; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
+.m3-box h3 { margin: 0; display: flex; align-items: center; gap: 10px; }
+.m3-box h3 .hm { margin-left: auto; color: inherit; opacity: .75; font-size: 11px; letter-spacing: .12em; white-space: nowrap; }
+.m3-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 290px; gap: 10px; }
+.m3-stage { position: relative; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 4px;
+  background: radial-gradient(ellipse at 50% 60%, #06223a 0%, #020b15 60%, #01050a 100%); }
+.m3-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.m3-stage::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(90, 216, 255, .035) 0 1px, transparent 1px 3px);
+  box-shadow: inset 0 0 80px rgba(0, 0, 0, .65); }
+.m3-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.m3-svg .co circle { fill: none; stroke: var(--cy2); stroke-width: 1.2; }
+.m3-svg .co polyline { fill: none; stroke: rgba(155, 234, 255, .75); stroke-width: 1; }
+.m3-svg .co text { fill: var(--ice); font: 600 11px var(--mono); letter-spacing: .08em; paint-order: stroke; stroke: rgba(1, 8, 15, .85); stroke-width: 3px; }
+.m3-svg .co.hot circle, .m3-svg .co.hot polyline { stroke: var(--gold); }
+.m3-svg .co.hot text { fill: var(--gold); }
+.m3-svg .dm text { fill: #ffd27a; font: 600 11px var(--mono); paint-order: stroke; stroke: rgba(1, 8, 15, .9); stroke-width: 3px; }
+.m3-corner { position: absolute; pointer-events: none; font: 10px/1.55 var(--mono); letter-spacing: .1em; color: var(--cy-dim); text-shadow: 0 0 6px rgba(90, 216, 255, .4); z-index: 2; }
+.m3-corner.tl { top: 10px; left: 14px; }
+.m3-corner.tr { top: 10px; right: 14px; text-align: right; }
+.m3-corner.bl { bottom: 10px; left: 14px; color: var(--gold); }
+.m3-brk { position: absolute; width: 22px; height: 22px; border: 0 solid var(--cy); opacity: .7; pointer-events: none; z-index: 2; }
+.m3-brk.a { top: 4px; left: 4px; border-top-width: 2px; border-left-width: 2px; }
+.m3-brk.b { top: 4px; right: 4px; border-top-width: 2px; border-right-width: 2px; }
+.m3-brk.c { bottom: 4px; left: 4px; border-bottom-width: 2px; border-left-width: 2px; }
+.m3-brk.d { bottom: 4px; right: 4px; border-bottom-width: 2px; border-right-width: 2px; }
+.m3-load { position: absolute; inset: 0; display: grid; place-items: center; font: 12px var(--mono); letter-spacing: .2em; color: var(--cy); animation: m3pulse 1.2s infinite; }
+@keyframes m3pulse { 50% { opacity: .35; } }
+.m3-side { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
+.m3-sec { font: 600 11px var(--mono); letter-spacing: .2em; color: var(--cy); border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+.m3-parts { display: flex; flex-direction: column; gap: 2px; }
+.m3-part { display: grid; grid-template-columns: 10px 1fr auto; grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 5px 7px; border: 1px solid transparent; border-radius: 3px; cursor: pointer; font-size: 12px; }
+.m3-part:hover { background: rgba(90, 216, 255, .06); }
+.m3-part.on { border-color: var(--gold); background: rgba(255, 195, 90, .08); }
+.m3-part i { width: 10px; height: 10px; border-radius: 2px; grid-row: span 2; box-shadow: 0 0 6px rgba(255, 255, 255, .15); }
+.m3-part b { font-weight: 600; color: var(--ice); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m3-part span { font: 10px var(--mono); color: var(--cy-dim); text-align: right; }
+.m3-part em { grid-column: 2 / span 2; font: normal 10px var(--mono); color: var(--muted); }
+.m3-info { font-size: 12px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 8px; line-height: 1.45; }
+.m3-warn { font-size: 11px; color: var(--gold); border: 1px dashed rgba(255, 195, 90, .5); border-radius: 3px; padding: 6px 8px; }
+.m3-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.m3-tools .grow { flex: 1; }
+.m3-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+.m3-seg .mini { border: 0; border-radius: 0; border-right: 1px solid var(--line); }
+.m3-seg .mini:last-child { border-right: 0; }
+.m3-tools .mini.on { background: rgba(90, 216, 255, .18); color: var(--ice); box-shadow: inset 0 0 8px rgba(90, 216, 255, .3); }
+.m3-ex { display: inline-flex; align-items: center; gap: 6px; font: 600 10px var(--mono); letter-spacing: .14em; color: var(--cy); }
+.m3-ex input { width: 110px; accent-color: var(--gold); }
+/* sohbette 3D kartı */
+.m3-card img { display: block; width: 100%; max-width: 520px; border: 1px solid var(--line); border-radius: 4px; margin: 6px 0; background: #020b15; }
+.m3-card .btn { margin-top: 4px; }
+@media (max-width: 760px) {
+  #model3d.modal { padding: 0; }
+  .modal .hud-box.m3-box { width: 100vw; height: 100%; max-height: none; border-radius: 0; padding: calc(var(--safe-t) + 8px) 8px calc(var(--safe-b) + 8px); }
+  .m3-body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
+  .m3-side { max-height: 28vh; }
+  .m3-box h3 { flex-wrap: wrap; row-gap: 2px; }
+  .m3-box h3 .hm { margin-left: 0; font-size: 10px; }
+  .m3-tools { gap: 4px; }
+  .m3-tools .grow { display: none; }
+  .m3-ex input { width: 80px; }
+  .m3-corner { font-size: 9px; }
+}

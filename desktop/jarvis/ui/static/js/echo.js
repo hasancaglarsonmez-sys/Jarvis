@@ -1,0 +1,112 @@
+// Yankı koruması (jarvis/voice/echo.py ile aynı kurallar): Jarvis'in hoparlörden çıkan kendi
+// sesini kullanıcı sesi sanmaması için. Seviyeler int16 RMS ölçeğindedir (0..32767).
+export const TAIL_MS = 700;      // konuşma bittikten sonra yankı/oda yansıması için bekleme
+const OPEN_CHUNKS = 2;           // araya girme için art arda gereken yüksek parça sayısı
+const HANGOVER_MS = 800;         // kullanıcı konuşmaya başlayınca kapının açık kalma süresi
+const PREROLL = 3;               // açılınca sözün başı kaybolmasın diye geri verilen parça sayısı
+const VAD_HANGOVER_MS = 1000;    // konuşma kapısı: sözler arası kısa duraklamalarda kapanmasın
+export const MIN_SPEECH = 520;   // konuşma sayılacak en düşük seviye
+
+/** vad=true (Canlı Mod): Jarvis susarken de yalnızca konuşma geçer; ortam gürültüsü, uzaktaki
+ *  TV/konuşmalar gönderilmez (yerine sessizlik) — Gemini "hayali" cümleler duymasın. */
+export class EchoGate {
+  constructor({ minBarge = 1500, ratio = 2.2, tailMs = TAIL_MS, vad = false, minSpeech = MIN_SPEECH } = {}) {
+    this.minBarge = minBarge; this.ratio = ratio; this.tailMs = tailMs; this.vad = vad; this.minSpeech = minSpeech; this.justOpened = false;
+    this.floor = 150; this.coupling = 0.35; this.echo = 0; this.lastPlay = -1e9;
+    this.outHist = []; this.hot = 0; this.openUntil = 0; this.pre = [];
+  }
+  guarded(now = performance.now()) { return now - this.lastPlay < this.tailMs; }
+  speechThreshold() { return Math.max(this.minSpeech, this.floor * 3); }
+  threshold() {
+    const out = this.outHist.length ? Math.max(...this.outHist) : 0;
+    const expected = Math.max(this.echo, this.coupling * out);
+    return Math.max(this.minBarge, this.floor * 4, expected * this.ratio + this.floor);
+  }
+  /** Bu parça geçsin mi? */
+  feed(mic, out = 0, playing = false, now = performance.now()) {
+    this.justOpened = false;
+    if (playing) { this.lastPlay = now; this.outHist.push(out); if (this.outHist.length > 6) this.outHist.shift(); }
+    else if (!this.guarded(now)) this.outHist = [];
+    if (!this.guarded(now)) {
+      this.echo *= 0.9;
+      const learn = () => { this.floor = 0.97 * this.floor + 0.03 * Math.min(mic, this.floor * 3 + 50); };
+      if (!this.vad) { learn(); this.hot = 0; return true; }
+      const th = this.speechThreshold();
+      if (now < this.openUntil) { if (mic > th * 0.5) this.openUntil = now + VAD_HANGOVER_MS; return true; }
+      if (mic > th) {
+        if (++this.hot >= OPEN_CHUNKS) { this.hot = 0; this.openUntil = now + VAD_HANGOVER_MS; this.justOpened = true; return true; }
+        return false;
+      }
+      this.hot = 0; learn();
+      return false;
+    }
+    if (now < this.openUntil) {
+      if (mic > this.threshold() * 0.6) this.openUntil = now + HANGOVER_MS;
+      return true;
+    }
+    if (mic > this.threshold()) {
+      if (++this.hot >= OPEN_CHUNKS) { this.hot = 0; this.openUntil = now + HANGOVER_MS; this.justOpened = true; return true; }
+    } else {
+      this.hot = 0;
+      if (playing) {
+        this.echo = this.echo ? 0.9 * this.echo + 0.1 * mic : mic;
+        const o = this.outHist.length ? Math.max(...this.outHist) : 0;
+        if (o > 300) this.coupling = 0.95 * this.coupling + 0.05 * Math.min(3, Math.max(0.02, mic / o));
+      }
+    }
+    return false;
+  }
+  /** feed + ön tampon: gönderilecek parçalar (boşsa bu parça yerine sessizlik gönderilmeli). */
+  process(chunk, mic, out = 0, playing = false, now = performance.now()) {
+    if (!this.feed(mic, out, playing, now)) { this.pre.push(chunk); if (this.pre.length > PREROLL) this.pre.shift(); return []; }
+    if (this.justOpened) { const o = [...this.pre, chunk]; this.pre = []; return o; }
+    this.pre = [];
+    return [chunk];
+  }
+}
+
+export function normalizeWords(text) {
+  return String(text || "").normalize("NFKC").replace(/İ/g, "i").replace(/I/g, "ı").toLocaleLowerCase("tr")
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ").split(/\s+/).filter(Boolean);
+}
+const bigrams = (w) => new Set(w.slice(1).map((x, i) => w[i] + " " + x));
+
+/** Duyulan söz Jarvis'in az önce söylediklerinin (recent) tekrarı mı? (echo.py → is_echo) */
+export function isEcho(heard, recent = [], duringPlayback = false) {
+  const h = normalizeWords(heard);
+  const spoken = recent.filter(Boolean).map(normalizeWords).filter((x) => x.length);
+  if (!h.length || !spoken.length) return false;
+  if (h.length >= 3) {
+    const hb = bigrams(h), rb = new Set();
+    for (const s of spoken) for (const b of bigrams(s)) rb.add(b);
+    let n = 0; for (const b of hb) if (rb.has(b)) n++;
+    const share = n / hb.size;
+    return duringPlayback ? share >= 0.6 : h.length >= 5 && share >= 0.85;
+  }
+  if (!duringPlayback) return false;
+  return (" " + spoken.at(-1).join(" ") + " ").includes(" " + h.join(" ") + " ");
+}
+
+const HALLU = new RegExp("^(altyaz[ıi]\\s*(m\\.?\\s*k\\.?)?|altyaz[ıi].*(taraf[ıi]ndan|yap[ıi]ld[ıi])|izledi[ğg]iniz i[çc]in te[şs]ekk[üu]r\\S*|"
+  + "abone ol\\S*|kanal[ıi]ma abone\\S*|(beğenmeyi|like).*unutmay\\S*|te[şs]ekk[üu]rler herkese|"
+  + "m[üu]zik|alk[ıi][şs]|g[üu]l[üu][şs]me|sessizlik|thank you( for watching)?|thanks for watching|"
+  + "subtitles? by.*|please subscribe.*|you|bye)$", "iu");
+
+/** Konuşma tanımanın sessizlik/gürültüde uydurduğu kalıp cümle mi? (echo.py → is_hallucination) */
+export function isHallucination(text, prompt = "") {
+  const t = String(text || "").normalize("NFKC").replace(/İ/g, "i").replace(/I/g, "ı").toLocaleLowerCase("tr").replace(/[[\]()♪*.…!,]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!t || !/[\p{L}\p{N}]/u.test(t)) return true;
+  if (HALLU.test(t)) return true;
+  if (prompt) {
+    const pw = new Set(normalizeWords(prompt)), tw = normalizeWords(t);
+    if (tw.length >= 2 && tw.filter((w) => pw.has(w)).length / tw.length >= 0.8) return true;
+  }
+  return false;
+}
+
+/** Son ~45 sn'de söylenenler. */
+export class SpokenLog {
+  constructor(keepMs = 45000) { this.keepMs = keepMs; this.items = []; }
+  add(text) { if (text && String(text).trim()) { this.items.push([Date.now(), String(text)]); if (this.items.length > 60) this.items.shift(); } }
+  recent() { const now = Date.now(); this.items = this.items.filter(([t]) => now - t < this.keepMs); return this.items.map(([, t]) => t); }
+}

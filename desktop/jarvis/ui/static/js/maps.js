@@ -201,6 +201,41 @@ const dirUrl = (p, from) => `https://www.google.com/maps/dir/?api=1${from ? `&or
 const stars = (r) => (r == null ? "" : "★".repeat(Math.round(r)) + "☆".repeat(5 - Math.round(r)));
 
 /** Harita penceresini açar. { title, center, places, source, here, zoom } */
+// Harita karoları: anahtar gerektirmeyen OpenStreetMap (koyu görünüm CSS filtresiyle). CARTO artık anahtar
+// istiyor ve karolara "API KEY REQUIRED" yazısı basıyor; bu yüzden varsayılan değil. Kullanıcı Ayarlar'dan
+// kendi anahtarlı adresini (MapTiler, Stadia, Mapbox…) girebilir: localStorage "jarvis.mapTiles".
+const OSM_ATTR = '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> katkıcıları';
+export const TILE_SOURCES = {
+  dark: { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", dark: true, maxZoom: 19, attribution: OSM_ATTR },
+  light: { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", dark: false, maxZoom: 19, attribution: OSM_ATTR },
+};
+const TILE_FALLBACK = { url: "https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png", subdomains: "abc", maxZoom: 19, attribution: OSM_ATTR + ' · <a href="https://www.openstreetmap.fr" target="_blank">OSM France</a>' };
+export function tileSource() {
+  let v = "";
+  try { v = localStorage.getItem("jarvis.mapTiles") || ""; } catch { /* */ }
+  if (TILE_SOURCES[v]) return TILE_SOURCES[v];
+  if (/^https:\/\/\S+\{z\}\S*\{x\}\S*\{y\}/.test(v)) {
+    return { url: v, dark: /[?&#]dark\b/.test(v), maxZoom: 20, subdomains: "abc", attribution: OSM_ATTR + " · " + (v.match(/^https:\/\/([^/]+)/)?.[1] || "") };
+  }
+  return TILE_SOURCES.dark;
+}
+export function setTileSource(v) { try { localStorage.setItem("jarvis.mapTiles", v || "dark"); } catch { /* */ } }
+export function addTiles(L, map, root) {
+  const src = tileSource();
+  root.querySelector(".leaflet-tile-pane")?.classList.toggle("dark-tiles", !!src.dark);
+  let ok = 0, bad = 0, layer = L.tileLayer(src.url, { maxZoom: src.maxZoom, subdomains: src.subdomains || "abc", attribution: src.attribution }).addTo(map);
+  layer.on("tileload", () => ok++);
+  layer.on("tileerror", () => {
+    // ana kaynak hiç açılmıyorsa (engellenmiş ağ vb.) yedek OSM sunucusuna geç
+    if (++bad >= 6 && !ok && layer._jarvisPrimary !== false) {
+      map.removeLayer(layer);
+      layer = L.tileLayer(TILE_FALLBACK.url, { maxZoom: TILE_FALLBACK.maxZoom, subdomains: TILE_FALLBACK.subdomains, attribution: TILE_FALLBACK.attribution }).addTo(map);
+      layer._jarvisPrimary = false;
+    }
+  });
+  return layer;
+}
+
 export async function openMap({ title = "HARİTA", center, places = [], source = "", here = null, zoom } = {}) {
   document.getElementById("map")?.remove();
   const root = document.createElement("div");
@@ -222,9 +257,7 @@ export async function openMap({ title = "HARİTA", center, places = [], source =
   let L;
   try { L = await loadLeaflet(); } catch (e) { root.querySelector("#map-canvas").innerHTML = `<div class="muted" style="padding:20px">${esc(e.message)}</div>`; return root; }
   const m = L.map(root.querySelector("#map-canvas"), { zoomControl: true, attributionControl: true }).setView([center.lat, center.lng], zoom || 14);
-  L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-    maxZoom: 19, subdomains: "abcd", attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> © <a href="https://carto.com/attributions" target="_blank">CARTO</a>',
-  }).addTo(m);
+  addTiles(L, m, root);
   const pin = (html, cls) => L.divIcon({ className: "map-pin " + cls, html, iconSize: [28, 28], iconAnchor: [14, 14] });
   const me = here || (center.source ? center : null);
   if (me) L.marker([me.lat, me.lng], { icon: pin("", "me") }).addTo(m).bindTooltip(me.label || "Siz");

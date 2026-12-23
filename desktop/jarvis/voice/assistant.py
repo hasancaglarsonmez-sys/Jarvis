@@ -3,7 +3,14 @@
 Mikrofon sürekli dinlenir → "Hey Jarvis" (veya kısayol / arayüzdeki mikrofon) → konuşma kaydı
 (VAD ile otomatik bitiş) → STT → agent. Cevap metni akarken cümle cümle seslendirilir.
 Cevaptan sonra birkaç saniye boyunca uyandırma kelimesi gerekmeden takip sorusu dinlenir.
-Jarvis konuşurken "Hey Jarvis" denirse susar ve dinlemeye geçer (araya girme)."""
+Jarvis konuşurken "Hey Jarvis" denirse susar ve dinlemeye geçer (araya girme).
+
+Yankı koruması (Jarvis kendi sesini komut sanmasın):
+- Takip dinlemesi yalnızca cevap tamamen bitip ses de sustuktan sonra, kısa bir kuyruk süresinden
+  sonra açılır (akan cevapta cümle arası boşluklar "bitti" sayılmaz).
+- Jarvis konuşurken araya girme için uyandırma kelimesi daha emin ve sesin hoparlör yankısından
+  belirgin şekilde yüksek olması gerekir; kullanıcı araya girince cevabın kalanı seslendirilmez.
+- Tanınan cümle Jarvis'in az önce söylediklerinin tekrarıysa yok sayılır."""
 
 from __future__ import annotations
 
@@ -18,6 +25,7 @@ from typing import TYPE_CHECKING, Optional
 
 import numpy as np
 
+from .echo import TAIL_S, EchoGate, is_echo, is_hallucination
 from .stt import SR, STT
 from .tts import TTS, beep, split_sentences, speakable
 from .wake import WakeWord
@@ -50,6 +58,13 @@ class VoiceAssistant:
         self._source = "ui"
         self._sentence_buf = ""
         self._spoken_any = False
+        self._turn_active = False      # bir cevap üretiliyor (henüz son mesaj gelmedi)
+        self._hush_turn = False        # kullanıcı araya girdi: bu cevabın kalanını seslendirme
+        self._follow_from = 0.0        # takip dinlemesi en erken ne zaman açılır
+        self._follow_len = cfg.follow_up_seconds
+        self._recent_rms: collections.deque = collections.deque(maxlen=14)
+        self._heard_in_tail = False
+        self.gate = EchoGate(min_barge=900.0)
         self.tts.on_state = self._on_tts_state
         core.bus.subscribe(self._on_event)
 
@@ -89,13 +104,26 @@ class VoiceAssistant:
 
     def _on_tts_state(self, speaking: bool):
         if speaking:
-            self._set_state("speaking")
-        elif self.state == "speaking":
+            if self.state not in ("listening", "transcribing"):
+                self._set_state("speaking")
+            return
+        if self.state == "speaking":
             self._set_state("idle")
-            self._follow_until = time.time() + self.cfg.follow_up_seconds
+        self._arm_follow()
+
+    def _arm_follow(self, seconds: Optional[float] = None):
+        """Takip dinlemesini (uyandırma kelimesiz) ancak cevap ve ses tamamen bitince aç."""
+        if seconds is not None:
+            self._follow_len = seconds
+        if self._turn_active or self.tts.speaking or self._source != "voice":
+            return
+        now = time.time()
+        self._follow_from = now + TAIL_S
+        self._follow_until = self._follow_from + self._follow_len
+        self._follow_len = self.cfg.follow_up_seconds
 
     def _should_speak(self) -> bool:
-        if self.paused:
+        if self.paused or self._hush_turn or self.state in ("listening", "transcribing"):
             return False
         mode = getattr(self.cfg, "speak_mode", "voice_only")
         if mode == "never" or self.cfg.tts_engine == "none":
@@ -106,10 +134,15 @@ class VoiceAssistant:
 
     async def _on_event(self, ev: dict):
         t = ev.get("type")
+        if ev.get("session") == "live":
+            return  # Canlı Mod kendi sesini kendisi çalar ve dinler
         if t == "user_message" and not ev.get("queued"):
             self._source = ev.get("source", "ui")
             self._sentence_buf = ""
             self._spoken_any = False
+            self._turn_active = True
+            self._hush_turn = False
+            self._follow_until = 0
         elif t == "text_delta" and self._should_speak():
             self._sentence_buf += ev.get("text", "")
             # Kod blokları içindeyken seslendirme yapma
@@ -127,6 +160,9 @@ class VoiceAssistant:
                 self.tts.say(self._sentence_buf)
                 self._spoken_any = True
             self._sentence_buf = ""
+        elif t == "status" and ev.get("state") == "idle" and self._turn_active:
+            self._turn_active = False  # güvenlik: cevap mesajı kaçırıldıysa
+            self._arm_follow()
         elif t == "assistant_message" and ev.get("final"):
             if self._should_speak():
                 if self._sentence_buf.strip():
@@ -134,10 +170,13 @@ class VoiceAssistant:
                 elif not self._spoken_any:
                     self.tts.say(ev.get("text", ""))
             self._sentence_buf = ""
-            self._follow_until = time.time() + self.cfg.follow_up_seconds
+            self._turn_active = False
+            self._arm_follow()  # ses hâlâ çalıyorsa TTS susunca açılır
         elif t == "confirm_request" and self._source == "voice":
             self.tts.say(f"Onay gerekiyor: {ev.get('title', '')}. Onaylıyor musunuz?")
-            self._follow_until = time.time() + 15
+            # onay cevabı beklenir: konuşma biter bitmez (kuyruktan sonra) 15 sn dinle
+            self._turn_active = False
+            self._follow_len = 15
         elif t == "reminder":
             self.tts.say(f"Hatırlatma: {ev.get('text', '')}")
 
@@ -171,7 +210,6 @@ class VoiceAssistant:
                 time.sleep(3)
 
     def _listen_loop(self):
-        floor = 200.0
         while self._running:
             try:
                 frame = self._q.get(timeout=0.5)
@@ -180,32 +218,52 @@ class VoiceAssistant:
             if self.muted or self.paused:
                 continue
             rms = float(np.sqrt(np.mean(frame.astype(np.float32) ** 2)))
-            if self.state != "speaking":
-                floor = 0.97 * floor + 0.03 * min(rms, floor * 3 + 50)
-            triggered = False
+            self._recent_rms.append(rms)
+            playing = self.tts.speaking
+            self.gate.feed(rms, self.tts.level, playing)
+            guarded = playing or self.gate.guarded()
+            floor = self.gate.floor
+            now = time.time()
+            triggered = barge = False
             if self._ptt.is_set():
                 self._ptt.clear()
                 triggered = True
+                barge = playing
             elif self.wake and self.wake.available:
-                if self.wake.detect(frame) is not None:
-                    triggered = True
-                    self.tts.stop()
-            if (not triggered and time.time() < self._follow_until
-                    and self.state not in ("speaking",) and rms > max(floor * 3.2, 450)):
-                triggered = True  # takip sorusu: uyandırma kelimesine gerek yok
-                self._q.put(frame)  # bu çerçeveyi kayda dahil et
+                score = self.wake.detect(frame)
+                if score is not None:
+                    if not guarded:
+                        triggered = True
+                    elif (score >= max(self.cfg.wake_threshold, 0.8)
+                          and max(self._recent_rms) > self.gate.threshold()):
+                        # Jarvis konuşurken: emin bir "Hey Jarvis" ve yankıdan yüksek ses
+                        triggered = barge = True
+                    else:
+                        log.debug("konuşma sırasında zayıf uyandırma yok sayıldı (%.2f)", score)
+            follow = False
+            if (not triggered and self._follow_from <= now < self._follow_until
+                    and not guarded and self.state not in ("speaking",)
+                    and rms > max(floor * 3.2, 450)):
+                triggered = follow = True  # takip sorusu: uyandırma kelimesine gerek yok
             if triggered:
+                if barge or playing:
+                    self._hush_turn = True  # cevabın kalanını seslendirme
+                    self.tts.stop()
+                self._heard_in_tail = guarded
                 self._follow_until = 0
-                self._handle_utterance(floor)
+                self._handle_utterance(floor, first=frame if follow else None)
                 if self.wake:
                     self.wake.reset()
 
-    def _record(self, floor: float) -> np.ndarray:
+    def _record(self, floor: float, first: Optional[np.ndarray] = None) -> np.ndarray:
         threshold = max(floor * 2.6, 380)
         frames: list[np.ndarray] = []
         pre = collections.deque(maxlen=4)
+        if first is not None:
+            pre.append(first)
         started = False
         silence = 0.0
+        voiced = 0.0
         t0 = time.time()
         frame_s = WakeWord.FRAME / SR
         while self._running:
@@ -213,6 +271,10 @@ class VoiceAssistant:
                 f = self._q.get(timeout=1.0)
             except queue.Empty:
                 break
+            if self.tts.speaking:
+                # Kayıt sırasında Jarvis'in sesi çıkarsa (ör. hatırlatma) o parçaları alma
+                self._heard_in_tail = True
+                continue
             rms = float(np.sqrt(np.mean(f.astype(np.float32) ** 2)))
             if not started:
                 pre.append(f)
@@ -223,16 +285,33 @@ class VoiceAssistant:
                     return np.zeros(0, dtype=np.int16)
                 continue
             frames.append(f)
+            if rms >= threshold:
+                voiced += frame_s
             silence = silence + frame_s if rms < threshold else 0.0
             if silence >= self.cfg.silence_seconds or len(frames) * frame_s > 25:
                 break
+        if voiced < 0.24:
+            # yalnızca bir tık/çarpma sesi: konuşma yok (tanıyıcı boşluğa cümle uydurmasın)
+            return np.zeros(0, dtype=np.int16)
         return np.concatenate(frames) if frames else np.zeros(0, dtype=np.int16)
 
-    def _handle_utterance(self, floor: float):
-        # Kuyruktaki eski sesleri at (uyandırma kelimesinin kendisi)
+    def _drain(self):
+        try:
+            while True:
+                self._q.get_nowait()
+        except queue.Empty:
+            pass
+
+    def _handle_utterance(self, floor: float, first: Optional[np.ndarray] = None):
         self._set_state("listening")
-        beep(988, 70)
-        pcm = self._record(floor)
+        if first is None:
+            # Uyandırma/kısayol: "dinliyorum" bip'i çal; bip'in ve uyandırma kelimesinin kendisi
+            # kayda girmesin diye o sıradaki sesleri at.
+            beep(988, 70)
+            time.sleep(0.16)
+            self._drain()
+        # Takip sorusunda bip yok: kullanıcı zaten konuşuyor (bip sözünü bölüp kayda girerdi).
+        pcm = self._record(floor, first)
         if pcm.size == 0:
             self._set_state("idle")
             return
@@ -242,10 +321,22 @@ class VoiceAssistant:
         if not text:
             self._set_state("idle")
             return
+        if is_hallucination(text, getattr(self.stt, "prompt", "")):
+            log.info("Gürültüden uydurulmuş söz yok sayıldı: %s", text)
+            self._set_state("idle")
+            return
+        recent = self.tts.spoken.recent()
+        during = self._heard_in_tail
+        if is_echo(text, recent, during_playback=during):
+            log.info("Kendi sesim yok sayıldı (yankı): %s", text)
+            self._set_state("idle")
+            return
         log.info("Duyulan: %s", text)
         self._emit("voice_transcript", text=text)
         bus = self.core.bus
         if bus.pending_confirms():
+            if YES.search(text) or NO.search(text):
+                self._turn_active = True  # onaydan sonra görev sürer; cümle aralarında dinleme
             if YES.search(text) and not NO.search(text):
                 bus.resolve_confirm(None, True)
                 self.tts.say("Onaylandı.")

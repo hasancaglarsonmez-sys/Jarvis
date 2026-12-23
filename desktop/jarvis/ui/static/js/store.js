@@ -14,7 +14,7 @@ const DEFAULTS = {
   providers: DEFAULT_PROVIDERS,
   pi: { url: "", token: "" },
   voice: { speak: true, lang: "tr-TR", autoSend: true },
-  live: { model: "gemini-live-1", voice: "Charon", camera: false },
+  live: { model: "gemini-live-1", voice: "Charon", camera: false, speechGate: true },
   userName: "",
   homeLocation: "",
   pad: { sens: 1.6, buttons: "space,shift,ctrl,e,r,f,q,tab,esc,1,2,3" },

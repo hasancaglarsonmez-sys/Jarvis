@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ..agent import prompts
 from ..llm.gemini import function_declarations
 from ..llm.types import ToolSpec
+from ..voice.echo import EchoGate, SpokenLog, is_echo, is_hallucination
 
 if TYPE_CHECKING:
     from ..app import JarvisCore
@@ -89,7 +90,7 @@ class Speaker:
     def playing(self) -> bool:
         with self._lock:
             pending = len(self._buf)
-        return pending > 0 or time.time() - self.last_audio < 0.35
+        return pending > 0 or time.time() - self.last_audio < 0.25
 
     def close(self):
         if self._stream is not None:
@@ -162,6 +163,10 @@ class LiveSession:
         self._last_frame_at = 0.0
         self._user_text = ""
         self._bot_text = ""
+        self._user_in_guard = False
+        self._bot_log = SpokenLog()
+        self._gate = EchoGate(min_barge=core.cfg.live.barge_in_level)
+        self._mute_turn = False
         self._tool_tasks: dict[str, asyncio.Task] = {}
         self.speaker: Optional[Speaker] = None
         self.mic: Optional[Mic] = None
@@ -355,8 +360,9 @@ class LiveSession:
             setup["contextWindowCompression"] = {"slidingWindow": {}}
             setup["sessionResumption"] = {"handle": self._handle} if self._handle else {}
             setup["realtimeInputConfig"] = {
-                "automaticActivityDetection": {"silenceDurationMs": int(cfg.silence_ms),
-                                               "prefixPaddingMs": 200},
+                "automaticActivityDetection": {"startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
+                                               "silenceDurationMs": int(cfg.silence_ms),
+                                               "prefixPaddingMs": 300},
                 "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
             }
             if cfg.media_resolution:
@@ -430,17 +436,27 @@ class LiveSession:
     async def _mic_loop(self):
         cfg = self.core.cfg.live
         assert self.mic is not None
+        self._gate = EchoGate(min_barge=cfg.barge_in_level, vad=cfg.speech_gate,
+                              min_speech=cfg.min_speech)
         while True:
             pcm = await self.mic.queue.get()
             if self.core.voice and self.core.voice.muted:
                 continue
-            if cfg.audio_mode == "speaker" and self.speaker and self.speaker.playing:
-                # Hoparlörden çıkan sesi Jarvis'in kendisini duyması engellenir;
-                # kullanıcı yüksek sesle konuşursa araya girebilir.
-                if _rms(pcm) < cfg.barge_in_level:
-                    continue
-            await self._send({"realtimeInput": {"audio": {
-                "data": base64.b64encode(pcm).decode(), "mimeType": f"audio/pcm;rate={IN_RATE}"}}})
+            chunks = [pcm]
+            speaker_mode = cfg.audio_mode == "speaker" and self.speaker
+            if speaker_mode:
+                # Yankı kapısı: Jarvis konuşurken (ve hemen ardından) hoparlörden mikrofona dönen
+                # kendi sesi gönderilmez; kullanıcı yankıdan belirgin yüksek konuşursa araya girer.
+                chunks = self._gate.process(pcm, _rms(pcm), self.speaker.level, self.speaker.playing)
+            elif cfg.speech_gate:
+                chunks = self._gate.process(pcm, _rms(pcm))
+            if not chunks and cfg.speech_gate and not self._gate.guarded() and not (
+                    speaker_mode and self.speaker.playing):
+                # Konuşma kapısı kapalı: ortam gürültüsü yerine sessizlik (hayali cümle duyulmasın)
+                chunks = [bytes(len(pcm))]
+            for c in chunks:
+                await self._send({"realtimeInput": {"audio": {
+                    "data": base64.b64encode(c).decode(), "mimeType": f"audio/pcm;rate={IN_RATE}"}}})
 
     async def _screen_loop(self):
         cfg = self.core.cfg.live
@@ -518,6 +534,8 @@ class LiveSession:
             await self._set_state("listening")
         it = (sc.get("inputTranscription") or {}).get("text")
         if it:
+            if self.speaker and (self.speaker.playing or self._gate.guarded()):
+                self._user_in_guard = True
             self._user_text += it
             await bus.emit("live_transcript", role="user", text=it)
             await self._maybe_voice_confirm(it)
@@ -526,6 +544,8 @@ class LiveSession:
             if self._user_text.strip():
                 await self._flush_user()
             for part in turn.get("parts") or []:
+                if self._mute_turn:
+                    continue  # gürültüden uydurulmuş söze verilen yanıt seslendirilmez
                 inline = part.get("inlineData")
                 if inline and str(inline.get("mimeType", "")).startswith("audio/") and self.speaker:
                     self.speaker.feed(base64.b64decode(inline.get("data", "")))
@@ -535,13 +555,17 @@ class LiveSession:
                     self._bot_text += part["text"]
                     await bus.emit("live_transcript", role="assistant", text=part["text"])
         ot = (sc.get("outputTranscription") or {}).get("text")
-        if ot:
+        if ot and not self._mute_turn:
             self._bot_text += ot
             await bus.emit("live_transcript", role="assistant", text=ot)
         if sc.get("turnComplete"):
             if self._user_text.strip():
                 await self._flush_user()
-            await self._flush_bot()
+            if self._mute_turn:
+                self._mute_turn, self._bot_text = False, ""
+                await self._set_state("listening")
+            else:
+                await self._flush_bot()
             if self.state == "speaking":
                 asyncio.create_task(self._idle_after_audio())
 
@@ -554,6 +578,17 @@ class LiveSession:
     async def _flush_user(self):
         text = re.sub(r"\s+", " ", self._user_text).strip()
         self._user_text = ""
+        guarded, self._user_in_guard = self._user_in_guard, False
+        if text and self.core.cfg.live.audio_mode == "speaker" and is_echo(
+                text, self._bot_log.recent() + [self._bot_text], during_playback=guarded):
+            log.info("Canlı Mod: kendi sesim kullanıcı sözü sanılmadı: %s", text)
+            return
+        if text and is_hallucination(text):
+            log.info("Canlı Mod: gürültüden uydurulmuş söz yok sayıldı: %s", text)
+            self._mute_turn = True
+            if self.speaker:
+                self.speaker.clear()
+            return
         if text:
             self.core.memory.add_message("default", "user", text)
             await self.core.bus.emit("user_message", text=text, source="live", session="live")
@@ -562,6 +597,7 @@ class LiveSession:
         text = re.sub(r"\s+", " ", self._bot_text).strip()
         self._bot_text = ""
         if text:
+            self._bot_log.add(text)
             self.core.memory.add_message("default", "assistant", text)
             await self.core.bus.emit("assistant_message", text=text + (" …" if interrupted else ""),
                                      session="live", final=True, provider="gemini-live",
