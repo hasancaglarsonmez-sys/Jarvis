@@ -54,6 +54,18 @@ export async function geocode(q, { near } = {}) {
   return r ? { lat: +r.lat, lng: +r.lon, label: r.display_name } : null;
 }
 
+/** Koordinat → adres (OpenStreetMap Nominatim). */
+export async function reverseGeocode(c) {
+  const wait = 1100 - (Date.now() - lastGeo);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  lastGeo = Date.now();
+  const u = new URL(NOMINATIM + "/reverse");
+  u.searchParams.set("format", "jsonv2"); u.searchParams.set("zoom", "18"); u.searchParams.set("accept-language", "tr");
+  u.searchParams.set("lat", c.lat); u.searchParams.set("lon", c.lng);
+  const j = await (await fetch(u)).json();
+  return j?.display_name ? { label: j.display_name, address: j.address || {} } : null;
+}
+
 // ------------------------------------------------------------ OpenStreetMap yedeği
 const OSM_TAGS = [
   [/restoran|restaurant|lokanta|yemek|kebap|balık/i, '["amenity"="restaurant"]'],
@@ -182,7 +194,7 @@ export function placesText(res, query) {
 
 // ------------------------------------------------------------ harita penceresi
 let leaflet = null;
-function loadLeaflet() {
+export function loadLeaflet() {
   if (window.L) return Promise.resolve(window.L);
   leaflet ??= new Promise((res, rej) => {
     const base = new URL("./vendor/leaflet/", import.meta.url).href;
@@ -248,7 +260,7 @@ export async function openMap({ title = "HARİTA", center, places = [], source =
         ${p.rating != null ? `<div class="map-stars">${stars(p.rating)} <span>${p.rating}${p.reviews ? ` · ${p.reviews} yorum` : ""}</span></div>` : ""}
         <div class="muted">${esc([p.distance_km != null ? p.distance_km + " km" : "", p.price, p.open_now === true ? "AÇIK" : p.open_now === false ? "KAPALI" : ""].filter(Boolean).join(" · "))}</div>
         ${p.address ? `<div class="muted">${esc(p.address)}</div>` : ""}${p.note ? `<div class="map-note">${esc(p.note)}</div>` : ""}
-        <div class="map-links"><a href="${esc(dirUrl(p, here || center))}" target="_blank" rel="noopener">YOL TARİFİ ↗</a>${p.uri ? `<a href="${esc(p.uri)}" target="_blank" rel="noopener">GOOGLE HARİTALAR ↗</a>` : ""}</div></div></div>`).join("")}</div></div>
+        <div class="map-links"><a href="#" data-nav="${i}">🧭 YOL TARİFİ</a><a href="${esc(dirUrl(p, here || center))}" target="_blank" rel="noopener">GOOGLE ↗</a>${p.uri ? `<a href="${esc(p.uri)}" target="_blank" rel="noopener">GOOGLE HARİTALAR ↗</a>` : ""}</div></div></div>`).join("")}</div></div>
     <div class="map-foot"><span class="muted">${source === "google" ? "Yer bilgileri: Google Haritalar" : source === "osm" ? "Yer bilgileri: © OpenStreetMap katkıcıları (puan yok)" : ""}</span><span class="grow"></span><button class="btn" id="map-close">KAPAT</button></div>
   </div>`;
   (document.getElementById("app") || document.body).appendChild(root);
@@ -266,6 +278,12 @@ export async function openMap({ title = "HARİTA", center, places = [], source =
     .bindPopup(`<b>${esc(p.name)}</b>${p.rating != null ? `<br>★ ${p.rating}${p.reviews ? ` (${p.reviews})` : ""}` : ""}${p.distance_km != null ? `<br>${p.distance_km} km` : ""}`));
   const pts = [...places.map((p) => [p.lat, p.lng]), ...(me ? [[me.lat, me.lng]] : [])];
   if (pts.length > 1) m.fitBounds(pts, { padding: [36, 36], maxZoom: 16 });
+  root.querySelectorAll("[data-nav]").forEach((a) => (a.onclick = (e) => {
+    e.preventDefault();
+    const p = places[+a.dataset.nav];
+    root.remove();
+    import("./nav.js").then((n) => n.openNav({ to: { lat: p.lat, lng: p.lng, label: p.name }, from: here || (center.source ? center : null) }));
+  }));
   root.querySelectorAll(".map-item").forEach((el) => (el.onclick = (e) => {
     if (e.target.closest("a")) return;
     const i = +el.dataset.i; m.setView([places[i].lat, places[i].lng], 16); marks[i].openPopup();

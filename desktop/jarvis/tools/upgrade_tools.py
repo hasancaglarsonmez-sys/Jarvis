@@ -14,8 +14,9 @@ def _up(ctx):
 @tool("""KENDİNİ GELİŞTİR: kullanıcının istediği yeni özelliği (arayüz widget'ı/uzantısı) yazar, testlerini
 çalıştırır ve sonunda kullanıcıya "Kurayım mı?" diye sorar; ONAYSIZ ASLA kurmaz. Örnekler: "arayüze yılbaşı
 ışıkları ekle", "sağ üst köşeye alışkanlık takipçisi koy", "bir pomodoro sayacı ekle". request: isteğin
-ayrıntılı tarifi (konum, görünüm, davranış). slug: kısa İngilizce/Türkçe ad (isteğe bağlı; aynı adla
-yeniden yazılırsa eski sürüm yedeklenip güncellenir). mode: "widget" (varsayılan: arayüze eklenen, korumalı
+ayrıntılı tarifi (konum, görünüm, davranış). slug: kısa İngilizce/Türkçe ad (isteğe bağlı). KURULU bir
+uzantıyı değiştirmek için upgrade_list'teki slug'ını ver: mevcut kod üzerinde güncellenir (veriler korunur,
+sürüm yükselir, eski sürüm yedeklenir). mode: "widget" (varsayılan: arayüze eklenen, korumalı
 çalışan özellik) ya da "source" (Jarvis'in kendi Python kaynak kodunu Claude Code ile değiştirir, tüm testleri
 çalıştırır, onayla birleştirir; yalnızca kullanıcı yeni bir yetenek/araç/davranış istediğinde ve Jarvis
 kaynaktan çalışıyorsa). Arka planda çalışır; bu araç hemen döner.""",

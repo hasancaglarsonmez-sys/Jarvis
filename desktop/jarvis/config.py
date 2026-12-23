@@ -180,6 +180,7 @@ class AgentConfig(BaseModel):
     language: str = "tr"
     user_name: str = ""
     home_location: str = ""     # harita aramaları için yedek konum (adres ya da "enlem,boylam")
+    work_location: str = ""     # "işe yol tarifi" için
     history_turns: int = 16
     fast_intents: bool = True
     keep_screenshots: int = 2

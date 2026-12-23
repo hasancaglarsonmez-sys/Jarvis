@@ -183,6 +183,12 @@ export class WebLive {
     s.onended = () => { this.sources = this.sources.filter((x) => x !== s); if (!this.sources.length && this.state === "speaking") this.setState("listening"); };
     this.emit({ type: "live_level", out: Math.sqrt(sum / n) * 9000 });
   }
+  /** Başka bir kaynaktan (navigasyon sesi) hoparlöre konuşma çıkacak: yankı sayılsın, gönderilmesin. */
+  noteSpeech(text) {
+    const ms = 900 + String(text || "").length * 75;
+    this.gate.lastPlay = Math.max(this.gate.lastPlay, performance.now() + ms);
+    this.botLog.add(text);
+  }
   hush() { for (const s of this.sources) { try { s.stop(); } catch { /* */ } } this.sources = []; this.playAt = 0; this.outLevel = 0; }
 
   // ------------------------------------------------------------- görüntü

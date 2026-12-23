@@ -1,6 +1,12 @@
 """Kendini geliştirme: sesli/yazılı istekle arayüze yeni özellik (uzantı) yazar, test eder,
 "Kurayım mı?" diye sorar ve YALNIZCA onay verilirse kurar.
 
+Akış: plan (kısa tasarım özeti) → kod → doğrulama → gerçek tarayıcıda testler → en çok 4 düzeltme
+turu → canlı önizleme + "Kurayım mı?" → kurulum (eski sürüm yedeklenir). Var olan bir uzantı
+istenirse sıfırdan yazılmaz: mevcut dosyalar üzerinde güncellenir, sürüm yükseltilir. Düzeltme
+gerektiren hatalar "ders" olarak saklanır ve sonraki işlerde tekrarlanmaması istenir (zamanla
+daha az hata). Aynı akış telefonda PC'siz de çalışır (js/upgrade-local.js).
+
 Uzantılar arayüzde korumalı (sandbox) bir iframe içinde, ağ erişimi olmadan çalışır.
 Kod üretimi: Claude Code (kullanıcının hesabıyla, yalnızca dosya yazma araçlarıyla, geçici
 klasörde) varsa o; yoksa Jarvis'in kendi beyni (JSON olarak dosyalar).
@@ -32,6 +38,23 @@ POSITIONS = ("top-left", "top-right", "bottom-left", "bottom-right", "top", "bot
 MAX_FILE = 120_000
 MIN_TESTS = 3
 TEST_TIMEOUT = 45.0
+ROUNDS = 4
+MAX_LESSONS = 12
+
+PLAN = """Bir arayüz uzantısı (widget) yazılacak. İstek: "{request}"
+{current}Kodu YAZMA. Yalnızca kısa bir tasarım planı ver (en çok 12 madde, Türkçe):
+- ne yapacak (özellikler), ekrandaki yeri ve boyutu, düzen/görünüm
+- kalıcı veriler (storage anahtarları), zamanlayıcılar, olaylar
+- uç durumlar (boş veri, yeniden açılış, hızlı tıklama)
+- en az 6 test senaryosu (ne tıklanınca ne görülmeli)"""
+
+EDIT_SPEC = """Jarvis'te KURULU bir uzantıyı GÜNCELLE (sıfırdan yazma). Kullanıcının isteği: "{request}"
+Mevcut dosyalar bu klasörde (manifest.json, widget.js, widget.css, test.js). İsteneni uygula,
+çalışan diğer davranışları ve kullanıcının kayıtlı verilerini (storage anahtarları) KORU.
+manifest.json'da "version" değerini yükselt (ör. 1.0.0 → 1.1.0). test.js'i yeni davranışa göre
+güncelle (en az 6 test; eski testleri yalnızca davranış değiştiyse değiştir).
+Kurallar (değişmedi): klasik script, Jarvis.register({{mount, unmount}}), ağ isteği yok, .jx- önekli CSS,
+Türkçe arayüz, unmount tüm zamanlayıcıları/dinleyicileri temizler."""
 
 SPEC = """Jarvis'in HUD arayüzü için bir UZANTI (widget) yaz. Kullanıcının isteği: "{request}"
 
@@ -58,8 +81,89 @@ Kurallar: arayüz metinleri Türkçe; düğmelerde aria-label; animasyonlar CSS 
 her dosya 60 KB'tan küçük; unmount tüm zamanlayıcıları/dinleyicileri temizlesin."""
 
 FIX = """Testler başarısız oldu. Hataları düzelt (dosyaları güncelle). Testleri zayıflatma; kodu düzelt.
-Başarısız testler:
+Önce hatanın KÖK nedenini bul (seçici yanlış mı, olay bağlanmamış mı, zamanlayıcı mı, mount
+sırası mı), sonra düzelt. Başarısız testler:
 {failures}"""
+
+
+def lessons_file() -> Path:
+    return data_dir() / "upgrade_lessons.json"
+
+
+def load_lessons() -> list[str]:
+    try:
+        v = json.loads(lessons_file().read_text(encoding="utf-8"))
+        return [str(x) for x in v][-MAX_LESSONS:] if isinstance(v, list) else []
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def _lesson_key(s: str) -> str:
+    return re.sub(r"[\d\W_]+", " ", s.lower()).strip()[:60]
+
+
+def add_lessons(items: list[str]) -> list[str]:
+    """Düzeltme gerektiren hataları ders olarak sakla (benzerleri tekrar eklenmez)."""
+    cur = load_lessons()
+    keys = {_lesson_key(x) for x in cur}
+    for it in items:
+        it = re.sub(r"\s+", " ", str(it)).strip()[:160]
+        if it and _lesson_key(it) not in keys:
+            cur.append(it)
+            keys.add(_lesson_key(it))
+    cur = cur[-MAX_LESSONS:]
+    try:
+        lessons_file().write_text(json.dumps(cur, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+    return cur
+
+
+def lessons_block() -> str:
+    ls = load_lessons()
+    if not ls:
+        return ""
+    return ("\n\nDAHA ÖNCEKİ İŞLERDE YAPTIĞIN HATALAR (bunları baştan önle):\n"
+            + "\n".join(f"- {x}" for x in ls))
+
+
+def bump_version(v: str, old: str = "") -> str:
+    """Güncellemede sürüm eskisinden büyük olsun (aynıysa ara sürüm +1)."""
+    def parts(x):
+        p = [int(n) for n in re.findall(r"\d+", str(x or ""))[:3]]
+        return (p + [0, 0, 0])[:3]
+    if not old:
+        return v or "1.0.0"
+    a, b = parts(v), parts(old)
+    if a > b:
+        return ".".join(map(str, a))
+    return f"{b[0]}.{b[1] + 1}.0"
+
+
+def diff_summary(old: dict[str, str], new: dict[str, str]) -> str:
+    import difflib
+    out = []
+    for f in FILES:
+        if old.get(f) == new.get(f):
+            continue
+        if f == "manifest.json":
+            try:
+                x, y = json.loads(old.get(f) or "{}"), json.loads(new.get(f) or "{}")
+                keys = [k for k in dict.fromkeys([*x, *y]) if x.get(k) != y.get(k)]
+                if keys:
+                    out.append(f"manifest.json ({', '.join(keys)})")
+                continue
+            except json.JSONDecodeError:
+                pass
+        a, b = (old.get(f) or "").splitlines(), (new.get(f) or "").splitlines()
+        plus = minus = 0
+        for ln in difflib.unified_diff(a, b, lineterm="", n=0):
+            if ln.startswith("+") and not ln.startswith("+++"):
+                plus += 1
+            elif ln.startswith("-") and not ln.startswith("---"):
+                minus += 1
+        out.append(f"{f} (+{plus}/−{minus})")
+    return ", ".join(out) or "değişiklik yok"
 
 
 SOURCE_SPEC = """Sen Jarvis'in kendi kaynak kodu üzerinde çalışıyorsun (Python masaüstü uygulaması, klasör: {rel}).
@@ -202,11 +306,14 @@ class Job:
     message: str = ""
     started: float = field(default_factory=time.time)
     future: Optional[asyncio.Future] = None
+    base: dict = field(default_factory=dict)      # güncellemede eski dosyalar
+    plan: str = ""
+    fixes: list = field(default_factory=list)     # düzeltme gerektiren sorunlar (ders için)
 
     def public(self) -> dict:
         passed = sum(1 for r in self.results if r.get("ok"))
         return {"id": self.id, "request": self.request, "slug": self.slug, "status": self.status,
-                "mode": self.mode,
+                "mode": self.mode, "update": bool(self.base),
                 "engine": self.engine, "passed": passed, "total": len(self.results),
                 "message": self.message}
 
@@ -238,18 +345,52 @@ class Upgrader:
         folder = data_dir() / "extensions_staging" / f"{slug}-{uuid.uuid4().hex[:6]}"
         folder.mkdir(parents=True, exist_ok=True)
         job = Job(uuid.uuid4().hex[:10], request, slug, folder)
+        installed = ext_root() / slug
+        if installed.is_dir() and not validate(installed)[1]:
+            # var olan uzantı: mevcut dosyaların üzerinde güncelle
+            job.base = read_files(installed)
+            for f, text in job.base.items():
+                (folder / f).write_text(text, encoding="utf-8")
         self.jobs[job.id] = job
         asyncio.get_running_loop().create_task(self._run(job))
         return job
 
+    async def _plan(self, job: Job) -> str:
+        """Kısa tasarım planı (kodlamadan önce düşün). Beyin yoksa/başarısızsa boş."""
+        router = getattr(self.core, "router", None)
+        if router is None:
+            return ""
+        from .llm.types import Message
+        current = ""
+        if job.base:
+            current = ("Bu KURULU bir uzantının güncellemesi. Mevcut widget.js (kısaltılmış):\n"
+                       + job.base.get("widget.js", "")[:6000] + "\n")
+        try:
+            resp = await asyncio.wait_for(router.chat(
+                [Message.user(PLAN.format(request=job.request, current=current))],
+                tier="smart", max_tokens=1500), 90)
+            return (resp.text or "").strip()[:3000]
+        except Exception as e:  # noqa: BLE001
+            log.info("plan çıkarılamadı: %s", e)
+            return ""
+
     async def _run(self, job: Job):
         try:
-            await self._progress(job, "Kod yazılıyor…")
-            await self._generate(job, SPEC.format(request=job.request, slug=job.slug))
-            for round_ in range(3):
+            await self._progress(job, "Plan çıkarılıyor…")
+            job.plan = await self._plan(job)
+            await self._progress(job, "Kod güncelleniyor…" if job.base else "Kod yazılıyor…",
+                                 job.plan.splitlines()[0][:120] if job.plan else "")
+            spec = (EDIT_SPEC.format(request=job.request) if job.base
+                    else SPEC.format(request=job.request, slug=job.slug))
+            if job.plan:
+                spec += "\n\nTASARIM PLANI (buna uy):\n" + job.plan
+            await self._generate(job, spec + lessons_block(), fix=bool(job.base))
+            manifest: dict = {}
+            for round_ in range(ROUNDS):
                 manifest, problems = validate(job.folder)
                 if problems:
-                    if round_ == 2:
+                    job.fixes += problems
+                    if round_ == ROUNDS - 1:
                         raise RuntimeError("; ".join(problems))
                     job.status = "fixing"
                     await self._progress(job, "Dosyalar düzeltiliyor…", "; ".join(problems))
@@ -261,16 +402,34 @@ class Upgrader:
                 failed = [r for r in job.results if not r.get("ok")]
                 if not failed:
                     break
-                if round_ == 2:
+                job.fixes += [f"{r['name']}: {r.get('error', '')}" for r in failed[:4]]
+                if round_ == ROUNDS - 1:
                     raise RuntimeError(f"{len(failed)} test hâlâ başarısız: "
                                        + "; ".join(f"{r['name']}: {r.get('error', '')}"
                                                    for r in failed[:3]))
                 job.status = "fixing"
-                await self._progress(job, f"{len(failed)} test başarısız, düzeltiliyor…")
+                await self._progress(job, f"{len(failed)} test başarısız, düzeltiliyor…",
+                                     f"tur {round_ + 2}/{ROUNDS}")
                 await self._generate(job, FIX.format(failures="\n".join(
                     f"- {r['name']}: {r.get('error', '')}" for r in failed)), fix=True)
+            if job.fixes:
+                add_lessons(job.fixes)
+            if job.base:
+                old_v = json.loads(job.base.get("manifest.json", "{}") or "{}").get("version", "1.0.0")
+                manifest["version"] = bump_version(manifest.get("version", ""), old_v)
+                mpath = job.folder / "manifest.json"
+                text = mpath.read_text(encoding="utf-8")
+                new = re.sub(r'("version"\s*:\s*)"[^"]*"', lambda m: f'{m.group(1)}"{manifest["version"]}"',
+                             text, count=1)
+                if new == text and f'"{manifest["version"]}"' not in text:
+                    raw = json.loads(text)
+                    raw["version"] = manifest["version"]
+                    new = json.dumps(raw, ensure_ascii=False, indent=2)
+                mpath.write_text(new, encoding="utf-8")
             await self._ask_and_install(job, manifest)
         except Exception as e:  # noqa: BLE001
+            if job.fixes:
+                add_lessons(job.fixes)
             job.status = "failed"
             await self._progress(job, f"Başarısız: {str(e)[:300]}")
             await self.bus.emit("assistant_message", session="upgrade", final=True,
@@ -281,12 +440,23 @@ class Upgrader:
         job.status = "waiting"
         n = len(job.results)
         title = manifest.get("title", job.slug)
-        summary = f"{title} hazır: {n} testin {n}'i geçti. Kurayım mı?"
-        await self._progress(job, summary)
+        files = read_files(job.folder)
+        if job.base:
+            old_v = json.loads(job.base.get("manifest.json", "{}") or "{}").get("version", "")
+            change = f"güncelleme v{old_v} → v{manifest.get('version')}: {diff_summary(job.base, files)}"
+            summary = f"{title} güncellemesi hazır: {n} testin {n}'i geçti. Kurayım mı?"
+        else:
+            change = ""
+            summary = f"{title} hazır: {n} testin {n}'i geçti. Kurayım mı?"
+        await self._progress(job, summary, change)
+        # Kurmadan önce canlı önizleme (arayüz sohbet kartında korumalı çerçevede gösterir)
+        await self.bus.emit("upgrade_preview", id=job.id, slug=job.slug, manifest=manifest,
+                            files=files, change=change, passed=n)
         await self.bus.emit("assistant_message", session="upgrade", final=True, text=summary)
         ok = await self.bus.request_confirm(f"Kurayım mı? — {title}",
                                             f"{manifest.get('description', '')}\n"
-                                            f"{n}/{n} test geçti · motor: {job.engine}",
+                                            f"{n}/{n} test geçti · motor: {job.engine}"
+                                            + (f"\n{change}" if change else ""),
                                             timeout=600)
         if not ok:
             job.status = "rejected"
@@ -300,7 +470,8 @@ class Upgrader:
         await self._progress(job, "Kuruldu")
         await self.bus.emit("extensions_changed")
         await self.bus.emit("assistant_message", session="upgrade", final=True,
-                            text=f"{title} kuruldu efendim.")
+                            text=f"{title} {'güncellendi' if job.base else 'kuruldu'} efendim."
+                                 + (" Beğenmezseniz 'eski sürüme dön' demeniz yeterli." if job.base else ""))
 
     # ------------------------------------------------- kaynak kodu modu
     async def _run_source(self, job: Job):
@@ -532,7 +703,8 @@ class Upgrader:
         if fix:
             current = "\n\nŞU ANKİ DOSYALAR:\n" + json.dumps(read_files(job.folder),
                                                             ensure_ascii=False)[:60000]
-        sys_msg = ("Sen deneyimli bir ön yüz geliştiricisisin. Yanıtın YALNIZCA tek bir JSON nesnesi: "
+        sys_msg = ("Sen deneyimli bir ön yüz geliştiricisisin. Önce isteği ve planı dikkatle düşün, "
+                   "sonra çalışan, test edilmiş kod yaz. Yanıtın YALNIZCA tek bir JSON nesnesi: "
                    '{"manifest.json": {...}, "widget.js": "...", "widget.css": "...", "test.js": "..."}')
         resp = await self.core.router.chat([Message.system(sys_msg), Message.user(prompt + current)],
                                            tier="smart", max_tokens=16000)

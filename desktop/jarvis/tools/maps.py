@@ -2,7 +2,10 @@
 
 Konum: arayüzden (PC penceresi ya da telefonun GPS'i) → ayarlardaki ev konumu → IP'den yaklaşık.
 Arama: Gemini + Google Haritalar temellendirmesi (puan, yorum, adres) → yoksa OpenStreetMap (Overpass).
-Sonuç arayüzde harita penceresinde gösterilir (map_show olayı)."""
+Sonuç arayüzde harita penceresinde gösterilir (map_show olayı).
+Yol tarifi/navigasyon: OSRM (anahtarsız; FOSSGIS araç/yürüyüş/bisiklet, yedek project-osrm),
+Türkçe adım adım tarif; arayüzde navigasyon penceresi (nav_show olayı, js/nav.js). Tarif kuralları
+js/nav-core.js ile aynıdır."""
 
 from __future__ import annotations
 
@@ -18,7 +21,7 @@ import httpx
 from .registry import ToolResult, tool
 
 CAT = "web"
-UA = "Jarvis-Assistant/1.3 (desktop)"
+UA = "Jarvis-Assistant/1.4 (desktop)"
 GEMINI = "https://generativelanguage.googleapis.com/v1beta"
 MAPS_MODELS = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-pro-latest", "gemini-2.5-pro",
                "gemini-flash-lite-latest", "gemini-2.5-flash-lite"]
@@ -341,3 +344,296 @@ async def show_map(place: str = "", zoom: int = 15, ctx=None) -> ToolResult:
                 here=None if place else c)
     return ToolResult(text=f'{c.get("label") or place} haritada gösterildi '
                            f'({c["lat"]:.5f}, {c["lng"]:.5f}).')
+
+
+# ------------------------------------------------------------------ yol tarifi / navigasyon
+MODES = {
+    "driving": {"label": "araç", "fossgis": "car", "gmaps": "driving"},
+    "walking": {"label": "yürüyüş", "fossgis": "foot", "gmaps": "walking"},
+    "cycling": {"label": "bisiklet", "fossgis": "bike", "gmaps": "bicycling"},
+    "transit": {"label": "toplu taşıma", "fossgis": "", "gmaps": "transit"},
+}
+
+
+def norm_mode(m: str) -> str:
+    s = str(m or "").lower()
+    if re.search(r"yür|yaya|walk|foot", s):
+        return "walking"
+    if re.search(r"bisik|bike|cycl", s):
+        return "cycling"
+    if re.search(r"toplu|otobüs|metro|tren|transit|bus", s):
+        return "transit"
+    return "driving"
+
+
+def route_urls(a: dict, b: dict, mode: str = "driving") -> list[str]:
+    ll = f"{a['lng']:.6f},{a['lat']:.6f};{b['lng']:.6f},{b['lat']:.6f}"
+    q = "?overview=full&geometries=geojson&steps=true&alternatives=true"
+    m = MODES.get(mode, MODES["driving"])
+    urls = []
+    if m["fossgis"]:
+        urls.append(f"https://routing.openstreetmap.de/routed-{m['fossgis']}/route/v1/driving/{ll}{q}")
+    if mode == "driving":
+        urls.append(f"https://router.project-osrm.org/route/v1/driving/{ll}{q}")
+    return urls
+
+
+def gmaps_link(a: dict | None, b: dict, mode: str = "driving") -> str:
+    o = f"&origin={a['lat']},{a['lng']}" if a else ""
+    return (f"https://www.google.com/maps/dir/?api=1{o}&destination={b['lat']},{b['lng']}"
+            f"&travelmode={MODES.get(mode, MODES['driving'])['gmaps']}")
+
+
+_SIDE = {"left": "sol", "right": "sağ", "slight left": "sol", "slight right": "sağ",
+         "sharp left": "sol", "sharp right": "sağ"}
+_TURN = {"uturn": "U dönüşü yapın", "sharp right": "Keskin sağa dönün", "right": "Sağa dönün",
+         "slight right": "Hafif sağa dönün", "straight": "Düz devam edin",
+         "slight left": "Hafif sola dönün", "left": "Sola dönün", "sharp left": "Keskin sola dönün"}
+_CONT = {"uturn": "U dönüşü yapın", "sharp right": "Sağa doğru devam edin",
+         "right": "Sağa doğru devam edin", "slight right": "Hafif sağdan devam edin",
+         "straight": "Düz devam edin", "slight left": "Hafif soldan devam edin",
+         "left": "Sola doğru devam edin", "sharp left": "Sola doğru devam edin"}
+_COMPASS = ["kuzey", "kuzeydoğu", "doğu", "güneydoğu", "güney", "güneybatı", "batı", "kuzeybatı"]
+
+
+def compass(deg) -> str:
+    return _COMPASS[round(((float(deg or 0) % 360) + 360) % 360 / 45) % 8]
+
+
+def _road(st: dict) -> str:
+    name, ref = (st.get("name") or "").strip(), (st.get("ref") or "").strip()
+    if name and ref and ref not in name:
+        return f"{name} ({ref})"
+    return name or ref
+
+
+def step_text(st: dict) -> str:
+    """OSRM adımı → Türkçe talimat (js/nav-core.js stepText ile aynı)."""
+    typ, mod, road = st.get("type"), st.get("modifier") or "straight", _road(st)
+
+    def with_road(t: str) -> str:
+        return f"{t} · {road}" if road else t
+
+    side = _SIDE.get(mod)
+    if typ == "depart":
+        c = compass(st.get("bearing_after"))
+        return f"{road} üzerinde {c} yönünde ilerleyin" if road else f"{c.capitalize()} yönünde ilerleyin"
+    if typ == "arrive":
+        return ("Varış noktanız solunuzda" if "left" in mod else
+                "Varış noktanız sağınızda" if "right" in mod else "Varış noktanıza ulaştınız")
+    if typ == "turn":
+        return with_road(_TURN.get(mod, "Dönün"))
+    if typ == "end of road":
+        if "left" in mod or "right" in mod:
+            return with_road(f"Yolun sonunda {'sola' if 'left' in mod else 'sağa'} dönün")
+        return with_road("Yolun sonunda düz devam edin")
+    if typ == "fork":
+        return with_road(f"Yol ayrımında {side + 'dan' if side else 'düz'} gidin")
+    if typ == "merge":
+        return with_road(f"{'Soldan' if side == 'sol' else 'Sağdan'} ana yola katılın" if side else "Ana yola katılın")
+    if typ == "on ramp":
+        return with_road(f"{'Soldaki' if side == 'sol' else 'Sağdaki'} bağlantı yoluna girin" if side else "Bağlantı yoluna girin")
+    if typ == "off ramp":
+        dest = (f"{st['exits']} numaralı " if st.get("exits") else "") + "çıkışı"
+        t = (f"{'Soldaki' if side == 'sol' else 'Sağdaki'} {dest} kullanın" if side
+             else f"{dest[0].upper() + dest[1:]} kullanın")
+        return f"{t} · {st['destinations']}" if st.get("destinations") else with_road(t)
+    if typ in ("roundabout", "rotary"):
+        where = f"{st['rotary_name']} kavşağında" if st.get("rotary_name") else "Döner kavşakta"
+        return with_road(f"{where} {st['exit']}. çıkıştan çıkın" if st.get("exit") else f"{where} devam edin")
+    if typ == "roundabout turn":
+        return with_road(f"Kavşakta {_TURN.get(mod, 'Devam edin').lower()}")
+    if typ in ("exit roundabout", "exit rotary"):
+        return with_road("Döner kavşaktan çıkın")
+    if typ == "new name":
+        return with_road("Düz devam edin")
+    return with_road(_CONT.get(mod, "Devam edin"))
+
+
+def fmt_dist(m: float) -> str:
+    m = max(0.0, float(m or 0))
+    if m < 1000:
+        return f"{round(m / 10) * 10 if m < 100 else round(m / 50) * 50} m"
+    return f"{m / 1000:.{1 if m < 10000 else 0}f} km".replace(".", ",")
+
+
+def fmt_dur(s: float) -> str:
+    mins = max(1, round((s or 0) / 60))
+    if mins < 60:
+        return f"{mins} dk"
+    h, r = divmod(mins, 60)
+    if h >= 24:
+        return f"{h // 24} gün {h % 24} sa"
+    return f"{h} sa {r} dk" if r else f"{h} sa"
+
+
+def parse_osrm(j: dict, mode: str = "driving") -> list[dict]:
+    if not isinstance(j, dict) or j.get("code") != "Ok" or not j.get("routes"):
+        code = (j or {}).get("code") if isinstance(j, dict) else None
+        raise RuntimeError("Bu iki nokta arasında rota bulunamadı." if code == "NoRoute"
+                           else (j or {}).get("message") or "Rota hesaplanamadı.")
+    out = []
+    for r in j["routes"]:
+        steps = []
+        for leg in r.get("legs") or []:
+            for s in leg.get("steps") or []:
+                man = s.get("maneuver") or {}
+                st = {"type": man.get("type"), "modifier": man.get("modifier"), "exit": man.get("exit"),
+                      "bearing_after": man.get("bearing_after"), "name": s.get("name") or "",
+                      "ref": s.get("ref") or "", "destinations": s.get("destinations") or "",
+                      "exits": s.get("exits") or "", "rotary_name": s.get("rotary_name") or "",
+                      "distance": float(s.get("distance") or 0), "duration": float(s.get("duration") or 0)}
+                st["text"] = step_text(st)
+                steps.append(st)
+        steps = [s for i, s in enumerate(steps)
+                 if s["type"] in ("arrive", "depart") or s["distance"] > 0 or i == len(steps) - 1]
+        out.append({"mode": mode, "distance": float(r.get("distance") or 0),
+                    "duration": float(r.get("duration") or 0), "steps": steps,
+                    "summary": ", ".join(l.get("summary") for l in r.get("legs") or [] if l.get("summary"))})
+    return out
+
+
+def get_routes(a: dict, b: dict, mode: str = "driving") -> list[dict]:
+    if mode == "transit":
+        raise RuntimeError("Toplu taşıma rotası için Google Haritalar bağlantısı kullanılır.")
+    last: Exception | None = None
+    for u in route_urls(a, b, mode):
+        try:
+            r = httpx.get(u, headers={"User-Agent": UA}, timeout=20)
+            if r.status_code >= 500:
+                raise RuntimeError(f"Rota sunucusu {r.status_code}")
+            return parse_osrm(r.json(), mode)
+        except (httpx.HTTPError, RuntimeError, ValueError) as e:
+            last = e
+            if isinstance(e, RuntimeError) and "bulunamadı" in str(e):
+                raise
+    raise RuntimeError(f"Rota hesaplanamadı: {last}")
+
+
+def route_summary(route: dict, to_label: str = "", straight_m: float | None = None,
+                  max_steps: int = 8) -> str:
+    m = MODES.get(route["mode"], MODES["driving"])
+    via = f", {route['summary']} üzerinden" if route.get("summary") else ""
+    lines = [f"{to_label + ': ' if to_label else ''}{fmt_dist(route['distance'])}, yaklaşık "
+             f"{fmt_dur(route['duration'])} ({m['label']}{via})."]
+    if straight_m is not None:
+        lines.append(f"Kuş uçuşu {fmt_dist(straight_m)}.")
+    lines.append("Tarif:")
+    for i, s in enumerate(route["steps"][:max_steps]):
+        d = f" — {fmt_dist(s['distance'])}" if s["distance"] and s["type"] != "arrive" else ""
+        lines.append(f"{i + 1}. {s['text']}{d}")
+    if len(route["steps"]) > max_steps:
+        lines.append(f"… {len(route['steps']) - max_steps} adım daha (tamamı ekranda).")
+    return "\n".join(lines)
+
+
+def reverse_geocode(c: dict) -> str:
+    wait = 1.1 - (time.time() - _last_geo[0])
+    if wait > 0:
+        time.sleep(wait)
+    _last_geo[0] = time.time()
+    r = httpx.get("https://nominatim.openstreetmap.org/reverse",
+                  params={"format": "jsonv2", "zoom": "18", "accept-language": "tr",
+                          "lat": c["lat"], "lon": c["lng"]},
+                  headers={"User-Agent": UA}, timeout=15)
+    r.raise_for_status()
+    return (r.json() or {}).get("display_name", "")
+
+
+_HOME = re.compile(r"^(ev|eve|evim|evime|home)$")
+_WORK = re.compile(r"^(iş|işe|işim|işime|ofis|ofise|work)$")
+
+
+async def resolve_place(q: str, ctx, near: dict | None = None) -> dict:
+    """'eve' / 'işe' / 'enlem,boylam' / adres → {lat, lng, label}."""
+    cfg = getattr(ctx, "cfg", None)
+    agent_cfg = getattr(cfg, "agent", None)
+    s = str(q or "").strip()
+    low = s.replace("İ", "i").replace("I", "ı").lower()
+    saved_label = ""
+    if _HOME.match(low) or _WORK.match(low):
+        is_home = bool(_HOME.match(low))
+        saved = getattr(agent_cfg, "home_location" if is_home else "work_location", "") or ""
+        if not saved:
+            raise RuntimeError(("Ev" if is_home else "İş") + " adresi kayıtlı değil; kullanıcıdan adresi iste "
+                               f"(Ayarlar → {'Ev' if is_home else 'İş'} konumu).")
+        s, saved_label = saved, ("Ev" if is_home else "İş")
+    g = await asyncio.to_thread(geocode, s, near)
+    if not g:
+        raise RuntimeError(f'"{q}" bulunamadı; daha açık bir adres/yer adı dene.')
+    label = saved_label or ", ".join(x.strip() for x in str(g.get("label") or q).split(",")[:2])
+    return {"lat": g["lat"], "lng": g["lng"], "label": label}
+
+
+async def _nav_show(ctx, **ev) -> None:
+    bus = getattr(ctx, "bus", None)
+    if bus is not None:
+        prefer = "remote" if getattr(ctx, "source", "") == "ios" else "host"
+        await bus.emit("nav_show", prefer=prefer, **ev)
+
+
+@tool("""Yol tarifi ve mesafe/süre (Google Haritalar gibi): "İstanbul'a kaç km", "Kadıköy'e nasıl
+giderim", "eve ne kadar sürer", "yürüyerek kaç dakika". Konumu kendisi alır (kullanıcıya konum SORMA).
+destination: yer adı, adres, "enlem,boylam", "eve" ya da "işe". mode: driving (varsayılan) | walking |
+cycling | transit. Mesafe, süre, kuş uçuşu ve Türkçe adım adım tarif döndürür; rotayı navigasyon
+penceresinde gösterir.""", category=CAT, thread="loop")
+async def get_directions(destination: str, origin: str = "", mode: str = "driving", show: bool = True,
+                         ctx=None) -> ToolResult:
+    mode = norm_mode(mode)
+    try:
+        frm = await resolve_place(origin, ctx) if origin else await locate(ctx)
+        to = await resolve_place(destination, ctx, near=frm)
+        straight = haversine(frm, to) * 1000
+        if show:
+            await _nav_show(ctx, to=to, **{"from": frm}, mode=mode)
+        if mode == "transit":
+            return ToolResult(text=f"{to['label']}: kuş uçuşu {fmt_dist(straight)}. Toplu taşıma rotası "
+                                   f"(hat/saat) için Google Haritalar: {gmaps_link(frm, to, 'transit')}")
+        routes = await asyncio.to_thread(get_routes, frm, to, mode)
+    except (RuntimeError, httpx.HTTPError) as e:
+        return ToolResult.error(f"Yol tarifi alınamadı: {e}")
+    best, alts = routes[0], routes[1:]
+    text = route_summary(best, to["label"], straight)
+    if alts:
+        text += "\nAlternatif: " + "; ".join(f"{fmt_dist(r['distance'])} / {fmt_dur(r['duration'])}"
+                                             for r in alts)
+    if frm.get("source") == "ip":
+        text += "\n(Not: konum IP'den yaklaşık alındı; kesin değil.)"
+    if show:
+        text += "\nRota navigasyon penceresinde gösterildi; kullanıcı BAŞLAT'a basabilir."
+    return ToolResult(text=text, data={"distance_m": best["distance"], "duration_s": best["duration"],
+                                       "mode": mode, "to": to})
+
+
+@tool("""Adım adım sesli NAVİGASYONU başlatır ("beni Galata Kulesi'ne götür", "eve navigasyon başlat",
+"yürüyerek en yakın eczaneye götür" → önce find_places, sonra enlem,boylamla bu araç). Telefondan
+istendiyse telefonda açılır (GPS ile canlı takip, sesli yönlendirme, rotadan çıkınca yeniden hesaplar).""",
+      category=CAT, thread="loop")
+async def start_navigation(destination: str, mode: str = "driving", ctx=None) -> ToolResult:
+    mode = norm_mode(mode)
+    try:
+        try:
+            frm = await locate(ctx)
+        except RuntimeError:
+            frm = None
+        to = await resolve_place(destination, ctx, near=frm)
+    except (RuntimeError, httpx.HTTPError) as e:
+        return ToolResult.error(f"Navigasyon başlatılamadı: {e}")
+    await _nav_show(ctx, to=to, **{"from": frm}, mode=mode, start=True)
+    where = "telefonda" if getattr(ctx, "source", "") == "ios" else "ekranda"
+    return ToolResult(text=f"{to['label']} için navigasyon {where} başlatıldı"
+                           f"{' (toplu taşıma: Google Haritalar açılır)' if mode == 'transit' else '; sesli yönlendirme açık'}.")
+
+
+@tool("""Kullanıcının şu anki konumunu adresiyle söyler ("neredeyim", "hangi sokaktayım").""",
+      category=CAT, thread="loop")
+async def where_am_i(ctx=None) -> ToolResult:
+    try:
+        c = await locate(ctx)
+        label = await asyncio.to_thread(reverse_geocode, c)
+    except (RuntimeError, httpx.HTTPError) as e:
+        return ToolResult.error(str(e))
+    await _show(ctx, title="KONUMUNUZ", center={**c, "label": label or c.get("label", "")}, places=[],
+                zoom=16, here=c)
+    extra = ", IP'den yaklaşık" if c.get("source") == "ip" else ""
+    return ToolResult(text=f"{label or c.get('label', '')} ({c['lat']:.5f}, {c['lng']:.5f}{extra}).")

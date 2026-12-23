@@ -84,6 +84,8 @@ async def test_upgrade_failing_tests_never_asks(home):
     assert job.status == "failed"
     assert not any(e["type"] == "confirm_request" for e in events)
     assert list_installed() == []
+    from jarvis.upgrade import load_lessons
+    assert any("seri: 1 ≠ 0" in x for x in load_lessons())   # başarısızlık ders olarak saklanır
 
 
 async def test_upgrade_without_ui_fails_clearly(home):
@@ -173,3 +175,73 @@ async def test_source_upgrade_failing_tests_not_offered(home, monkeypatch):
     assert job.status == "failed"
     assert not any(e["type"] == "confirm_request" for e in events)
     assert "def mul" not in (top / "desktop" / "calc.py").read_text()
+
+
+async def test_update_existing_keeps_files_bumps_version_previews_and_learns(home):
+    """Kurulu uzantı aynı slug ile istenirse: mevcut dosyalar üzerinde güncellenir, plan çıkarılır,
+    sürüm yükselir, kurmadan önce önizleme gönderilir, düzeltme gerektiren hata ders olarak saklanır."""
+    import json as _json
+    from jarvis import upgrade as up
+    core = FakeCore()
+    core.bus.bind_loop(asyncio.get_running_loop())
+    prompts = []
+
+    class Router:
+        async def chat(self, msgs, **kw):
+            prompts.append(msgs[-1].content if hasattr(msgs[-1], "content") else str(msgs[-1]))
+            return type("R", (), {"text": "- sayaç büyüsün\n- 6 test"})()
+    core.router = Router()
+    upg = Upgrader(core)
+    upg.clients = 1
+    target = up.ext_root() / "habit"
+    shutil.copytree(FIX, target)
+    seen_base = {}
+    gen_prompts = []
+
+    async def fake_gen(job, prompt, fix=False):
+        gen_prompts.append(prompt)
+        if not seen_base:
+            seen_base.update(up.read_files(job.folder))
+        js = (job.folder / "widget.js").read_text(encoding="utf-8")
+        (job.folder / "widget.js").write_text(js + "\n// büyük sayaç\n", encoding="utf-8")
+    upg._generate = fake_gen
+    calls = {"n": 0}
+    events = []
+
+    async def on(ev):
+        events.append(ev)
+        if ev["type"] == "upgrade_test_request":
+            calls["n"] += 1
+            res = [{"name": "sayaç", "ok": calls["n"] > 1, "error": "öğe bulunamadı: .jx-big"}]
+            upg.submit_results(ev["id"], res + [{"name": f"t{i}", "ok": True} for i in range(5)])
+        if ev["type"] == "confirm_request":
+            assert "güncelleme v1.0.0 → v1.1.0: manifest.json (version), widget.js (+" in ev["detail"], ev["detail"]
+            core.bus.resolve_confirm(ev["id"], True)
+    core.bus.subscribe(on)
+    job = upg.start("alışkanlık takipçisindeki sayacı büyüt", "habit")
+    for _ in range(300):
+        await asyncio.sleep(0.01)
+        if job.status in ("installed", "rejected", "failed"):
+            break
+    assert job.status == "installed", job.message
+    assert seen_base["widget.js"] == (FIX / "widget.js").read_text(encoding="utf-8")   # mevcut kod üzerinde
+    assert "GÜNCELLE" in gen_prompts[0] and "TASARIM PLANI" in gen_prompts[0] and "sayaç büyüsün" in gen_prompts[0]
+    assert "KURULU bir uzantının güncellemesi" in prompts[0]
+    prev = [e for e in events if e["type"] == "upgrade_preview"]
+    assert prev and prev[0]["files"]["widget.js"].endswith("// büyük sayaç\n")
+    old_v = _json.loads((FIX / "manifest.json").read_text(encoding="utf-8"))["version"]
+    new_v = _json.loads((target / "manifest.json").read_text(encoding="utf-8"))["version"]
+    assert up.bump_version(new_v, old_v) == new_v and new_v != old_v
+    assert any("güncellendi" in e.get("text", "") for e in events if e["type"] == "assistant_message")
+    assert any(".jx-big" in x for x in up.load_lessons())
+    assert "DAHA ÖNCEKİ İŞLERDE" in up.lessons_block()
+    assert upg.rollback("habit") and "// büyük sayaç" not in (target / "widget.js").read_text(encoding="utf-8")
+
+
+def test_lessons_dedupe_and_version_bump(home):
+    from jarvis import upgrade as up
+    up.add_lessons(["widget.js Jarvis.register çağırmıyor", "seri: 1 ≠ 0"])
+    up.add_lessons(["widget.js Jarvis.register çağırmıyor", "seri: 2 ≠ 0"])
+    assert len(up.load_lessons()) == 2
+    assert up.bump_version("1.0.0", "1.0.0") == "1.1.0" and up.bump_version("2.0.0", "1.3.0") == "2.0.0"
+    assert up.bump_version("", "1.2.5") == "1.3.0"

@@ -1,6 +1,8 @@
 // Uzantılar (Jarvis'in kendine eklediği özellikler): korumalı iframe'de, ağ erişimi olmadan çalışır.
 // Aynı ortam testleri de çalıştırır: "Kurayım mı?" sorusundan önce gerçek tarayıcıda denenir.
 
+import { localExtensions } from "./upgrade-local.js";
+
 const THEME = { cy: "#5ad8ff", ice: "#e8f9ff", panel: "rgba(4,18,31,.82)", gold: "#ffc35a", ok: "#57ffb0", red: "#ff4a3d", mono: "ui-monospace, Consolas, monospace" };
 const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'";
 const safe = (code) => String(code || "").replace(/<\/(script|style)/gi, "<\\/$1");
@@ -105,6 +107,19 @@ function frame(manifest, doc, hidden = false) {
   return f;
 }
 
+/** Kurmadan önce sohbet kartında canlı önizleme (korumalı çerçeve, ağ yok, geçici veri). */
+export function previewFrame(manifest, files) {
+  const f = document.createElement("iframe");
+  f.setAttribute("sandbox", "allow-scripts allow-forms");
+  f.setAttribute("title", "önizleme: " + (manifest.title || manifest.slug || "uzantı"));
+  f.className = "jx-preview";
+  const w = manifest.width === "100%" || manifest.position === "fullscreen" ? "100%" : Math.min(Number(manifest.width) || 320, 520) + "px";
+  const h = manifest.height === "100%" || manifest.position === "fullscreen" ? 240 : Math.min(Number(manifest.height) || 240, 420);
+  Object.assign(f.style, { width: w, maxWidth: "100%", height: h + "px", border: "1px solid rgba(90,216,255,.35)", background: "rgba(2,10,18,.85)", display: "block" });
+  f.srcdoc = buildDoc(files, { storage: {} });
+  return f;
+}
+
 export class ExtensionHost {
   constructor({ app, notify }) {
     this.app = app; this.notify = notify || (() => {});
@@ -132,8 +147,12 @@ export class ExtensionHost {
   }
 
   async reload() {
+    // PC'nin uzantıları (bağlıysa) + bu cihazda PC'siz yapılanlar (aynı ad varsa PC'ninki)
     let list = [];
-    try { list = (await this.app.api("/api/extensions")).extensions || []; } catch { return; }
+    if (this.app.pcConnected?.() || this.app.mode === "host") {
+      try { list = (await this.app.api("/api/extensions")).extensions || []; } catch { /* PC yok */ }
+    }
+    for (const l of localExtensions()) if (!list.some((x) => x.slug === l.slug)) list.push(l);
     const want = new Set(list.filter((x) => x.enabled).map((x) => x.slug));
     for (const [slug, f] of this.frames) if (!want.has(slug)) { f.remove(); this.frames.delete(slug); this.unmount?.(slug); }
     for (const ext of list) {

@@ -17,6 +17,7 @@ const DEFAULTS = {
   live: { model: "gemini-live-1", voice: "Charon", camera: false, speechGate: true },
   userName: "",
   homeLocation: "",
+  workLocation: "",
   pad: { sens: 1.6, buttons: "space,shift,ctrl,e,r,f,q,tab,esc,1,2,3" },
 };
 

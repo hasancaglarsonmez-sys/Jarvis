@@ -9,6 +9,7 @@ import { WebLive } from "./live-web.js";
 import { initUI, deviceName, localProjects } from "./ui.js";
 import { parsePairLink, installGuide, isIOS, isStandalone } from "./phone.js";
 import { GeminiProvider } from "./llm.js";
+import { configureLocalUpgrader } from "./upgrade-local.js";
 
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 const YES = /\b(evet|onaylıyorum|onayla|tamam|olur|yap|devam|yes|okay)\b/i;
@@ -27,7 +28,7 @@ async function probeSameOrigin() {
   } catch { return null; }
 }
 
-export const UI_VERSION = "1.3.0";
+export const UI_VERSION = "1.4.0";
 
 async function start() {
   backgroundFx(document.getElementById("fx"));
@@ -124,6 +125,8 @@ async function start() {
       settings.voice.speak = v; saveSettings(settings); if (!v) voice.cancelSpeech();
     },
     say(t) { if (st.mode !== "host" && speakOn()) voice.say(t); },
+    /** Navigasyon sesli yönlendirmesi (kendi sessiz düğmesi var; Canlı Mod bunu kullanıcı sözü sanmaz). */
+    navSpeak(t) { st.live?.noteSpeech?.(t); voice.say(t); },
     canScreen: () => !!st.pc?.connected,
     screen(on) {
       if (!st.pc) return;
@@ -238,7 +241,7 @@ async function start() {
       }
       return;
     }
-    if (st.active === st.local || ev.type === "confirm_request" || ev.type === "confirm_timeout") ui.handle(ev);
+    if (st.active === st.local || ev.type === "confirm_request" || ev.type === "confirm_timeout" || /^upgrade_|^extensions_changed$/.test(ev.type) || (ev.type === "assistant_message" && ev.session === "upgrade")) ui.handle(ev);
   }
   async function onLiveState(ev) {
     try {
@@ -355,6 +358,13 @@ Tarih/saat: ${new Date().toLocaleString("tr-TR")}${facts ? "\nHatırladıkların
     document.getElementById("hints").textContent = "🎙 BAS-KONUŞ · CANLI = SÜREKLİ SESLİ SOHBET" + (settings.pc.token ? " + PC EKRANI" : "");
     st.local = new LocalBackend(settings);
     st.local.on((ev) => route(ev, "local"));
+    // PC'siz kendini geliştirme: bu cihazın beyniyle yazar, burada test eder, onayla kurar
+    configureLocalUpgrader({
+      chat: (msgs, opts) => st.local.router.chat(msgs, opts),
+      emit: (ev) => st.local.emit(ev),
+      confirm: (title, detail) => st.local.requestConfirm(title, detail),
+      runTests: (x) => ui.ext.runTests(x),
+    });
     if (settings.pc.token && settings.mode !== "local") {
       ui.setConn("connecting", "PC ARANIYOR");
       await connectPC();

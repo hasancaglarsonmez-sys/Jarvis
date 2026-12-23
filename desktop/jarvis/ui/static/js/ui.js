@@ -5,7 +5,7 @@ import { DEFAULT_PROVIDERS, fs, memory } from "./store.js";
 import { GeminiProvider, OpenAIProvider } from "./llm.js";
 import { makeZip } from "./zip.js";
 import { RemoteInput, DEFAULT_PAD } from "./remote-input.js";
-import { ExtensionHost } from "./extensions.js";
+import { ExtensionHost, previewFrame } from "./extensions.js";
 import { captureCamera, renderAd } from "./adstudio.js";
 import { Workshop } from "./workshop.js";
 import { qrSvg, pairLink, parsePairLink, scanQR } from "./phone.js";
@@ -93,6 +93,7 @@ const QUICK = [
   ["Arduino projesi", "Arduino Uno ile ultrasonik sensörlü mesafe ölçer projesi yap: kod, bağlantı şeması ve malzeme listesi."],
   ["Python oyunu", "Python ile basit bir yılan oyunu yaz ve kaydet."], ["Spotify'ı aç", "Spotify'ı aç ve müzik çal."],
   ["Pi durumu", "Raspberry Pi durumunu göster."], ["Sistem bilgisi", "Bilgisayarın CPU, RAM ve disk durumu nedir?"],
+  ["🧭 Navigasyon", "#nav"], ["3D model", "Bana 3D bir masa lambası tasarla ve göster."],
 ];
 
 export function initUI(app) {
@@ -252,6 +253,8 @@ export function initUI(app) {
 
   // --------------------------------------------------- kendini geliştirme
   const ext = typeof document !== "undefined" ? new ExtensionHost({ app, notify: (t, speak) => { sys(t); if (speak) app.say(t.replace(/^🧩 /, "")); } }) : null;
+  // bu cihazda (PC'siz) kurulmuş uzantılar açılışta yüklensin
+  if (ext) setTimeout(() => ext.reload(), 1200);
   function upgradeProgress(ev) {
     let el = document.getElementById("up-" + ev.id);
     if (!el) {
@@ -370,6 +373,16 @@ export function initUI(app) {
         ext?.runTests(ev).then((r) => { app.upgradeResult(ev.id, r); const ok = r.filter((x) => x.ok).length; sys(`🧪 ${ok}/${r.length} test geçti`); });
         break;
       case "upgrade_progress": upgradeProgress(ev); break;
+      case "upgrade_preview": {
+        // "Kurayım mı?" sorusundan önce yeni özelliği canlı göster
+        const card = document.createElement("div");
+        card.className = "msg assistant up-preview";
+        card.innerHTML = `<div class="who">🧩 ÖNİZLEME · ${esc(ev.manifest?.title || ev.slug)}${ev.manifest?.version ? " v" + esc(ev.manifest.version) : ""}</div><div class="up-meta muted">${esc(ev.manifest?.description || "")}${ev.change ? "<br>" + esc(ev.change) : ""}<br>${ev.passed || 0} test geçti · deneme verisiyle çalışıyor, kurulmadı</div>`;
+        try { card.appendChild(previewFrame(ev.manifest || {}, ev.files || {})); } catch (e) { card.insertAdjacentHTML("beforeend", `<div class="muted">${esc(e.message)}</div>`); }
+        messages.appendChild(card);
+        scroll();
+        break;
+      }
       case "camera_request":
         if (!mediaMine(ev)) break;
         captureCamera({ facing: ev.facing, countdown: ev.countdown })
@@ -385,7 +398,7 @@ export function initUI(app) {
         break;
       case "ad_saved": S.adSaved?.(ev.path); sys("🎬 Reklam kaydedildi: " + ev.path); break;
       case "hello":
-        if (app.pcConnected()) setTimeout(() => ext?.reload(), 300);
+        setTimeout(() => ext?.reload(), 300);
         if (ev.version && $("#ver")) $("#ver").textContent = "v" + ev.version;
         messages.innerHTML = "";
         S.current = null; S.livePartial = { user: null, assistant: null };
@@ -476,6 +489,13 @@ export function initUI(app) {
         setTab("chat");
         openMap(ev).catch((e) => sys("🗺 " + e.message));
         break;
+      case "nav_show":
+        if (ev.prefer && (ev.prefer === "remote") !== app.isRemote()) break;  // navigasyonu isteyen cihazda aç
+        $("#projects").classList.add("hidden");
+        setTab("chat");
+        import("./nav.js").then((n) => n.openNav({ to: ev.to, from: ev.from, mode: ev.mode, start: !!ev.start, home: app.settings?.homeLocation || "", work: app.settings?.workLocation || "", speak: (t) => (app.navSpeak ? app.navSpeak(t) : null) }))
+          .catch((e) => sys("🧭 " + e.message));
+        break;
       case "geo_request":
         if (!mediaMine(ev)) break;
         getLocation({ home: ev.home || "", allowGps: true })
@@ -565,7 +585,11 @@ export function initUI(app) {
   $("#file").onchange = (e) => { [...e.target.files].forEach(addImage); e.target.value = ""; };
   input.addEventListener("paste", (e) => { for (const it of e.clipboardData?.items || []) if (it.type.startsWith("image/")) addImage(it.getAsFile()); });
   $("#quick").innerHTML = QUICK.map(([l, q]) => `<button data-q="${esc(q)}">${esc(l)}</button>`).join("");
-  $$("#quick button").forEach((b) => (b.onclick = () => { submit(b.dataset.q); setTab("chat"); }));
+  $$("#quick button").forEach((b) => (b.onclick = () => {
+    setTab("chat");
+    if (b.dataset.q === "#nav") { import("./nav.js").then((n) => n.openNav({ home: app.settings?.homeLocation || "", work: app.settings?.workLocation || "", speak: (t) => app.navSpeak?.(t) })); return; }
+    submit(b.dataset.q);
+  }));
 
   // ---------------------------------------------------------- modlar
   function setStepBtn(on) { S.stepMode = !!on; const b = $("#btn-step"); b.textContent = on ? "AÇIK" : "KAPALI"; b.classList.toggle("on", !!on); }
@@ -972,6 +996,7 @@ export function initUI(app) {
     let html = `<fieldset><legend>Genel</legend>
       ${fld("Adınız", txt("agent.user_name", s.agent.user_name))}
       ${fld("Ev konumu", txt("agent.home_location", s.agent.home_location, "text", "ör. Kadıköy, İstanbul ya da 40.99,29.03"), "\"En yakın … bul\" aramalarında konum alınamazsa kullanılır.")}
+      ${fld("İş konumu", txt("agent.work_location", s.agent.work_location || "", "text", "ör. Maslak, İstanbul"), "\"İşe yol tarifi\" için.")}
       ${fld("Çalışma klasörü", txt("workspace", s.workspace, "text", "~/JarvisProjects"))}
       ${fld("Hızlı yerel komutlar", chk("agent.fast_intents", s.agent.fast_intents))}
       ${fld("Adım onayı", chk("agent.step_confirm", s.agent.step_confirm), "PC'de her eylemden önce sorar (adım adım kontrol).")}
@@ -1163,7 +1188,8 @@ export function initUI(app) {
     const s = app.settings, b = $("#settings-body");
     let html = `<fieldset><legend>Genel</legend>
       ${fld("Adınız", txt("userName", s.userName))}
-      ${fld("Ev konumu", txt("homeLocation", s.homeLocation, "text", "ör. Kadıköy, İstanbul ya da 40.99,29.03"), "Konum izni yoksa harita aramalarında kullanılır.")}
+      ${fld("Ev konumu", txt("homeLocation", s.homeLocation, "text", "ör. Kadıköy, İstanbul ya da 40.99,29.03"), "\"Eve götür\" ve konum izni yoksa harita aramalarında kullanılır.")}
+      ${fld("İş konumu", txt("workLocation", s.workLocation || "", "text", "ör. Maslak, İstanbul"), "\"İşe yol tarifi\" için.")}
       ${fld("Çalışma şekli", sel("mode", s.mode, [["auto", "Otomatik (PC varsa PC, yoksa bu cihaz)"], ["pc", "Her zaman PC"], ["local", "Her zaman bu cihaz"]]))}
       ${fld("Arayüz sesleri", `<input type="checkbox" id="ui-sounds" ${soundsOn ? "checked" : ""}>`)}
       ${fld("Görünüm", `<select id="ui-theme"><option value="film" ${filmTheme() ? "selected" : ""}>Atölye (film ekranları)</option><option value="classic" ${filmTheme() ? "" : "selected"}>Klasik HUD</option></select>`)}
@@ -1248,7 +1274,7 @@ export function initUI(app) {
 
   return {
     handle, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen, showBlueprint, simOpen,
-    setStepBtn, setSpeakBtn, core, state: S,
+    setStepBtn, setSpeakBtn, core, state: S, ext,
     setPartial(t) { sub(t ? "“" + t + "”" : ""); },
     setVoice(v) { S.voice = v; refreshCore(); },
   };

@@ -3,7 +3,9 @@ import { captureCamera, renderAd, normalizeScript } from "./adstudio.js";
 import * as circuit from "./circuit.js";
 import { fs, memory } from "./store.js";
 import { simulate, formatSummary, pickSimFile, detectKind } from "./sim/index.js";
-import { findPlaces, placesText, geocode, getLocation } from "./maps.js";
+import { findPlaces, placesText, geocode, getLocation, reverseGeocode, haversine } from "./maps.js";
+import { getRoutes, routeSummary, normMode, externalLinks, savedPlace, fmtDist } from "./nav-core.js";
+import { localUpgrader, localExtensions, manageLocal, slugify as extSlug } from "./upgrade-local.js";
 import { parseSpec, specHelp } from "./model3d/spec.js";
 
 const slug3d = (s) => String(s || "model").toLocaleLowerCase("tr").replace(/ç/g, "c").replace(/ğ/g, "g").replace(/ı/g, "i").replace(/ö/g, "o").replace(/ş/g, "s").replace(/ü/g, "u")
@@ -237,6 +239,67 @@ export function buildTools() {
       ctx.emit({ type: "map_show", title: a.place || "KONUMUNUZ", center: c, places: [], zoom: a.zoom || 15, here: a.place ? null : c });
       return `${c.label || a.place} haritada gösterildi (${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}).`;
     });
+
+  // ------------------------------------------------------- kendini geliştirme (PC'siz)
+  add("upgrade_self", "KENDİNİ GELİŞTİR: kullanıcının istediği yeni özelliği (arayüz widget'ı) yazar, bu cihazda testlerini çalıştırır, canlı önizleme gösterir ve \"Kurayım mı?\" diye sorar; ONAYSIZ ASLA kurmaz. Örnek: \"arayüze pomodoro sayacı ekle\", \"sağ üste alışkanlık takipçisi koy\". KURULU bir uzantıyı değiştirmek için upgrade_list'teki slug'ı ver: mevcut kod güncellenir, veriler korunur. Arka planda çalışır; hemen döner.",
+    S({ request: P("string", "İsteğin ayrıntılı tarifi (konum, görünüm, davranış)"), slug: P("string", "Kısa ad; kurulu uzantıyı güncellemek için onun slug'ı") }, ["request"]), (a) => {
+      const up = localUpgrader();
+      if (!up) return "HATA: kendini geliştirme hazır değil.";
+      const job = up.start(a.request, a.slug || "");
+      return `Başladım (${job.base ? "kurulu '" + job.slug + "' güncelleniyor" : "'" + job.slug + "' yazılıyor"}). Plan → kod → testler; geçince önizleme gösterip "Kurayım mı?" diye soracağım, onaysız kurulmaz. Kullanıcıya bunu kısaca söyle ve bitir.`;
+    });
+  add("upgrade_list", "Bu cihazda kurulu uzantıları (Jarvis'e sonradan eklenen özellikleri) ve süren geliştirme işlerini listeler.", S({}), () => {
+    const items = localExtensions().map((m) => `- ${m.slug}: ${m.title || ""} v${m.version || "1.0.0"} (${m.enabled ? "açık" : "kapalı"})`);
+    const jobs = [...(localUpgrader()?.jobs.values() || [])].filter((j) => !["installed", "rejected", "failed"].includes(j.status)).map((j) => `* iş ${j.slug}: ${j.status} — ${j.message}`);
+    return [...items, ...jobs].join("\n") || "Kurulu uzantı yok.";
+  });
+  add("upgrade_manage", "Bir uzantıyı yönetir: disable (gizle), enable (göster), remove (sil), rollback (önceki sürüme dön).",
+    S({ slug: P("string", "Uzantının slug'ı"), action: P("string", "disable | enable | remove | rollback") }, ["slug", "action"]), (a, ctx) => {
+      if (!["disable", "enable", "remove", "rollback"].includes(a.action)) return "HATA: action disable/enable/remove/rollback olmalı.";
+      if (!manageLocal(a.slug, a.action)) return `'${a.slug}' bulunamadı${a.action === "rollback" ? " (yedek yok)" : ""}.`;
+      ctx.emit({ type: "extensions_changed" });
+      return `${extSlug(a.slug)}: ${a.action} tamam.`;
+    }, { confirm: (a) => (a.action === "remove" ? `'${a.slug}' uzantısı silinecek.` : null) });
+
+  // ---------------------------------------------------------- yol tarifi / navigasyon
+  const place = async (q, ctx, near) => {
+    const home = ctx.settings.homeLocation || "", work = ctx.settings.workLocation || "";
+    const ll = /^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$/.test(q) ? { lat: +q.split(",")[0], lng: +q.split(",")[1], label: q } : null;
+    if (ll) return ll;
+    const saved = savedPlace(q, { home, work });
+    if (saved === null) throw new Error(/^(iş|ofis|work)/i.test(q) ? "İş adresi kayıtlı değil. Kullanıcıdan adresi iste ya da Ayarlar → İş konumu." : "Ev adresi kayıtlı değil. Kullanıcıdan adresi iste ya da Ayarlar → Ev konumu.");
+    const g = await geocode(saved || q, { near });
+    if (!g) throw new Error(`"${q}" bulunamadı; daha açık bir adres/yer adı dene.`);
+    return { ...g, label: saved ? (/^(iş|ofis|work)/i.test(q) ? "İş" : "Ev") : g.label.split(",").slice(0, 2).map((x) => x.trim()).join(", ") };
+  };
+  add("get_directions", "Yol tarifi ve mesafe/süre (Google Haritalar gibi): \"İstanbul'a kaç km\", \"Kadıköy'e nasıl giderim\", \"eve ne kadar sürer\", \"yürüyerek kaç dakika\". Konumu cihazdan kendisi alır (kullanıcıya konum SORMA). Araç/yürüyüş/bisiklet rotası, Türkçe adım adım tarif, kuş uçuşu mesafe döndürür; rotayı navigasyon ekranında gösterir. Toplu taşıma için Google/Apple Haritalar bağlantısı verir.",
+    S({ destination: P("string", "Hedef: yer adı, adres, 'enlem,boylam', 'eve' ya da 'işe'"), origin: P("string", "Başlangıç (boşsa kullanıcının konumu)"),
+      mode: P("string", "driving (araç, varsayılan) | walking (yürüyüş) | cycling (bisiklet) | transit (toplu taşıma)"), show: P("boolean", "Rotayı ekranda göster (varsayılan true)") }, ["destination"]), async (a, ctx) => {
+      const from = a.origin ? await place(a.origin, ctx) : await getLocation({ home: ctx.settings.homeLocation || "" });
+      const to = await place(a.destination, ctx, from);
+      const mode = normMode(a.mode), straight = haversine(from, to) * 1000;
+      if (a.show !== false) ctx.emit({ type: "nav_show", to, from, mode });
+      if (mode === "transit") return `${to.label}: kuş uçuşu ${fmtDist(straight)}. Toplu taşıma rotası (hat/saat) için Google Haritalar: ${externalLinks(from, to, "transit").google}`;
+      const [r, ...alts] = await getRoutes(from, to, mode, { signal: ctx.signal });
+      let txt = routeSummary(r, { toLabel: to.label, straight });
+      if (alts.length) txt += `\nAlternatif: ${alts.map((x) => `${fmtDist(x.distance)} / ${Math.round(x.duration / 60)} dk`).join("; ")}`;
+      if (from.source === "ip") txt += "\n(Not: konum IP'den yaklaşık alındı; kesin değil.)";
+      return txt + (a.show !== false ? "\nRota navigasyon ekranında gösterildi; kullanıcı BAŞLAT'a basabilir." : "");
+    });
+  add("start_navigation", "Adım adım sesli NAVİGASYONU başlatır (\"beni Galata Kulesi'ne götür\", \"eve navigasyon başlat\", \"yürüyerek en yakın eczaneye götür\" → önce find_places, sonra enlem,boylamla bu araç). GPS ile canlı takip, sesli yönlendirme, rotadan çıkınca yeniden hesaplar.",
+    S({ destination: P("string", "Hedef: yer adı, adres, 'enlem,boylam', 'eve' ya da 'işe'"), mode: P("string", "driving | walking | cycling | transit") }, ["destination"]), async (a, ctx) => {
+      const from = await getLocation({ home: ctx.settings.homeLocation || "" }).catch(() => null);
+      const to = await place(a.destination, ctx, from);
+      const mode = normMode(a.mode);
+      ctx.emit({ type: "nav_show", to, from, mode, start: true });
+      return `${to.label} için ${mode === "transit" ? "toplu taşıma rotası Google Haritalar'da açılacak" : "navigasyon başlatıldı; sesli yönlendirme açık"}.${from?.source === "ip" ? " (Konum izni yok gibi; GPS iznini açmasını söyle.)" : ""}`;
+    });
+  add("where_am_i", "Kullanıcının şu anki konumunu adresiyle söyler (\"neredeyim\", \"şu an hangi sokaktayım\").", S({}), async (a, ctx) => {
+    const c = await getLocation({ home: ctx.settings.homeLocation || "", timeout: 12000 });
+    const r = await reverseGeocode(c).catch(() => null);
+    ctx.emit({ type: "map_show", title: "KONUMUNUZ", center: { ...c, label: r?.label || c.label }, places: [], zoom: 16, here: c });
+    return `${r?.label || c.label} (${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}${c.accuracy ? `, ±${c.accuracy} m` : ""}${c.source === "ip" ? ", IP'den yaklaşık" : ""}).`;
+  });
 
   add("open_url", "Bir adresi yeni sekmede/ilgili uygulamada açar (https://, maps:, tel:, mailto:).", S({ url: P("string", "Adres") }, ["url"]), (a) => {
     const u = /^[a-z]+:/i.test(a.url) ? a.url : "https://" + a.url;
