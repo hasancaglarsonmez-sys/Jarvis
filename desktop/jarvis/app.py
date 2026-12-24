@@ -76,6 +76,9 @@ class JarvisCore:
         self.game = GamePilot(self.bus, cfg, llm=router_llm(lambda: self.router, cfg),
                               env=default_env(), notes_path=data_dir() / "game_notes.json")
         self.agent.game = self.game
+        from .webagent import WebAgent, router_llm as web_llm
+        self.web = WebAgent(self.bus, web_llm(lambda: self.router))
+        self.agent.web = self.web
         # Uzaktan girdi tek iş parçacığında, sırayla (tuş bas/bırak sırası bozulmasın)
         import concurrent.futures
         self.input_exec = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="jarvis-input")

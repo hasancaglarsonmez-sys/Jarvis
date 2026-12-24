@@ -1,11 +1,11 @@
 // Jarvis PWA servis çalışanı: arayüz dosyalarını önbelleğe alır, internet yokken de açılır.
 // Ağ öncelikli: çevrimiçiyken her zaman en yeni sürüm gelir.
-const CACHE = "jarvis-ui-v11";
+const CACHE = "jarvis-ui-v12";
 const SHELL = [
   "./", "index.html", "manifest.webmanifest", "css/hud.css",
   "js/main.js", "js/ui.js", "js/hud.js", "js/store.js", "js/llm.js", "js/tools.js", "js/circuit.js", "js/zip.js",
   "js/backend-local.js", "js/backend-pc.js", "js/voice.js", "js/echo.js", "js/live-web.js", "js/remote-input.js", "js/gemini-free.js", "js/extensions.js", "js/adstudio.js", "js/workshop.js", "js/phone.js", "js/vendor/qrcode.js", "js/film.js", "css/film.css",
-  "js/maps.js", "js/nav.js", "js/nav-core.js", "css/nav.css", "js/upgrade-local.js", "css/sim.css", "js/sim/index.js", "js/sim/panel.js", "js/sim/worker.js", "js/sim/arduino.js", "js/sim/runtime.js", "js/sim/state.js", "js/sim/pi.js",
+  "js/maps.js", "js/nav.js", "js/nav-core.js", "css/nav.css", "js/upgrade-local.js", "js/webagent-ui.js", "js/webagent-local.js", "js/livecam.js", "css/webagent.css", "css/sim.css", "js/sim/index.js", "js/sim/panel.js", "js/sim/worker.js", "js/sim/arduino.js", "js/sim/runtime.js", "js/sim/state.js", "js/sim/pi.js",
   "js/vendor/leaflet/leaflet.js", "js/vendor/leaflet/leaflet.css",
   "css/model3d.css", "js/model3d/spec.js", "js/model3d/build.js", "js/model3d/viewer.js", "js/vendor/three/three.bundle.min.js",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/icon.svg",

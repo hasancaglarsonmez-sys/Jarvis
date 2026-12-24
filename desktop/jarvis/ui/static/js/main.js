@@ -10,6 +10,8 @@ import { initUI, deviceName, localProjects } from "./ui.js";
 import { parsePairLink, installGuide, isIOS, isStandalone } from "./phone.js";
 import { GeminiProvider } from "./llm.js";
 import { configureLocalUpgrader } from "./upgrade-local.js";
+import { configureLocalWebAgent, localWebAgent } from "./webagent-local.js";
+import { LiveCam, SceneWatch } from "./livecam.js";
 
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 const YES = /\b(evet|onaylıyorum|onayla|tamam|olur|yap|devam|yes|okay)\b/i;
@@ -28,7 +30,7 @@ async function probeSameOrigin() {
   } catch { return null; }
 }
 
-export const UI_VERSION = "1.4.1";
+export const UI_VERSION = "1.5.0";
 
 async function start() {
   backgroundFx(document.getElementById("fx"));
@@ -92,6 +94,24 @@ async function start() {
       if (st.active !== st.pc) st.pc?.stop();
     },
     confirm(id, ok) { (st.confirmOwner.get(id) || st.active)?.confirm(id, ok); st.confirmOwner.delete(id); },
+    /** Canlı Mod kamerası: aç/kapat. Telefonda telefonun kamerası; PC arayüzünde web kamerası → PC Canlı Mod. */
+    async liveCamera(on) {
+      if (st.mode === "host") return hostCam(on);
+      if (!st.live?.active) throw new Error("Önce Canlı Mod'u açın.");
+      return st.live.setCamera(on, settings.live.cameraFacing || "user");
+    },
+    async liveCamFlip() {
+      if (st.mode === "host") { await st.hostCam?.cam.flip(); emitHostCam(); return; }
+      const on = await st.live?.flipCamera();
+      settings.live.cameraFacing = st.live?.camera_.facing || "user"; saveSettings(settings);
+      return on;
+    },
+    liveCamComment(v) {
+      settings.live.camComment = !!v; saveSettings(settings);
+      if (st.mode === "host") { emitHostCam(); return; }
+      st.live?.setCamComment(v);
+    },
+    liveCamOn: () => (st.mode === "host" ? !!st.hostCam?.cam.on : !!st.live?.camOn),
     async toggleLive() {
       if (st.mode === "host") { st.pc.liveToggle(); return; }
       if (st.live?.active) { await st.live.stop(); return; }
@@ -99,7 +119,7 @@ async function start() {
       const pc = st.pc?.connected ? st.pc : null;
       voice.cancelSpeech();
       st.live = new WebLive({
-        apiKey: gem?.apiKey || "", model: settings.live.model, voice: settings.live.voice, camera: settings.live.camera, speechGate: settings.live.speechGate !== false, micSensitivity: settings.live.micSensitivity || "normal",
+        apiKey: gem?.apiKey || "", model: settings.live.model, voice: settings.live.voice, camera: settings.live.camera, cameraFacing: settings.live.cameraFacing || "user", camComment: settings.live.camComment !== false, speechGate: settings.live.speechGate !== false, micSensitivity: settings.live.micSensitivity || "normal",
         tools: st.local.tools, pc,
         systemPrompt: livePrompt(!!pc), extraPrompt: settings.userName ? `Kullanıcının adı: ${settings.userName}` : "",
         toolCtx: { router: st.local.router, emit: (e) => route(e, "live"), settings, pc, state: {} },
@@ -143,6 +163,15 @@ async function start() {
     },
     upgradeResult(id, results) {
       if (!st.pc?.raw({ type: "upgrade_test_result", id, results })) st.pc?.api("/api/extensions", { method: "POST", body: { action: "test_result", id, results } }).catch(() => {});
+    },
+    /** Web ajanı: PC bağlıysa PC'nin tarayıcısında (fare/klavye), değilse bu cihazda araştırma. */
+    async webagent(action, body = {}) {
+      if (st.pc?.connected) return st.pc.api("/api/webagent", { method: "POST", body: { action, ...body } });
+      const w = localWebAgent();
+      if (!w) throw new Error("Web ajanı hazır değil.");
+      const message = action === "start" ? w.start(body.goal, body.url) : action === "stop" ? w.stop("kullanıcı durdurdu")
+        : action === "pause" || action === "resume" ? w.pause(action === "pause") : action === "hint" ? w.hint(body.text) : "";
+      return { ...w.status(), message };
     },
     game(action, body = {}) {
       if (!st.pc?.connected) return Promise.reject(new Error("Oyun modu PC'de çalışır — önce PC'ye bağlanın."));
@@ -217,7 +246,7 @@ async function start() {
 
   // ------------------------------------------------------------ yönlendirme
   // Etkin arka ucun bütün olayları arayüze gider; diğerlerinden yalnızca ilgili olanlar.
-  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step", "upgrade_progress", "upgrade_test_request", "extensions_changed", "llm_notice", "camera_request", "ad_render", "ad_saved", "sim_request", "geo_request", "model3d_render", "model3d_show"]);
+  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step", "upgrade_progress", "upgrade_test_request", "extensions_changed", "llm_notice", "camera_request", "ad_render", "ad_saved", "sim_request", "geo_request", "model3d_render", "model3d_show", "web_agent_state", "web_agent_step", "web_agent_frame"]);
   function route(ev, from) {
     if (ev.type === "confirm_request") st.confirmOwner.set(ev.id, from === "pc" ? st.pc : from === "live" ? (ev.fromPC ? st.pc : st.local) : st.local);
     if (from === "live") {
@@ -233,15 +262,41 @@ async function start() {
     if (from === "pc") {
       if (ev.type === "hello" && st.mode === "host") { st.pcLive = !!ev.live?.active; st.pcMuted = !!ev.voice?.muted; ui.setSpeakBtn(); }
       if (ev.type === "online" || ev.type === "offline" || ev.type === "unauthorized") return onPcConn(ev);
-      if (ev.type === "live_state" && st.mode === "host") { st.pcLive = ev.active; onLiveState(ev); }
+      if (ev.type === "live_state" && st.mode === "host") { st.pcLive = ev.active; onLiveState(ev); if (!ev.active && st.hostCam) hostCam(false); }
+      if (ev.type === "live_transcript" && ev.role === "user" && st.hostCam) st.hostCam.lastUser = performance.now();
       if (ev.type === "voice_state" && st.mode === "host") { st.pcMuted = !!ev.muted; ui.setSpeakBtn(); }
-      if (st.active === st.pc || FROM_PC_WHEN_LOCAL.has(ev.type)) {
+      if (st.active === st.pc || FROM_PC_WHEN_LOCAL.has(ev.type) || (ev.type === "assistant_message" && ev.session === "webagent")) {
         if (st.live?.active && ev.type === "live_state") return;   // telefondaki canlı mod öncelikli
         ui.handle(ev);
       }
       return;
     }
-    if (st.active === st.local || ev.type === "confirm_request" || ev.type === "confirm_timeout" || /^upgrade_|^extensions_changed$/.test(ev.type) || (ev.type === "assistant_message" && ev.session === "upgrade")) ui.handle(ev);
+    if (st.active === st.local || ev.type === "confirm_request" || ev.type === "confirm_timeout" || /^upgrade_|^extensions_changed$/.test(ev.type) || (ev.type === "assistant_message" && /^(upgrade|webagent)$/.test(ev.session)) || /^web_agent_/.test(ev.type)) ui.handle(ev);
+  }
+  // PC arayüzü (host): web kamerası kareleri WS ile PC'nin Canlı Mod'una gider; sahne değişince yorum işareti
+  function emitHostCam() {
+    const c = st.hostCam?.cam;
+    ui.handle({ type: "live_camera", on: !!c?.on, facing: c?.facing || "user", stream: c?.stream || null, comment: settings.live.camComment !== false });
+  }
+  async function hostCam(on) {
+    if (!on) {
+      clearInterval(st.hostCam?.timer); st.hostCam?.cam.stop(); st.hostCam = null; emitHostCam(); return false;
+    }
+    if (!st.pcLive) throw new Error("Önce Canlı Mod'u açın.");
+    if (!st.hostCam) st.hostCam = { cam: new LiveCam(), watch: new SceneWatch(), lastUser: 0 };
+    const h = st.hostCam;
+    await h.cam.start(settings.live.cameraFacing || "user");
+    h.watch.reset(performance.now());
+    clearInterval(h.timer);
+    h.timer = setInterval(() => {
+      const f = h.cam.grab(768, 0.6);
+      if (!f) return;
+      const idle = ui.state.live?.state === "listening";
+      const comment = h.watch.check(f.thumb, { idle, lastUser: h.lastUser }) && settings.live.camComment !== false;
+      st.pc?.raw({ type: "live_frame", data: f.data, comment });
+    }, 1000);
+    emitHostCam();
+    return true;
   }
   async function onLiveState(ev) {
     try {
@@ -306,7 +361,8 @@ async function start() {
   function livePrompt(pc) {
     const facts = memory.facts().slice(-20).map((f) => "- " + f.text).join("\n");
     return `Sen J.A.R.V.I.S.'sin; kullanıcıyla GERÇEK ZAMANLI sesli konuşuyorsun (iPhone/iPad). Kısa, doğal, sıcak ve hafif esprili konuş; kullanıcının dilinde (varsayılan Türkçe).
-${pc ? "PC bağlı: bilgisayar ekranını canlı görüyorsun ve PC araçlarıyla yönetebilirsin. Önce ekrana bak, sonra adım adım hareket et; her adımdan sonra sonucu kontrol et." : settings.live.camera ? "Kameradan gelen görüntüyü görüyorsun; sorulduğunda ne gördüğünü anlat." : "Görüntü yok; yalnızca sesle konuşuyorsun."}
+${pc ? "PC bağlı: bilgisayar ekranını canlı görüyorsun ve PC araçlarıyla yönetebilirsin. Önce ekrana bak, sonra adım adım hareket et; her adımdan sonra sonucu kontrol et." : "PC bağlı değil; sesle konuşuyorsun."}
+KAMERA: kullanıcı kamerayı açınca görüntü kameradan gelir — kullanıcıyı, yüz ifadesini, elindekileri ve çevresini görürsün. "Beni görüyor musun", "bu ne", "nasıl görünüyorum" gibi sorulara gördüğünü doğal anlat. "[kamera]" ile başlayan sistem notu gelirse gördüğün YENİ şeyi tek kısa, sıcak, esprili cümleyle yorumla (notu anma). Görünüş hakkında kırıcı olma, kimlik/yaş/sağlık tahmini yapma. Kamera kapalıyken görüyormuş gibi davranma.
 Uzun işler (kod, Arduino projesi, araştırma) için ilgili araçları kullan; sonucu kısaca özetle, ayrıntı ekranda.
 Konum gerektiren sorularda (mesafe, "kaç km", yol tarifi, navigasyon, yakındaki yerler, "neredeyim") kullanıcıya konum SORMA: get_directions / start_navigation / find_places / where_am_i araçları konumu cihazdan kendisi alır.
 Duyduğun söz anlamsız, yarım ya da arka plandan (TV, başka biri) gelmiş gibiyse onu görev sanıp iş yapma; kısaca "Efendim?" diye sor.
@@ -364,6 +420,14 @@ Tarih/saat: ${new Date().toLocaleString("tr-TR")}${facts ? "\nHatırladıkların
       emit: (ev) => st.local.emit(ev),
       confirm: (title, detail) => st.local.requestConfirm(title, detail),
       runTests: (x) => ui.ext.runTests(x),
+    });
+    // PC'siz web ajanı: internette arar, sayfaları okur (Gemini Google Arama + URL okuma)
+    const gem = () => { const g = st.local.router.gemini; if (!g) throw new Error("Web araması için Gemini anahtarı gerekli (Ayarlar)."); return g; };
+    configureLocalWebAgent({
+      chat: (msgs, opts) => st.local.router.chat(msgs, opts),
+      search: (q, signal) => gem().grounded(`İnternette ara ve Türkçe, maddeli, kaynaklı ve somut (fiyat/tarih/ad) sonuç ver: ${q}`, { signal }),
+      read: (url, question, signal) => gem().grounded(`Bu sayfayı oku: ${url}\n${question ? "Soru: " + question : "Önemli içeriği (fiyatlar, ürünler, tarihler) Türkçe özetle."}`, { tool: "url_context", signal }),
+      emit: (ev) => st.local.emit(ev),
     });
     if (settings.pc.token && settings.mode !== "local") {
       ui.setConn("connecting", "PC ARANIYOR");

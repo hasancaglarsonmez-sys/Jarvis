@@ -236,3 +236,73 @@ async def test_level_loop_reports_hearing(tmp_path, monkeypatch):
     task.cancel()
     lv = [e for e in events if e["type"] == "live_level"]
     assert lv and lv[-1]["hear"] is True
+
+
+async def test_camera_frames_and_spontaneous_comment(tmp_path, monkeypatch):
+    """PC Canlı Mod kamerası: kamera karesi gönderilir, ekran gönderimi o sırada durur; sahne
+    değişince ve kullanıcı sessizken (en çok 25 sn'de bir) kendiliğinden yorum notu gider."""
+    import time as _t
+
+    from jarvis.live import session as live
+    core, events = make_core(tmp_path, monkeypatch, 1)
+    s = core.live
+    sent = []
+
+    async def send(obj):
+        sent.append(obj)
+    s._send = send
+    assert await s.camera_frame(b"\xff\xd8cam") is False          # oturum yokken bir şey gitmez
+    s._ws, s.state, s.speaker = object(), "listening", FakeSpeaker()
+    s._session_at = _t.time() - 30
+    assert await s.camera_frame(b"\xff\xd8cam", comment=True)
+    assert sent[0]["realtimeInput"]["video"]["mimeType"] == "image/jpeg"
+    assert sent[1]["realtimeInput"]["text"] == live.CAM_NUDGE and s.status()["camera"]
+    sent.clear()
+    await s.camera_frame(b"\xff\xd8cam", comment=True)             # 25 sn dolmadı → yorum yok
+    assert len(sent) == 1
+    s._cam_comment_at -= 30
+    s._user_at = _t.time()                                         # kullanıcı az önce konuştu → yorum yok
+    await s.camera_frame(b"\xff\xd8cam", comment=True)
+    assert all("text" not in m["realtimeInput"] for m in sent)
+    s._user_at -= 10
+    s.state = "speaking"                                           # Jarvis konuşurken → yorum yok
+    await s.camera_frame(b"\xff\xd8cam", comment=True)
+    assert all("text" not in m["realtimeInput"] for m in sent)
+    # kamera açıkken ekran döngüsü kare göndermez
+    sent.clear()
+    s._frame_now.set()
+    task = asyncio.create_task(s._screen_loop())
+    await asyncio.sleep(0.2)
+    task.cancel()
+    assert not sent
+    s._cam_until = 0
+    s._frame_now.set()
+    task = asyncio.create_task(s._screen_loop())
+    await asyncio.sleep(0.2)
+    task.cancel()
+    assert sent and sent[0]["realtimeInput"]["video"]["data"]
+
+
+def test_live_frame_over_websocket(tmp_path, monkeypatch):
+    """Arayüzün web kamerası WS 'live_frame' ile Canlı Mod'a ulaşır (yalnızca JPEG)."""
+    from fastapi.testclient import TestClient
+
+    from jarvis.server.api import create_app
+    core, _ = make_core(tmp_path, monkeypatch, 1)
+    got = []
+
+    async def camera_frame(jpeg, comment=False):
+        got.append((jpeg[:2], comment))
+        return True
+    core.live.camera_frame = camera_frame
+    with TestClient(create_app(core), base_url="http://127.0.0.1:8765") as client:
+        with client.websocket_connect("/ws", headers={"host": "127.0.0.1:8765"}) as ws:
+            ws.receive_json()
+            ws.send_text(json.dumps({"type": "live_frame", "data": base64.b64encode(b"\xff\xd8x").decode(), "comment": True}))
+            ws.send_text(json.dumps({"type": "live_frame", "data": base64.b64encode(b"GIF89a").decode()}))
+            ws.send_text(json.dumps({"type": "chat", "text": "", "source": "ui"}))
+            for _ in range(5):
+                if got:
+                    break
+                __import__("time").sleep(0.05)
+    assert got == [(b"\xff\xd8", True)]

@@ -38,7 +38,8 @@ KEYWORDS = {
                r"lehim|direnç|transist|potansiyometre|seri port|serial|mikrodenetleyici|kart|"
                r"simüle|simülasyon|simulat",
     "pi": r"raspberry|\bpi\b|gpio|ssh|raspbian|pi os|gpiozero",
-    "browser": r"site|sayfa|tarayıcı|browser|form doldur|giriş yap|login|sipariş|bilet|"
+    "browser": r"site|sayfa|tarayıcı|browser|form doldur|giriş yap|login|sipariş|bilet|web ajan|"
+               r"web agent|internetten (bul|bak|araştır)|sepete ekle|en ucuz|fiyat(ına|larına)? bak|"
                r"rezervasyon|gmail|instagram|twitter|linkedin|amazon|trendyol|hepsiburada|"
                r"youtube|google'?da",
     "game": r"\boyun|\boyna(?!t)|\bgame\b|\bplay\b|minecraft|roblox|fortnite|valorant|"
@@ -125,6 +126,7 @@ class Agent:
         self.intents = None  # app.py tarafından atanır (FastIntents)
         self.on_live = None  # app.py: Canlı Mod aç/kapat (async callable)
         self.game = None  # app.py: GamePilot (otonom oyun modu)
+        self.web = None   # app.py: WebAgent (otonom web ajanı)
         self.last_reply = ""
 
     @property
@@ -237,6 +239,14 @@ class Agent:
                      f"{'duraklatıldı: ' + g['pause_reason'] if g['paused'] else 'oynuyor'}\n"
                      "- Kullanıcının oyunla ilgili isteklerini game_control ile ilet (hint/goal/"
                      "pause/resume/stop). Pilot oynarken kendin oyuna tuş/fare gönderme.")
+        if self.web is not None and self.web.active:
+            w = self.web.status()
+            extra += (f"\n## Web ajanı ŞU AN ÇALIŞIYOR\n- Hedef: {w['goal']} · adım {w['step']} · "
+                      f"sayfa: {w['title']}" + (f"\n- AJANIN SORUSU: {w['question']} → kullanıcının "
+                                                 "cevabını web_agent_control(hint, text) ile ilet"
+                                                 if w["question"] else "")
+                      + "\n- Kullanıcının bu işle ilgili isteklerini web_agent_control ile ilet; "
+                        "ajan çalışırken tarayıcıya kendin dokunma.")
         system = prompts.build_system_prompt(
             user_name=self.cfg.agent.user_name, facts=facts, source=source, extra=extra,
             workspace=str(self.cfg.workspace_dir), hidden_categories=hidden)
@@ -268,6 +278,8 @@ class Agent:
         tier, cats = classify(text)
         if self.game is not None and self.game.active:
             cats.add("game")
+        if self.web is not None and self.web.active:
+            cats.add("browser")
         if not self.cfg.computer.browser_automation:
             cats.discard("browser")
         messages = self._build_messages(text, images, session, source, cats)

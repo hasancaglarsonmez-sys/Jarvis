@@ -211,3 +211,33 @@ def test_pair_code_carries_app_address(core):
     d = local.get("/api/pair/code").json()
     assert d["app_url"] == "https://live.example.io/Jarvis/" and d["app_live"] is True
     assert len(d["code"]) == 6 and d["port"]
+
+
+def test_webagent_endpoint_and_remote_tools(core):
+    """Telefon PC'deki web ajanını HTTP ile başlatır/yönetir; araçlar telefondaki Canlı Mod'a açıktır."""
+    import asyncio
+
+    from jarvis.server.api import create_app
+
+    class Drv:
+        async def observe(self):
+            return {"url": "https://a.test/", "title": "A", "items": []}, b"\xff\xd8"
+
+        async def act(self, act, items):
+            await asyncio.sleep(0.05)
+            return ""
+
+        async def tag(self, text):
+            pass
+
+    async def llm(messages):
+        return '{"action": {"do": "wait", "seconds": 0.5}}'
+    core.web.llm, core.web._driver = llm, Drv()
+    with TestClient(create_app(core), base_url="http://127.0.0.1:8765") as client:
+        r = client.post("/api/webagent", json={"action": "start", "goal": "a.test'te ara"}).json()
+        assert r["active"] and r["goal"] == "a.test'te ara" and "başladı" in r["message"]
+        assert client.post("/api/webagent", json={"action": "hint", "text": "ikinciyi seç"}).json()["message"].startswith("İletildi")
+        r = client.post("/api/webagent", json={"action": "stop"}).json()
+        assert not r["active"] and r["status"] == "stopped"
+        names = {t["name"] for t in client.get("/api/tools/specs").json()["tools"]}
+        assert {"web_agent_start", "web_agent_control"} <= names

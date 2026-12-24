@@ -1,7 +1,9 @@
 // Tarayıcıda Canlı Mod (Gemini Live API, WebSocket): sürekli dinleme + sesli yanıt + görüntü.
-// Görüntü kaynağı: PC bağlıysa PC ekranı (PC araçlarıyla telefondan yönetim), değilse isteğe bağlı kamera.
+// Görüntü kaynağı: kamera açıksa kamera (Jarvis sizi görür, istenirse kendiliğinden yorumlar),
+// değilse PC bağlıysa PC ekranı (PC araçlarıyla telefondan yönetim). Kamera oturum içinde aç/kapa/çevir.
 import { functionDeclarations } from "./llm.js";
 import { EchoGate, SpokenLog, isEcho, isHallucination } from "./echo.js";
+import { LiveCam, SceneWatch, CAM_NUDGE } from "./livecam.js";
 
 const WS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 const FALLBACK = ["gemini-2.5-flash-native-audio-preview-12-2025", "gemini-live-2.5-flash-preview"];
@@ -42,7 +44,7 @@ const unb64 = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length)
 export class WebLive {
   /**
    * @param {object} o  {apiKey, model, voice, tools: [{name,description,parameters,run}], pc: PCBackend|null,
-   *                     camera: bool, systemPrompt, emit(ev)}
+   *                     camera: bool, cameraFacing: "user"|"environment", camComment: bool, systemPrompt, emit(ev)}
    */
   constructor(o) {
     Object.assign(this, o); this.state = "off"; this.handle = null; this.stopping = false; this.sources = []; this.userText = ""; this.botText = "";
@@ -50,7 +52,10 @@ export class WebLive {
     // Konuşma kapısı: kimse konuşmuyorken ortam gürültüsü yerine sessizlik gider (hayali cümle olmasın)
     this.gate = new EchoGate({ minBarge: 1200, vad: this.speechGate !== false, sensitivity: this.micSensitivity || "normal" }); this.botLog = new SpokenLog(); this.userInGuard = false; this.outLevel = 0;
     this.muteTurn = false; this.muteAt = 0; this.lastChunk = 0; this.lastRecover = 0;
+    this.camera_ = new LiveCam(); this.watch = new SceneWatch(); this.camComment = o.camComment !== false;
+    this.lastUserAt = 0; this.camNudges = 0;
   }
+  get camOn() { return this.camera_.on; }
   get active() { return this.state !== "off"; }
   setState(s) { this.state = s; this.emit({ type: "live_state", active: s !== "off", state: s, model: this.usedModel || this.model, where: "device" }); }
 
@@ -61,7 +66,7 @@ export class WebLive {
     this.setState("connecting");
     try {
       await this.setupAudio();
-      if (!this.pc && this.camera) await this.setupCamera();
+      if (!this.pc && this.camera) await this.setCamera(true, this.cameraFacing || "user").catch((e) => this.note("📷 Kamera açılamadı: " + (e.message || e)));
       this.pcTools = new Set();
       if (this.pc) {
         try {
@@ -245,33 +250,43 @@ export class WebLive {
   hush() { for (const s of this.sources) { try { s.stop(); } catch { /* */ } } this.sources = []; this.playAt = 0; this.outLevel = 0; }
 
   // ------------------------------------------------------------- görüntü
-  async setupCamera() {
-    this.cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } } });
-    this.video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, srcObject: this.cam });
-    await this.video.play();
-    this.emit({ type: "live_camera", stream: this.cam });
+  /** Kamerayı aç/kapat ya da çevir (oturum sırasında da). Açıkken görüntü kaynağı kameradır. */
+  async setCamera(on, facing = this.camera_.facing) {
+    if (on) { await this.camera_.start(facing); this.watch.reset(performance.now()); }
+    else this.camera_.stop();
+    this.emit({ type: "live_camera", on: this.camOn, facing: this.camera_.facing, stream: this.camera_.stream, comment: this.camComment });
+    if (this.active && this.ws?.readyState === 1) this.startVideo();
+    return this.camOn;
   }
+  flipCamera() { return this.setCamera(true, this.camera_.facing === "user" ? "environment" : "user"); }
+  setCamComment(v) { this.camComment = !!v; this.emit({ type: "live_camera", on: this.camOn, facing: this.camera_.facing, stream: this.camera_.stream, comment: this.camComment }); }
   startVideo() {
     this.stopVideo();
-    if (!this.pc && !this.video) return;
-    const canvas = document.createElement("canvas");
     let last = "";
     const tick = async () => {
       if (this.ws?.readyState !== 1) return;
       try {
         let data;
+        if (this.camOn) {
+          const f = this.camera_.grab(768, 0.6);
+          if (!f) return;
+          data = f.data;
+          this.send({ realtimeInput: { video: { data, mimeType: "image/jpeg" } } });
+          // sahne değişti, siz sessizsiniz, Jarvis dinliyor → ara sıra kendiliğinden kısa yorum
+          const idle = this.state === "listening" && !this.sources.length && !this.gate.guarded();
+          if (this.watch.check(f.thumb, { idle, lastUser: this.lastUserAt }) && this.camComment) {
+            this.camNudges++;
+            this.send({ realtimeInput: { text: CAM_NUDGE } });
+          }
+          return;
+        }
         if (this.pc) {
           data = b64(await this.pc.screenshot(1280));
           const sig = data.length + ":" + data.slice(2000, 2200);
           if (sig === last && Math.random() > 0.1) return;
           last = sig;
           this.emit({ type: "screen", data });
-        } else {
-          const v = this.video, w = 768, h = Math.round((v.videoHeight / v.videoWidth) * w) || 432;
-          canvas.width = w; canvas.height = h;
-          canvas.getContext("2d").drawImage(v, 0, 0, w, h);
-          data = canvas.toDataURL("image/jpeg", 0.6).split(",")[1];
-        }
+        } else return;
         this.send({ realtimeInput: { video: { data, mimeType: "image/jpeg" } } });
       } catch { /* kare atlandı */ }
     };
@@ -288,6 +303,7 @@ export class WebLive {
     const it = sc.inputTranscription?.text;
     if (it) {
       if (this.sources.length || this.gate.guarded()) this.userInGuard = true;
+      this.lastUserAt = performance.now();
       this.userText += it; this.emit({ type: "live_transcript", role: "user", text: it });
     }
     if (sc.modelTurn) {
@@ -350,9 +366,11 @@ export class WebLive {
     try { this.src?.disconnect(); } catch { /* */ }
     try { this.node?.disconnect(); } catch { /* */ }
     this.stream?.getTracks().forEach((t) => t.stop());
-    this.cam?.getTracks().forEach((t) => t.stop());
+    const hadCam = this.camOn;
+    this.camera_.stop();
+    if (hadCam) this.emit({ type: "live_camera", on: false });
     try { this.ctx?.close(); } catch { /* */ }
-    this.ctx = this.stream = this.cam = this.video = this.node = this.src = null;
+    this.ctx = this.stream = this.node = this.src = null;
     if (this.state !== "off") this.setState("off");
   }
 }

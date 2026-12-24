@@ -1,0 +1,78 @@
+/* WEB AJANI penceresi — masaüstünde sağ altta yüzen holo pencere, telefonda alt sayfa */
+.wa { position: fixed; right: 16px; bottom: 96px; width: min(440px, calc(100vw - 32px)); max-height: min(720px, calc(100vh - 170px)); z-index: 58;
+  display: flex; flex-direction: column; background: linear-gradient(180deg, rgba(4, 22, 38, .94), rgba(2, 12, 22, .96)); border: 1px solid var(--line);
+  border-radius: 6px; box-shadow: 0 10px 40px rgba(0, 0, 0, .55), 0 0 0 1px rgba(90, 216, 255, .06), var(--glow); backdrop-filter: blur(10px); overflow: hidden; }
+.wa.running { box-shadow: 0 10px 40px rgba(0, 0, 0, .55), 0 0 0 1px rgba(90, 216, 255, .45), 0 0 26px rgba(90, 216, 255, .25); }
+.wa-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); font: 600 12px var(--mono); letter-spacing: .22em; color: var(--cy2); text-shadow: var(--glow); cursor: default; }
+.wa-head .badge { letter-spacing: .1em; }
+.wa-head .wa-mode { flex: 1; min-width: 0; font: 10px var(--mono); letter-spacing: .08em; color: var(--muted); text-shadow: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wa-head .icon { width: 26px; height: 24px; padding: 0; font-size: 12px; }
+.wa-body { display: flex; flex-direction: column; gap: 8px; padding: 10px; min-height: 0; overflow: auto; }
+.wa.mini .wa-body { display: none; }
+.wa.mini { width: auto; min-width: 260px; cursor: pointer; }
+.wa.running .wa-head .badge { animation: pulse 1.2s ease-in-out infinite; }
+.wa-goal { font-size: 13px; color: var(--ice); }
+.wa-goal span { font: 10px var(--mono); letter-spacing: .2em; color: var(--gold); margin-right: 6px; }
+.wa-view { position: relative; aspect-ratio: 16 / 10; background: radial-gradient(ellipse at 50% 60%, #06223a 0%, #020b15 70%); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; flex: none; }
+.wa-view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.wa-view.noframe img { display: none; }
+.wa-view.noframe { aspect-ratio: auto; min-height: 84px; }
+.wa-view::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(90, 216, 255, .03) 0 1px, transparent 1px 3px); }
+.wa-view .b { position: absolute; width: 16px; height: 16px; border: 0 solid var(--cy); opacity: .8; pointer-events: none; z-index: 2; }
+.wa-view .b.a { top: 3px; left: 3px; border-top-width: 2px; border-left-width: 2px; }
+.wa-view .b.b2 { top: 3px; right: 3px; border-top-width: 2px; border-right-width: 2px; }
+.wa-view .b.c { bottom: 3px; left: 3px; border-bottom-width: 2px; border-left-width: 2px; }
+.wa-view .b.d { bottom: 3px; right: 3px; border-bottom-width: 2px; border-right-width: 2px; }
+.wa-url { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 3px 8px; font: 10px var(--mono); color: var(--cy2); background: linear-gradient(0deg, rgba(1, 8, 15, .9), transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wa-url:empty { display: none; }
+.wa-empty { position: relative; padding: 14px 12px; font-size: 12px; color: var(--muted); white-space: pre-line; text-align: center; }
+.wa-empty:empty { display: none; }
+.wa-q { border: 1px solid rgba(255, 195, 90, .5); background: rgba(255, 195, 90, .08); color: var(--ice); padding: 7px 9px; border-radius: 4px; font-size: 13px; }
+.wa-q b { color: var(--gold); margin-right: 4px; }
+.wa-steps { list-style: none; margin: 0; padding: 0 0 0 8px; border-left: 2px solid var(--cy-faint); max-height: 170px; overflow: auto; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+.wa-steps:empty { display: none; }
+.wa-steps li b { font: 600 10.5px var(--mono); color: var(--cy); margin-right: 4px; }
+.wa-steps li em { display: block; font-style: normal; color: var(--muted); font-size: 11px; }
+.wa-steps li.res { color: var(--ice); border-top: 1px solid var(--line); padding-top: 5px; white-space: pre-line; }
+.wa-steps li.res.done b { color: var(--ok); }
+.wa-steps li.res.failed b, .wa-steps li.res.stuck b { color: var(--gold); }
+.wa-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.wa-links:empty { display: none; }
+.wa-links a { font: 11px var(--mono); border: 1px solid var(--line); padding: 3px 8px; border-radius: 3px; text-decoration: none; }
+.wa-row { display: flex; gap: 6px; align-items: center; }
+.wa-row input { flex: 1; min-width: 0; background: rgba(0, 0, 0, .3); border: 1px solid var(--line); color: var(--ice); padding: 7px 8px; font: 13px var(--sans); border-radius: 3px; }
+.wa-meta { margin-left: auto; font: 10.5px var(--mono); color: var(--cy-dim); }
+@media (max-width: 760px) {
+  .wa { left: 6px; right: 6px; width: auto; bottom: calc(58px + var(--safe-b)); max-height: calc(100vh - 140px - var(--safe-t)); }
+  .wa.mini { left: auto; min-width: 0; }
+  .wa-row input { font-size: 16px; }   /* iOS: odaklanınca yakınlaştırmasın */
+  .wa-steps { max-height: 120px; }
+}
+
+/* Canlı Mod kamerası: resim içinde resim önizleme (Jarvis sizi görüyor) */
+#livecam { position: fixed; top: calc(64px + var(--safe-t)); right: 16px; width: 220px; aspect-ratio: 3 / 4; z-index: 57; border: 1px solid var(--cy); border-radius: 6px; overflow: hidden;
+  background: #000; box-shadow: 0 8px 30px rgba(0, 0, 0, .6), var(--glow); }
+#livecam video { width: 100%; height: 100%; object-fit: cover; display: block; }
+#livecam.mirror video { transform: scaleX(-1); }
+#livecam::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(90, 216, 255, .05) 0 1px, transparent 1px 3px); box-shadow: inset 0 0 40px rgba(0, 0, 0, .55); }
+#livecam .lc-tag { position: absolute; left: 0; right: 0; top: 0; z-index: 2; padding: 5px 8px; font: 600 9.5px var(--mono); letter-spacing: .14em; color: var(--cy2); background: linear-gradient(180deg, rgba(1, 8, 15, .85), transparent); text-shadow: var(--glow); }
+#livecam .lc-tag::first-letter { color: var(--red); }
+#livecam .lc-bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; justify-content: center; gap: 8px; padding: 8px; background: linear-gradient(0deg, rgba(1, 8, 15, .85), transparent); }
+#livecam .lc-bar button { width: 34px; height: 30px; border: 1px solid var(--line); border-radius: 4px; background: rgba(4, 22, 38, .75); color: var(--ice); font-size: 14px; padding: 0; }
+#livecam.talk [data-k="comment"] { border-color: var(--cy); box-shadow: var(--glow); }
+#livecam:not(.talk) [data-k="comment"] { opacity: .45; }
+#livecam .b { position: absolute; width: 14px; height: 14px; border: 0 solid var(--cy); z-index: 3; pointer-events: none; }
+#livecam .b.a { top: 3px; left: 3px; border-top-width: 2px; border-left-width: 2px; }
+#livecam .b.b2 { top: 3px; right: 3px; border-top-width: 2px; border-right-width: 2px; }
+#livecam .b.c { bottom: 3px; left: 3px; border-bottom-width: 2px; border-left-width: 2px; }
+#livecam .b.d { bottom: 3px; right: 3px; border-bottom-width: 2px; border-right-width: 2px; }
+body.wa-open #livecam { right: calc(min(440px, 100vw - 32px) + 28px); width: 150px; }
+#btn-cam.on { color: var(--gold); border-color: var(--gold); box-shadow: 0 0 12px rgba(255, 195, 90, .35); }
+@media (max-width: 760px) {
+  #livecam { width: 112px; top: auto; bottom: calc(128px + var(--safe-b)); right: 8px; }
+  body.wa-open #livecam { width: 78px; right: auto; left: 8px; bottom: auto; top: calc(52px + var(--safe-t)); }
+  body.wa-open #livecam .lc-tag, body.wa-open #livecam .lc-bar { display: none; }
+  #livecam .lc-tag { font-size: 8px; letter-spacing: .08em; padding: 4px 5px; }
+  #livecam .lc-bar { gap: 4px; padding: 5px; }
+  #livecam .lc-bar button { width: 30px; height: 28px; font-size: 13px; }
+}

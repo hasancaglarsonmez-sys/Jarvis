@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Literal, Optional
 
 from ..config import data_dir
@@ -71,11 +72,16 @@ class _Browser:
             self.pw = await async_playwright().start()
         profile = data_dir() / "browser-profile"
         last_err = None
-        for channel in (self.channel, "chrome", "msedge", None):
+        # JARVIS_BROWSER_EXE: başka bir Chromium tabanlı tarayıcı (Brave, Opera, taşınabilir Chrome…)
+        exe = os.environ.get("JARVIS_BROWSER_EXE", "").strip()
+        headless = os.environ.get("JARVIS_BROWSER_HEADLESS") == "1"
+        for channel in ((f"exe:{exe}",) if exe else ()) + (self.channel, "chrome", "msedge", None):
             try:
-                kw = dict(user_data_dir=str(profile), headless=False, no_viewport=True,
+                kw = dict(user_data_dir=str(profile), headless=headless, no_viewport=not headless,
                           args=["--start-maximized"])
-                if channel:
+                if channel and channel.startswith("exe:"):
+                    kw["executable_path"] = channel[4:]
+                elif channel:
                     kw["channel"] = channel
                 self.ctx = await self.pw.chromium.launch_persistent_context(**kw)
                 break

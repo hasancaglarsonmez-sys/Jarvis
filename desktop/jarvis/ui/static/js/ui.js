@@ -13,6 +13,8 @@ import { spectralSphere, blueprint, dictation, filmTheme, setFilmTheme } from ".
 import { openSimulator } from "./sim/panel.js";
 import { simulate, formatSummary, pickSimFile } from "./sim/index.js";
 import { openMap, getLocation, setTileSource, TILE_SOURCES } from "./maps.js";
+import { webAgentPanel } from "./webagent-ui.js";
+import { camPip } from "./livecam.js";
 
 const model3d = () => import("./model3d/viewer.js");  // three.js yalnızca 3D açılınca yüklenir
 const BINARY = /\.(png|jpe?g|gif|webp|stl|glb|mp4|webm|zip|bin|hex|elf)$/i;
@@ -93,7 +95,7 @@ const QUICK = [
   ["Arduino projesi", "Arduino Uno ile ultrasonik sensörlü mesafe ölçer projesi yap: kod, bağlantı şeması ve malzeme listesi."],
   ["Python oyunu", "Python ile basit bir yılan oyunu yaz ve kaydet."], ["Spotify'ı aç", "Spotify'ı aç ve müzik çal."],
   ["Pi durumu", "Raspberry Pi durumunu göster."], ["Sistem bilgisi", "Bilgisayarın CPU, RAM ve disk durumu nedir?"],
-  ["🧭 Navigasyon", "#nav"], ["3D model", "Bana 3D bir masa lambası tasarla ve göster."],
+  ["🧭 Navigasyon", "#nav"], ["🌐 Web ajanı", "#web"], ["3D model", "Bana 3D bir masa lambası tasarla ve göster."],
 ];
 
 export function initUI(app) {
@@ -132,6 +134,8 @@ export function initUI(app) {
     const lb = $("#btn-live");
     lb.classList.toggle("on", !!S.live?.active && S.live.state !== "connecting");
     lb.classList.toggle("busy", S.live?.state === "connecting");
+    $("#btn-cam").classList.toggle("hidden", !S.live?.active || S.live.state === "connecting");
+    $("#btn-cam").classList.toggle("on", !!S.cam?.on);
     $("#live-tele").textContent = S.live?.active ? (S.live.where === "device" ? "CİHAZDA · " : "PC · ") + (STATE_LABEL[S.live.state] || S.live.state).toUpperCase() : "KAPALI";
   }
   const sub = (t) => ($("#status-sub").textContent = t || "");
@@ -254,6 +258,13 @@ export function initUI(app) {
   }
 
   // --------------------------------------------------- kendini geliştirme
+  const web = webAgentPanel(app, { sys, sub });
+  const camErr = (e) => addMsg("error", "⚠ Kamera: " + (e?.name === "NotAllowedError" ? "izin verilmedi (Ayarlar → Safari/Tarayıcı → Kamera)" : e?.message || e));
+  const pip = camPip({
+    onFlip: () => app.liveCamFlip?.().catch(camErr),
+    onClose: () => app.liveCamera?.(false).catch(camErr),
+    onComment: (v) => { app.liveCamComment?.(v); sub(v ? "💬 kendiliğinden yorum açık" : "💬 kendiliğinden yorum kapalı"); },
+  });
   const ext = typeof document !== "undefined" ? new ExtensionHost({ app, notify: (t, speak) => { sys(t); if (speak) app.say(t.replace(/^🧩 /, "")); } }) : null;
   // bu cihazda (PC'siz) kurulmuş uzantılar açılışta yüklensin
   if (ext) setTimeout(() => ext.reload(), 1200);
@@ -460,6 +471,7 @@ export function initUI(app) {
       case "game_state": renderGame(ev); break;
       case "llm_notice": sys("🔁 " + ev.text); app.refreshState?.(); break;
       case "game_step": gameStep(ev); break;
+      case "web_agent_state": case "web_agent_step": case "web_agent_frame": web.handle(ev); break;
       case "confirm_request": showConfirm(ev); break;
       case "confirm_timeout": if (S.confirm?.id === ev.id) hideConfirm(); break;
       case "error": addMsg("error", "⚠ " + ev.message); blip(200, .15, .04, "square"); break;
@@ -551,7 +563,15 @@ export function initUI(app) {
         if (ev.hear !== undefined && !!ev.hear !== !!S.liveHear) { S.liveHear = !!ev.hear; refreshCore(); }
         break;
       }
-      case "live_camera": break;
+      case "live_camera": {
+        const was = !!S.cam?.on;
+        S.cam = { on: !!ev.on, facing: ev.facing, comment: ev.comment };
+        if (ev.on && ev.stream) pip.show(ev); else pip.hide();
+        if (!was && ev.on) { sys("📷 Kamera açık — Jarvis sizi görüyor" + (ev.comment ? "; yeni bir şey olunca kendiliğinden yorum yapar" : "")); }
+        if (was && !ev.on) sys("📷 Kamera kapandı");
+        refreshCore();
+        break;
+      }
       case "screen": showFrame(ev.data); break;
       case "screen_error": $("#screen-hint").textContent = "Ekran alınamadı: " + ev.message; $("#screen-hint").classList.remove("hidden"); break;
       case "online": setConn("online", ev.label); break;
@@ -575,6 +595,7 @@ export function initUI(app) {
   $("#btn-stop").onclick = () => app.stop();
   $("#btn-mic").onclick = () => app.mic();
   $("#btn-live").onclick = () => app.toggleLive();
+  $("#btn-cam").onclick = () => app.liveCamera(!app.liveCamOn()).catch(camErr);
   $("#btn-attach").onclick = () => $("#file").click();
   async function addImage(file) {
     const img = await createImageBitmap(file).catch(() => null);
@@ -594,6 +615,7 @@ export function initUI(app) {
   $("#quick").innerHTML = QUICK.map(([l, q]) => `<button data-q="${esc(q)}">${esc(l)}</button>`).join("");
   $$("#quick button").forEach((b) => (b.onclick = () => {
     setTab("chat");
+    if (b.dataset.q === "#web") { web.open(); return; }
     if (b.dataset.q === "#nav") { import("./nav.js").then((n) => n.openNav({ home: app.settings?.homeLocation || "", work: app.settings?.workLocation || "", speak: (t) => app.navSpeak?.(t) })); return; }
     submit(b.dataset.q);
   }));
@@ -733,6 +755,7 @@ export function initUI(app) {
   $("#btn-pair").onclick = () => openPair();
   if (app.mode === "host") Object.assign($("#btn-pair"), { textContent: "📱", title: "Telefona / iPad'e kur" });
   $("#btn-projects").onclick = () => openProjects();
+  $("#btn-web").onclick = () => web.open();
   $("#btn-settings").onclick = () => openSettings();
   $("#settings-close").onclick = $("#settings-cancel").onclick = () => $("#settings").classList.add("hidden");
   $("#settings").addEventListener("click", (e) => { if (e.target.id === "settings") $("#settings").classList.add("hidden"); });
@@ -1225,7 +1248,9 @@ export function initUI(app) {
       </fieldset><fieldset><legend>Canlı Mod (bu cihaz)</legend>
       ${fld("Model", txt("live.model", s.live.model))}
       ${fld("Ses", sel("live.voice", s.live.voice, LIVE_VOICES))}
-      ${fld("Kamera", chk("live.camera", s.live.camera), "PC bağlı değilken kamerayı Jarvis'e göster (PC bağlıyken PC ekranı gösterilir).")}
+      ${fld("Kamerayla başla", chk("live.camera", s.live.camera), "PC bağlı değilken Canlı Mod kamera açık başlasın. Oturum sırasında 📷 düğmesiyle her zaman açıp kapatabilirsiniz (PC bağlıyken de).")}
+      ${fld("Kamera yönü", sel("live.cameraFacing", s.live.cameraFacing || "user", [["user", "Ön kamera — Jarvis sizi görsün"], ["environment", "Arka kamera — çevreyi göstersin"]]))}
+      ${fld("Kendiliğinden yorum", chk("live.camComment", s.live.camComment !== false), "Kamera açıkken sahnede yeni bir şey olunca (siz sessizken) Jarvis ara sıra kısa bir yorum yapar.")}
       ${fld("Konuşma kapısı", chk("live.speechGate", s.live.speechGate !== false), "Kimse konuşmuyorken ortam sesi gönderilmez; Jarvis gürültüden/TV'den hayali cümleler duymaz.")}
       ${fld("Mikrofon hassasiyeti", sel("live.micSensitivity", s.live.micSensitivity || "normal", [["high", "Yüksek — kısık sesle de duysun"], ["normal", "Normal"], ["low", "Düşük — gürültülü ortam"]]), "Jarvis bazen sizi duymuyorsa Yüksek; TV'den/gürültüden söz uyduruyorsa Düşük. Konuşurken üstte 'DUYUYORUM' yazar.")}
     </fieldset><fieldset><legend>Ses</legend>
@@ -1283,7 +1308,7 @@ export function initUI(app) {
 
   return {
     handle, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen, showBlueprint, simOpen,
-    setStepBtn, setSpeakBtn, core, state: S, ext,
+    setStepBtn, setSpeakBtn, core, state: S, ext, web,
     setPartial(t) { sub(t ? "“" + t + "”" : ""); },
     setVoice(v) { S.voice = v; refreshCore(); },
   };

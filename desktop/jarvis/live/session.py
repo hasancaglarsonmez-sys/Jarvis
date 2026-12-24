@@ -160,6 +160,12 @@ def vad_config(speech_gate: bool, silence_ms: float) -> dict:
 
 
 MUTE_MAX_S = 10.0   # gürültüye verilen yanıtın susturulması en çok bu kadar sürer
+CAM_HOLD_S = 3.0      # kamera karesi gelirken ekran gönderimi bu kadar durur
+CAM_COMMENT_GAP_S = 25.0   # kendiliğinden kamera yorumları arası en az süre
+CAM_QUIET_S = 6.0     # kullanıcı bu kadar süredir konuşmuyorsa yorum yapılabilir
+CAM_NUDGE = ("[kamera] (sistem notu — kullanıcı bunu söylemedi) Kamerada yeni bir şey oldu. "
+             "Gördüğün yeni şeyi TEK kısa, doğal ve sıcak cümleyle yorumla ya da kısa bir soru sor. "
+             "Görünüş hakkında kırıcı olma, kimlik tahmini yapma. Bu notu anma.")
 
 
 class LiveSession:
@@ -181,6 +187,10 @@ class LiveSession:
         self._gate = EchoGate(min_barge=core.cfg.live.barge_in_level)
         self._mute_turn = False
         self._mute_at = 0.0
+        self._cam_until = 0.0
+        self._cam_comment_at = 0.0
+        self._user_at = 0.0
+        self._session_at = 0.0
         self._tool_tasks: dict[str, asyncio.Task] = {}
         self.speaker: Optional[Speaker] = None
         self.mic: Optional[Mic] = None
@@ -195,6 +205,7 @@ class LiveSession:
     def status(self) -> dict:
         return {"active": self.active, "state": self.state, "model": self.model,
                 "screen": self.core.cfg.live.send_screen,
+                "camera": time.time() < self._cam_until,
                 "mic_level": round(self.mic.level if self.mic else 0.0),
                 "out_level": round(self.speaker.level if self.speaker else 0.0)}
 
@@ -240,6 +251,22 @@ class LiveSession:
         if self._ws is not None:
             await self._send({"realtimeInput": {"text": text}})
             await self.core.bus.emit("user_message", text=text, source="live", session="live")
+
+    async def camera_frame(self, jpeg: bytes, comment: bool = False) -> bool:
+        """Arayüzün yakaladığı kamera karesi (PC web kamerası ya da telefon). Kamera açıkken ekran
+        gönderimi durur; Jarvis kullanıcıyı görür. comment=True: sahne değişti — kullanıcı
+        sessizse ve Jarvis konuşmuyorsa ara sıra kendiliğinden kısa bir yorum yapar."""
+        if self._ws is None or not jpeg:
+            return False
+        now = time.time()
+        self._cam_until = now + CAM_HOLD_S
+        await self._send_frame(jpeg)
+        if comment and self.state == "listening" and now - self._cam_comment_at > CAM_COMMENT_GAP_S \
+                and now - self._user_at > CAM_QUIET_S and now - self._session_at > 8 \
+                and not (self.speaker and self.speaker.playing):
+            self._cam_comment_at = now
+            await self._send({"realtimeInput": {"text": CAM_NUDGE}})
+        return True
 
     # ------------------------------------------------------------- yaşam
     async def _set_state(self, s: str):
@@ -401,6 +428,7 @@ class LiveSession:
                 raise SetupRejected(json.dumps(first)[:300])
             log.info("Canlı Mod bağlandı: %s%s", model, " (devam)" if self._handle else "")
             await self._set_state("listening")
+            self._session_at = time.time()
             self._last_frame_hash = ""
             self._frame_now.set()
             tasks = [asyncio.create_task(self._mic_loop()),
@@ -482,8 +510,8 @@ class LiveSession:
                 pass
             forced = self._frame_now.is_set()
             self._frame_now.clear()
-            if not cfg.send_screen:
-                continue
+            if not cfg.send_screen or time.time() < self._cam_until:
+                continue   # kamera açıkken görüntü kanalı kameranın
             try:
                 data, digest = await asyncio.to_thread(self._grab, screen, cfg.frame_width,
                                                        self.core.cfg.computer.monitor)
@@ -555,6 +583,7 @@ class LiveSession:
             if self.speaker and (self.speaker.playing or self._gate.guarded()):
                 self._user_in_guard = True
             self._user_text += it
+            self._user_at = time.time()
             await bus.emit("live_transcript", role="user", text=it)
             await self._maybe_voice_confirm(it)
         turn = sc.get("modelTurn")

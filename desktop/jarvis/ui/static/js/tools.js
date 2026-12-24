@@ -6,6 +6,7 @@ import { simulate, formatSummary, pickSimFile, detectKind } from "./sim/index.js
 import { findPlaces, placesText, geocode, getLocation, reverseGeocode, haversine } from "./maps.js";
 import { getRoutes, routeSummary, normMode, externalLinks, savedPlace, fmtDist } from "./nav-core.js";
 import { localUpgrader, localExtensions, manageLocal, slugify as extSlug } from "./upgrade-local.js";
+import { localWebAgent } from "./webagent-local.js";
 import { parseSpec, specHelp } from "./model3d/spec.js";
 
 const slug3d = (s) => String(s || "model").toLocaleLowerCase("tr").replace(/ç/g, "c").replace(/ğ/g, "g").replace(/ı/g, "i").replace(/ö/g, "o").replace(/ş/g, "s").replace(/ü/g, "u")
@@ -101,6 +102,30 @@ export function buildTools() {
       const g = ctx.router.gemini;
       if (!g) return "Sayfa okumak için Gemini anahtarı gerekli (Ayarlar).";
       return g.grounded(`Bu sayfayı oku: ${a.url}\n${a.question ? "Soru: " + a.question : "Önemli içeriği Türkçe özetle."}`, { tool: "url_context", signal: ctx.signal });
+    });
+
+  // Web ajanı: PC bağlıysa PC'nin tarayıcısını fare/klavyeyle kullanır (tıklar, yazar, sepete ekler);
+  // PC yoksa bu cihazda çok adımlı araştırma yapar (iOS başka sitelere tıklamaya izin vermez).
+  const webPC = (ctx) => ctx.pc?.connected ? ctx.pc : null;
+  add("web_agent_start", "WEB AJANI: web sitelerinde birden çok adım gereken işi OTONOM yapar. PC bağlıysa PC'deki tarayıcıyı fare ve klavyeyle kullanır (arar, tıklar, yazar, form doldurur, sepete ekler; ödeme/gönderme öncesi sorar). PC yoksa telefonda internette arayıp sayfaları okuyarak araştırır ve bağlantılarla sonuç verir. Örn: \"Trendyol'da en ucuz 1 TB SSD'yi bul\", \"yarın Ankara–İzmir uçak fiyatlarına bak\". Arka planda çalışır, hemen döner; sonuç sohbete gelir.",
+    S({ goal: P("string", "Hedefin eksiksiz tarifi (kullanıcının verdiği ayrıntılarla)"), url: P("string", "Başlangıç adresi (isteğe bağlı)") }, ["goal"]), async (a, ctx) => {
+      const pc = webPC(ctx);
+      if (pc) { const r = await pc.api("/api/webagent", { method: "POST", body: { action: "start", goal: a.goal, url: a.url || "" } }); return r.message || "Başladı."; }
+      const w = localWebAgent();
+      return w ? w.start(a.goal, a.url) : "Web ajanı hazır değil.";
+    });
+  add("web_agent_control", "Çalışan web ajanını yönetir: status (durum), hint (text: ajana talimat ya da sorusunun cevabı), pause, resume, stop.",
+    S({ action: P("string", "İşlem", { enum: ["status", "hint", "pause", "resume", "stop"] }), text: P("string", "hint için metin") }, ["action"]), async (a, ctx) => {
+      const pc = webPC(ctx);
+      const s = pc ? await pc.api("/api/webagent", { method: "POST", body: { action: a.action, text: a.text || "" } }) : (() => {
+        const w = localWebAgent(); if (!w) return null;
+        const message = a.action === "stop" ? w.stop("kullanıcı istedi") : a.action === "pause" ? w.pause(true) : a.action === "resume" ? (w.paused ? w.pause(false) : w.hint(a.text || "devam")) : a.action === "hint" ? w.hint(a.text) : "";
+        return { ...w.status(), message };
+      })();
+      if (!s) return "Web ajanı hazır değil.";
+      if (s.message) return s.message;
+      if (!s.active) return "Web ajanı çalışmıyor." + (s.result ? ` Son sonuç (${s.status}): ${s.result}` : "");
+      return `Çalışıyor (${s.status}${s.paused ? ", duraklatıldı" : ""}) · hedef: ${s.goal} · adım ${s.step}${s.question ? " · SORU: " + s.question : ""} · son: ${(s.steps || []).slice(-4).map((x) => "#" + x.step + " " + x.action).join("; ")}`;
     });
 
   add("weather", "Bir şehrin güncel hava durumu ve 3 günlük tahmini (şehir boşsa konum kullanılır).",

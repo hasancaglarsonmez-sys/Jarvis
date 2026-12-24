@@ -436,6 +436,27 @@ def create_app(core: "JarvisCore") -> FastAPI:
             msg = ""
         return {**g.status(), "message": msg}
 
+    # ------------------------------------------------------------ web ajanı
+    @app.get("/api/webagent", dependencies=[Depends(auth)])
+    async def webagent_status():
+        return core.web.status()
+
+    @app.post("/api/webagent", dependencies=[Depends(auth)])
+    async def webagent_action(body: dict[str, Any]):
+        action = str(body.get("action", "status"))
+        w = core.web
+        if action == "start":
+            msg = await w.start(str(body.get("goal", "")), url=str(body.get("url", "")))
+        elif action == "stop":
+            msg = await w.stop("kullanıcı durdurdu")
+        elif action in ("pause", "resume"):
+            msg = w.pause(action == "pause")
+        elif action == "hint":
+            msg = w.hint(str(body.get("text", "")))
+        else:
+            msg = ""
+        return {**w.status(), "message": msg}
+
     @app.get("/api/stats", dependencies=[Depends(auth)])
     async def stats():
         return await asyncio.to_thread(system_stats, core)
@@ -594,6 +615,14 @@ def create_app(core: "JarvisCore") -> FastAPI:
                            if action == "stop" else core.live.toggle())
                 elif kind == "live_text":
                     await core.live.send_text(str(msg.get("text", "")))
+                elif kind == "live_frame":
+                    # arayüzün web kamerası → Canlı Mod (Jarvis kullanıcıyı görür)
+                    try:
+                        jpeg = base64.b64decode(str(msg.get("data", "")), validate=False)
+                    except Exception:
+                        jpeg = b""
+                    if jpeg[:2] == b"\xff\xd8" and len(jpeg) < 2_000_000:
+                        await core.live.camera_frame(jpeg, bool(msg.get("comment")))
                 elif kind == "media_result":
                     core.media.resolve(str(msg.get("id", "")), msg)
                 elif kind == "upgrade_test_result":

@@ -303,6 +303,7 @@ export class Workshop {
       case "llm_notice": this.log("llm", ev.text); break;
       case "upgrade_progress": this.log("up", `${ev.slug}: ${ev.step || ev.status}`); break;
       case "game_step": this.log("tool", `oyun: ${ev.thought || ev.action || ""}`); break;
+      case "web_agent_step": this.log("tool", `web ajanı #${ev.step}: ${ev.action || ""}`); break;
       case "error": this.log("err", ev.message || ev.text || "hata"); break;
     }
   }
