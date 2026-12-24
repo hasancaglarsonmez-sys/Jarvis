@@ -176,6 +176,16 @@ class SafetyConfig(BaseModel):
     confirm_timeout: float = 90.0
 
 
+class HomeProfile(BaseModel):
+    """Kullanıcının tanıttığı ev bilgileri (agent/persona.py HOME_FIELDS ile aynı anahtarlar)."""
+    about: str = ""        # ev ve odalar
+    people: str = ""       # evde yaşayanlar
+    devices: str = ""      # cihazlar ve akıllı ev
+    routines: str = ""     # rutinler
+    preferences: str = ""  # tercihler
+    notes: str = ""        # diğer
+
+
 class AgentConfig(BaseModel):
     max_steps: int = 45
     language: str = "tr"
@@ -186,6 +196,10 @@ class AgentConfig(BaseModel):
     fast_intents: bool = True
     keep_screenshots: int = 2
     step_confirm: bool = False  # her PC eyleminden önce onay iste (adım adım mod)
+    address: str = "efendim"    # Jarvis'in kullanıcıya hitabı
+    wit: Literal["az", "orta", "çok"] = "orta"   # mizah dozu
+    persona_note: str = ""      # kişilik hakkında ek istek
+    home: HomeProfile = Field(default_factory=HomeProfile)
 
 
 class PiConfig(BaseModel):

@@ -48,3 +48,34 @@ test("searchHistory: Türkçe büyük/küçük harf, en çok eşleşen önce", (
   assert.equal(memory.searchHistory("istanbul IŞIK")[0].text, "İstanbul ofisinde ışıkları aç");
   assert.deepEqual(memory.searchHistory("uzay gemisi"), []);
 });
+
+test("sohbet ekranı: PC ve cihaz geçmişi zamana göre birleşir, tekrar yok", async () => {
+  const { mergeHistory } = await import("../../jarvis/ui/static/js/store.js");
+  const local = [{ role: "user", text: "alarm modülü kuralım", t: 1000 }, { role: "assistant", text: "Kurdum.", t: 2000 }, { role: "user", text: "canlı modda sordum", t: 5000 }];
+  const pc = [{ role: "user", text: "PC'de bir şey", t: 3000 }, { role: "assistant", text: "Tamam", t: 3500 }, { role: "user", text: "canlı modda sordum", t: 5050 }];
+  const m = mergeHistory(local, pc);
+  assert.deepEqual(m.map((h) => h.text), ["alarm modülü kuralım", "Kurdum.", "PC'de bir şey", "Tamam", "canlı modda sordum"]);
+  assert.ok(m.every((h) => !("_s" in h)));
+  // eski PC (zaman yok): hiçbir mesaj kaybolmaz
+  assert.equal(mergeHistory(local, [{ role: "user", text: "eski" }]).length, 4);
+  assert.equal(mergeHistory(Array.from({ length: 150 }, (_, i) => ({ role: "user", text: "m" + i, t: i + 1 })), [], 100).length, 100);
+});
+
+test("yeniden bağlanınca ekran silinmez: yalnızca eksik son mesajlar eklenir", async () => {
+  const { historyPlan, histKey } = await import("../../jarvis/ui/static/js/store.js");
+  const hist = [{ role: "user", text: "a" }, { role: "assistant", text: "b" }, { role: "user", text: "c" }, { role: "assistant", text: "d" }];
+  const keys = (l) => l.map(histKey);
+  assert.deepEqual(historyPlan([], hist), { full: true, items: hist });
+  // ekranda a,b,c var (+ kartlar): yalnızca d eklenir
+  assert.deepEqual(historyPlan(keys(hist.slice(0, 3)), hist), { full: false, items: [hist[3]] });
+  // ekranda her şey var: hiçbir şey eklenmez, silinmez
+  assert.deepEqual(historyPlan(keys(hist), hist), { full: false, items: [] });
+  // geçmiş boş geldi (eski/boş arka uç): ekran korunur
+  assert.deepEqual(historyPlan(keys(hist), []), { full: false, items: [] });
+  // ekranda yazılı olmayan daha eski mesajlar geldi (açılışta PC geçmişi sonradan geldi): baştan çiz
+  assert.equal(historyPlan(keys([hist[2], hist[3]]), hist).full, true);
+  // bambaşka bir konuşma: baştan çiz
+  assert.equal(historyPlan([histKey({ role: "user", text: "zzz" })], hist).full, true);
+  // PC'nin eklediği "[Kendini geliştirme] " öneki eşleşmeyi bozmaz
+  assert.equal(histKey({ role: "assistant", text: "[Kendini geliştirme] Kuruldu" }), histKey({ role: "assistant", text: "Kuruldu" }));
+});

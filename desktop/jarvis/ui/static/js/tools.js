@@ -1,13 +1,16 @@
 // Cihaz üzerinde (PC olmadan) çalışan araçlar.
 import { captureCamera, renderAd, normalizeScript } from "./adstudio.js";
 import * as circuit from "./circuit.js";
-import { fs, memory } from "./store.js";
+import { fs, memory, saveSettings, profileOf } from "./store.js";
+import { HOME_FIELDS, HOME_KEYS, homeBlock, updateHome } from "./persona.js";
 import { simulate, formatSummary, pickSimFile, detectKind } from "./sim/index.js";
 import { findPlaces, placesText, geocode, getLocation, reverseGeocode, haversine } from "./maps.js";
 import { getRoutes, routeSummary, normMode, externalLinks, savedPlace, fmtDist } from "./nav-core.js";
 import { localUpgrader, localExtensions, manageLocal, slugify as extSlug } from "./upgrade-local.js";
 import { localWebAgent } from "./webagent-local.js";
 import { parseSpec, specHelp } from "./model3d/spec.js";
+import { fetchMolecule, describeMolecule, balance as balanceEq, molarMass, composition, formulaString, parseFormula } from "./science/chem.js";
+import { PRESETS as PHYS, describe as physDescribe, normalizeParams as physParams, guessKind as physKind } from "./science/physics.js";
 
 const slug3d = (s) => String(s || "model").toLocaleLowerCase("tr").replace(/ç/g, "c").replace(/ğ/g, "g").replace(/ı/g, "i").replace(/ö/g, "o").replace(/ş/g, "s").replace(/ü/g, "u")
   .normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "model";
@@ -250,6 +253,47 @@ export function buildTools() {
       try { spec = JSON.parse(f.content ?? (await fs.read(f.path))); } catch (e) { return "model.json okunamadı: " + e.message; }
       ctx.emit({ type: "model3d_show", spec, name: spec.name || a.name, path: f.path.replace(/\/model\.json$/, ""), mode: a.mode });
       return `"${spec.name || a.name}" 3D görüntüleyicide açıldı.`;
+    });
+
+  add("home_profile", "EV BİLGİLERİ profili: kullanıcının evini tanıttığı bölümleri okur/günceller (about: ev ve odalar, people: evde yaşayanlar, devices: cihazlar ve akıllı ev, routines: rutinler, preferences: tercihler, notes: diğer). Kullanıcı evini, odalarını, ailesini, evcil hayvanını, cihazlarını ya da alışkanlıklarını anlatınca update ile ilgili bölüme kısa ve düzgün bir satır olarak kaydet (append ekler, replace değiştirir, clear siler). Şifre ve kart bilgisi kaydetme.",
+    S({ action: P("string", "show ya da update", { enum: ["show", "update"] }), section: P("string", "Bölüm", { enum: HOME_KEYS }), text: P("string", "Kaydedilecek bilgi (kısa, düzgün cümle)"), mode: P("string", "append | replace | clear", { enum: ["append", "replace", "clear"] }) }, ["action"]),
+    async (a, ctx) => {
+      const s = ctx.settings;
+      if (a.action !== "update") return homeBlock(s.home) || "Ev bilgileri henüz boş. Kullanıcıya evini anlatmasını önerebilirsin.";
+      s.home = updateHome(s.home, a.section, a.text, a.mode || "append");
+      saveSettings(s);
+      if (ctx.pc?.connected) await ctx.pc.api("/api/profile", { method: "PUT", body: profileOf(s), timeout: 8000 }).catch(() => {});
+      ctx.emit({ type: "profile_changed", profile: profileOf(s) });
+      return `Ev bilgileri güncellendi (${HOME_FIELDS.find(([k]) => k === a.section)[1]}).`;
+    });
+
+  add("chemistry", "KİMYA laboratuvarı: (1) molecule — molekülün 3D yapısını holografik görüntüleyicide gösterir (top-çubuk/dolgu, CPK renkleri; PubChem'den, çevrimdışı temel moleküller) ve formül, molar kütle, IUPAC adı, bileşim döndürür; \"kafeinin yapısını göster\", \"glikoz molekülü\". (2) balance — tepkime denkleştirir (\"C3H8 + O2 -> CO2 + H2O\"). (3) mass — formülün molar kütlesi ve kütlece yüzde bileşimi. Sayısal sonuçları bu araçtan al, kafadan hesaplama.",
+    S({ task: P("string", "İş", { enum: ["molecule", "balance", "mass"] }), query: P("string", "Molekül adı (Türkçe/İngilizce), formül ya da PubChem CID; balance için tepkime; mass için formül"), show: P("boolean", "Pencerede göster (varsayılan evet)") }, ["task", "query"]),
+    async (a, ctx) => {
+      const q = String(a.query || "").trim();
+      if (a.task === "balance") {
+        const r = balanceEq(q);
+        if (a.show !== false) ctx.emit({ type: "chem_show", equation: q });
+        return `Denkleşmiş tepkime: ${r.plain} (katsayılar ${r.coeffs.join(":")})`;
+      }
+      if (a.task === "mass") {
+        const c = parseFormula(q), M = molarMass(c);
+        return `${formulaString(c)}: molar kütle ${M.toFixed(3)} g/mol · bileşim: ` + composition(c).map((x) => `${x.symbol} %${x.percent.toFixed(2)}`).join(", ");
+      }
+      const m = await fetchMolecule(q, { signal: ctx.signal });
+      if (a.show !== false) ctx.emit({ type: "chem_show", molecule: m, query: q });
+      return describeMolecule(m) + (a.show !== false ? " · kimya penceresinde 3D gösteriliyor" : "");
+    });
+
+  add("physics_sim", "FİZİK simülatörü: sahneyi canlı canlandırır (RK4 sayısal çözüm), kaydırıcılar, canlı grafik ve kapalı formül ↔ ölçülen karşılaştırması gösterir. Sahneler: projectile (eğik atış: v0 m/s, angle °, h0 m, g, drag), pendulum (sarkaç: L m, theta0 °, g, b sönüm), spring (yay-kütle: m kg, k N/m, x0 m, c), orbit (yörünge: r0 AU, vf dairesel hızın katı, M güneş kütlesi), collision (çarpışma: m1, v1, m2, v2, e esneklik), incline (eğik düzlem: angle °, mu, L m, g). Sayısal sonucu (menzil, periyot, son hız…) bu araçtan al.",
+    S({ scene: P("string", "Sahne", { enum: Object.keys(PHYS) }), params: P("object", "Parametreler (ör. {\"v0\": 30, \"angle\": 40})"), show: P("boolean", "Pencerede göster (varsayılan evet)") }, ["scene"]),
+    async (a, ctx) => {
+      const scene = PHYS[a.scene] ? a.scene : physKind(a.scene);
+      let given = a.params || {};
+      if (typeof given === "string") { try { given = JSON.parse(given); } catch { given = {}; } }   // Gemini boş nesneyi metin yollar
+      const params = physParams(scene, given);
+      if (a.show !== false) ctx.emit({ type: "phys_show", scene, params });
+      return physDescribe(scene, params);
     });
 
   add("find_places", "Yakındaki yerleri bulur ve HARİTADA gösterir: restoran, kafe, eczane, otel, benzinlik… \"Bana en yakın 5 yıldızlı restoranı bul\", \"yakında açık eczane\", \"Kadıköy'de iyi bir kahveci\" gibi isteklerde kullan. Konum yoksa cihazın konumunu alır. Puan/yorum/adres/uzaklık/yol tarifi döndürür (Gemini anahtarı varsa Google Haritalar verisiyle).",

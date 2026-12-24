@@ -109,6 +109,14 @@ class Memory:
                 (session, limit)).fetchall()
         return list(reversed(rows))
 
+    def history_rows(self, session: str, limit: int = 100) -> list[dict]:
+        """Arayüz için: [{"role", "text", "t" (ms)}], eskiden yeniye."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT role, content, created FROM messages WHERE session = ? ORDER BY id DESC LIMIT ?",
+                (session, limit)).fetchall()
+        return [{"role": r, "text": c, "t": int((t or 0) * 1000)} for r, c, t in reversed(rows)]
+
     def clear_history(self, session: str):
         with self._lock:
             self._db.execute("DELETE FROM messages WHERE session = ?", (session,))

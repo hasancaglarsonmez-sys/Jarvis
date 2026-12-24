@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal, Optional
 from ..llm import LLMError, LLMRouter, Message
 from ..llm.types import ImagePart
 from ..tools.registry import Registry, ToolResult
-from . import prompts
+from . import persona, prompts
 from .events import EventBus
 from .memory import Memory
 
@@ -47,6 +47,10 @@ KEYWORDS = {
             r"pubg|zelda|mario|tetris|yılan oyunu",
 }
 KEYWORDS["circuit"] = KEYWORDS["arduino"]
+KEYWORDS["science"] = (r"kimya|molekül|molekul|atom|element|bileşik|tepkime|reaksiyon|denkleş|formül|molar|"
+                       r"\bmol\b|pubchem|kafein|glikoz|fizik|simülat|simülasyon|sarkaç|eğik atış|menzil|"
+                       r"yörünge|gezegen|çarpışma|momentum|yay sabiti|ivme|yerçekimi|sürtünme|eğik düzlem|"
+                       r"periyot|hız(ı)? (hesapla|bul)|chemistry|physics|molecule")
 KEYWORDS["design"] = (r"\b3 ?d\b|üç boyut|3 boyut|tasarla|tasarım|modelle|\bmodel(i|ini|ini)? (yap|çiz|göster|aç)|"
                       r"\bstl\b|\bcad\b|\bglb\b|dişli|mekanik parça|prototip|hologram|holo\b|maket|"
                       r"kasa(sı)? (yap|tasarla)|muhafaza|enclosure|3d yazıcı|yazıcıdan bas")
@@ -99,7 +103,7 @@ def classify(text: str) -> tuple[str, set[str]]:
     for cat, pat in KEYWORDS.items():
         if re.search(pat, low):
             cats.add(cat)
-    heavy = cats & {"code", "arduino", "pi", "circuit", "design"}
+    heavy = cats & {"code", "arduino", "pi", "circuit", "design", "science"}
     if heavy or len(text) > 220:
         tier = "smart"
     elif FAST_HINT.search(low):
@@ -293,7 +297,7 @@ class Agent:
                         "ajan çalışırken tarayıcıya kendin dokunma.")
         system = prompts.build_system_prompt(
             user_name=self.cfg.agent.user_name, facts=facts, source=source, extra=extra,
-            workspace=str(self.cfg.workspace_dir), hidden_categories=hidden)
+            workspace=str(self.cfg.workspace_dir), hidden_categories=hidden, agent_cfg=self.cfg.agent)
         msgs = [Message.system(system)]
         for role, content in history_for(self.memory, session, self.cfg.agent.history_turns, text):
             msgs.append(Message(role=role, content=content))
@@ -391,6 +395,12 @@ def _preview_args(args: dict) -> dict:
     return out
 
 
+def profile_dict(cfg) -> dict:
+    """Kişilik + ev profili (telefonla eşitleme ve arayüz için)."""
+    a = cfg.agent
+    return {"address": a.address, "wit": a.wit, "persona_note": a.persona_note, "home": a.home.model_dump()}
+
+
 def register_meta_tools(registry: Registry, memory: Memory):
     @registry.tool("Ek araç gruplarını yükler. Gruplar: code (kodlama/terminal), arduino, "
                    "circuit (devre şeması), pi (Raspberry Pi), browser (web otomasyonu), "
@@ -423,6 +433,29 @@ def register_meta_tools(registry: Registry, memory: Memory):
         return "\n".join(f"[{time.strftime('%d.%m.%Y %H:%M', time.localtime(c))}] "
                          f"{'Kullanıcı' if r == 'user' else 'Jarvis'}: {t[:400]}"
                          for c, r, t in rows)
+
+    @registry.tool("EV BİLGİLERİ profili: kullanıcının evini tanıttığı bölümleri okur/günceller "
+                   "(about: ev ve odalar, people: evde yaşayanlar, devices: cihazlar ve akıllı ev, "
+                   "routines: rutinler, preferences: tercihler, notes: diğer). Kullanıcı evini, "
+                   "odalarını, ailesini, evcil hayvanını, cihazlarını ya da alışkanlıklarını anlatınca "
+                   "update ile ilgili bölüme kısa ve düzgün bir satır olarak kaydet (append ekler, "
+                   "replace değiştirir, clear siler). Şifre ve kart bilgisi kaydetme.",
+                   category="memory", thread="loop")
+    async def home_profile(action: Literal["show", "update"] = "show", section: str = "",
+                           text: str = "", mode: Literal["append", "replace", "clear"] = "append",
+                           ctx=None) -> str:
+        cfg = ctx.cfg
+        if action == "update":
+            try:
+                new = persona.update_home(cfg.agent.home.model_dump(), section, text, mode)
+            except ValueError as e:
+                return str(e)
+            cfg.agent.home = type(cfg.agent.home)(**new)
+            cfg.save()
+            await ctx.bus.emit("profile_changed", profile=profile_dict(cfg))
+            label = dict((k, l) for k, l, _ in persona.HOME_FIELDS)[section]
+            return f"Ev bilgileri güncellendi ({label})."
+        return persona.home_block(cfg.agent.home) or "Ev bilgileri henüz boş. Kullanıcıya evini anlatmasını önerebilirsin."
 
     @registry.tool("Hafızadaki bir bilgiyi siler (id ile).", category="memory", thread="loop")
     def forget(fact_id: int) -> str:

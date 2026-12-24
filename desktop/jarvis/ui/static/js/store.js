@@ -16,6 +16,10 @@ const DEFAULTS = {
   voice: { speak: true, lang: "tr-TR", autoSend: true },
   live: { model: "gemini-live-1", voice: "Charon", camera: false, cameraFacing: "user", camComment: true, speechGate: true, micSensitivity: "normal" },
   userName: "",
+  address: "efendim",                 // Jarvis'in hitabı
+  wit: "orta",                        // mizah dozu: az | orta | çok
+  personaNote: "",
+  home: { about: "", people: "", devices: "", routines: "", preferences: "", notes: "" },   // ev bilgileri
   homeLocation: "",
   workLocation: "",
   pad: { sens: 1.6, buttons: "space,shift,ctrl,e,r,f,q,tab,esc,1,2,3" },
@@ -40,6 +44,18 @@ export function loadSettings() {
 }
 export function saveSettings(s) { localStorage.setItem(KEY, JSON.stringify(s)); }
 
+/** Cihaz ayarları ↔ PC'deki /api/profile biçimi (kişilik + ev bilgileri). */
+export const profileOf = (s) => ({ address: s.address || "efendim", wit: s.wit || "orta", persona_note: s.personaNote || "", home: { ...(s.home || {}) } });
+export function applyProfile(s, p) {
+  if (!p) return s;
+  if (p.address) s.address = p.address;
+  if (p.wit) s.wit = p.wit;
+  if (p.persona_note !== undefined) s.personaNote = p.persona_note;
+  if (p.home) s.home = { ...(s.home || {}), ...p.home };
+  return s;
+}
+export const profileEmpty = (p) => !Object.values(p?.home || {}).some((v) => String(v || "").trim()) && (p?.address || "efendim") === "efendim" && !String(p?.persona_note || "").trim();
+
 // ----------------------------------------------------------------- hafıza
 const HIST_KEEP = 400;
 /** Modele gidecek geçmiş (PC'deki history_for ile aynı): son n mesaj, şimdiki söz hariç; eskiler
@@ -61,6 +77,43 @@ export function historyFor(hist, n = 30, current = "") {
   if (out.length && out.at(-1).role === "user") out.push({ role: "assistant", text: "(Bu mesaja yanıt veremedim — uygulama kapanmış ya da görev durdurulmuş olabilir.)" });
   return out;
 }
+// ---------------------------------------------------------- sohbet ekranı geçmişi
+/** Bir sohbet mesajının kimliği (ekrandaki ile kayıttakini eşleştirmek için). */
+export const histKey = (h) => `${h.role === "user" ? "user" : "assistant"}|${String(h.text || "").replace(/^\[[^\]\n]{1,32}\]\s*/, "").replace(/\s+/g, " ").trim().slice(0, 400)}`;
+
+/** Cihazdaki ve PC'deki geçmişi zamana göre tek akışta birleştirir (aynı mesaj iki tarafta varsa bir kez). */
+export function mergeHistory(local = [], pc = [], max = 100) {
+  const tag = (list, src) => (list || []).filter((h) => h && String(h.text || "").trim()).map((h, i) => ({ ...h, _s: src, _i: i }));
+  const A = tag(local, 0), B = tag(pc, 1);
+  const timed = B.length && B.every((h) => h.t > 0);
+  // eski PC sürümü zaman vermezse sıra bilinmez: önce cihazdakiler, sonra PC'dekiler
+  const all = timed ? [...A, ...B].sort((x, y) => (x.t || 0) - (y.t || 0) || x._s - y._s || x._i - y._i) : [...A, ...B];
+  const out = [];
+  for (const h of all) {
+    const k = histKey(h);
+    if (out.some((o) => o._s !== h._s && histKey(o) === k && Math.abs((o.t || 0) - (h.t || 0)) < 120000)) continue;
+    out.push(h);
+  }
+  return out.slice(-max).map(({ _s, _i, ...h }) => h);
+}
+
+/** Yeniden bağlanınca ekranı silmeden ne ekleneceği: ekrandaki son mesajı geçmişte bul, sonrasını ekle.
+ *  { full: true } yalnızca ekran boşsa ya da bambaşka bir konuşma geldiyse. */
+export function historyPlan(shownKeys = [], hist = []) {
+  if (!shownKeys.length) return { full: true, items: hist };
+  if (!hist.length) return { full: false, items: [] };
+  const shown = new Set(shownKeys);
+  for (let j = shownKeys.length - 1; j >= Math.max(0, shownKeys.length - 8); j--) {
+    for (let i = hist.length - 1; i >= 0; i--) {
+      if (histKey(hist[i]) !== shownKeys[j]) continue;
+      // çapadan önce ekranda olmayan bir mesaj varsa (ör. açılışta önce cihaz, sonra PC geçmişi geldi) baştan çiz
+      if (hist.slice(0, i).some((h) => !shown.has(histKey(h)))) return { full: true, items: hist };
+      return { full: false, items: hist.slice(i + 1).filter((h) => !shown.has(histKey(h))) };
+    }
+  }
+  return { full: true, items: hist };
+}
+
 export const memory = {
   facts() { try { return JSON.parse(localStorage.getItem("jarvis.facts") || "[]"); } catch { return []; } },
   add(text) {

@@ -38,7 +38,7 @@ WS_URL = ("wss://generativelanguage.googleapis.com/ws/"
 IN_RATE, OUT_RATE = 16000, 24000
 CHUNK = 1600  # 100 ms
 LIVE_CATEGORIES = {"computer", "apps", "system", "web", "files", "memory", "browser", "meta",
-                   "game"}
+                   "game", "science"}
 YES = re.compile(r"\b(evet|onaylıyorum|onayla|tamam|olur|yap|devam|yes|okay|ok)\b", re.I)
 NO = re.compile(r"\b(hayır|iptal|vazgeç|yapma|dur|no|cancel)\b", re.I)
 
@@ -389,7 +389,7 @@ class LiveSession:
                 f"- {'Kullanıcı' if r == 'user' else 'Jarvis'}: {t[:260]}" for r, t in recent)
         return prompts.build_system_prompt(
             user_name=core.cfg.agent.user_name, facts=facts, source="voice", extra=extra,
-            workspace=str(core.cfg.workspace_dir), base=prompts.LIVE)
+            workspace=str(core.cfg.workspace_dir), base=prompts.LIVE, agent_cfg=core.cfg.agent)
 
     def _setup(self, model: str, minimal: bool) -> dict:
         cfg = self.core.cfg.live

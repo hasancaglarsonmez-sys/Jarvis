@@ -1,0 +1,38 @@
+/* Bilim pencereleri: kimya laboratuvarı (#chem) ve fizik simülatörü (#phys) — m3-* düzenini kullanır */
+#chem, #phys { z-index: 59; }
+/* arkadaki sohbet/karşılama yazısı pencereden sızmasın */
+#chem .m3-box, #phys .m3-box { background: linear-gradient(180deg, rgba(6, 20, 32, .97), rgba(3, 11, 19, .98)); }
+.ch-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
+.ch-labels span { position: absolute; left: 0; top: 0; margin: -7px 0 0 -5px; font: 600 11px var(--mono); color: #eaffff; text-shadow: 0 0 4px #000, 0 0 8px rgba(90, 216, 255, .6); }
+.ch-labels span.h { font-size: 9px; opacity: .7; }
+.ch-search { display: flex; gap: 4px; }
+.ch-search input { flex: 1; min-width: 0; font: 12px var(--mono); }
+.ch-formula b { font: 600 20px var(--mono); color: var(--ice); letter-spacing: .04em; }
+.ch-formula .muted { font-size: 11px; margin-top: 2px; word-break: break-word; }
+.ch-comp { display: flex; flex-direction: column; gap: 3px; }
+.ch-row { position: relative; display: grid; grid-template-columns: 10px 24px 1fr auto; gap: 6px; align-items: center; font-size: 12px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+.ch-row i { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 6px rgba(255, 255, 255, .2); }
+.ch-row b { font-family: var(--mono); color: var(--ice); }
+.ch-row span { color: var(--muted); font-size: 11px; }
+.ch-row em { font: normal 11px var(--mono); color: var(--gold); }
+.ch-row u { position: absolute; left: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, var(--cy), transparent); text-decoration: none; }
+.ch-eq { font: 600 14px var(--mono); padding: 6px 8px; border-radius: 3px; border: 1px solid var(--line); word-break: break-word; }
+.ch-eq.ok { color: var(--ice); border-color: rgba(90, 216, 255, .45); box-shadow: inset 0 0 10px rgba(90, 216, 255, .12); }
+.ch-eq.err { color: var(--gold); border-style: dashed; font-weight: 400; font-size: 12px; }
+.ch-eq-out .muted { font-size: 10.5px; margin-top: 3px; }
+/* fizik */
+.ph-stage canvas { cursor: crosshair; }
+.ph-ctl { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; font-size: 11.5px; }
+.ph-ctl label { color: var(--text); }
+.ph-ctl output { font: 11px var(--mono); color: var(--gold); text-align: right; }
+.ph-ctl input[type=range] { grid-column: 1 / span 2; width: 100%; accent-color: var(--cy); margin: 0 0 4px; }
+.ph-res { font: 11.5px/1.6 var(--mono); color: var(--ice); }
+.ph-res div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dotted rgba(90, 216, 255, .15); }
+.ph-res div span { color: var(--muted); }
+.ph-res div b { font-weight: 600; color: var(--ice); }
+.ph-res div.chk b { color: #8dffb0; }
+.ph-graph { width: 100%; height: 120px; display: block; border: 1px solid var(--line); border-radius: 3px; background: rgba(2, 12, 22, .6); }
+@media (max-width: 760px) {
+  #chem.modal, #phys.modal { padding: 0; }
+  .ph-graph { height: 90px; }
+}

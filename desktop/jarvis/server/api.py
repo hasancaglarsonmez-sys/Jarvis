@@ -240,7 +240,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
 
     @app.get("/api/history", dependencies=[Depends(auth)])
     async def history(session: str = "default", limit: int = 50):
-        return [{"role": r, "text": t} for r, t in core.memory.history(session, limit)]
+        return core.memory.history_rows(session, max(1, min(400, limit)))
 
     @app.delete("/api/history", dependencies=[Depends(auth)])
     async def clear_history(session: str = "default"):
@@ -265,6 +265,33 @@ def create_app(core: "JarvisCore") -> FastAPI:
         core.cfg.update_from(patch)
         await core.reload()
         return core.cfg.public_dict()
+
+    # ------------------------------------------------ kişilik + ev bilgileri (telefonla eşitlenir)
+    @app.get("/api/profile", dependencies=[Depends(auth)])
+    async def get_profile():
+        from ..agent.core import profile_dict
+        return profile_dict(core.cfg)
+
+    @app.put("/api/profile", dependencies=[Depends(auth)])
+    async def put_profile(patch: dict[str, Any]):
+        from ..agent.core import profile_dict
+        from ..agent.persona import HOME_KEYS, HOME_LIMIT
+        a = core.cfg.agent
+        if "address" in patch:
+            a.address = str(patch["address"] or "").strip()[:60] or "efendim"
+        if patch.get("wit") in ("az", "orta", "çok"):
+            a.wit = patch["wit"]
+        if "persona_note" in patch:
+            a.persona_note = str(patch["persona_note"] or "")[:600]
+        home = patch.get("home")
+        if isinstance(home, dict):
+            cur = a.home.model_dump()
+            cur.update({k: str(home[k] or "")[:HOME_LIMIT] for k in HOME_KEYS if k in home})
+            a.home = type(a.home)(**cur)
+        core.cfg.save()
+        data = profile_dict(core.cfg)
+        await core.bus.emit("profile_changed", profile=data)
+        return data
 
     @app.get("/api/models", dependencies=[Depends(local_only)])
     async def models(provider: str):
@@ -553,8 +580,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
         core.media.clients += 1
         try:
             await send({"type": "hello", **core.state(),
-                        "history": [{"role": r, "text": t}
-                                    for r, t in core.memory.history("default", 100)]})
+                        "history": core.memory.history_rows("default", 100)})
             while True:
                 raw = await websocket.receive_text()
                 try:

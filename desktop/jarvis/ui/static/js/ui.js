@@ -1,9 +1,10 @@
 // Arayüz katmanı: sohbet, plan, reaktör, onay, ekran, ayarlar, eşleştirme, projeler.
 // main.js'ten gelen `app` nesnesi eylemleri sağlar; burada yalnızca DOM işleri vardır.
 import { buildCore, blip, sweepSound, soundsOn, setSounds } from "./hud.js";
-import { DEFAULT_PROVIDERS, fs, memory } from "./store.js";
+import { DEFAULT_PROVIDERS, fs, memory, histKey, historyPlan } from "./store.js";
 import { GeminiProvider, OpenAIProvider } from "./llm.js";
 import { makeZip } from "./zip.js";
+import { HOME_FIELDS } from "./persona.js";
 import { RemoteInput, DEFAULT_PAD } from "./remote-input.js";
 import { ExtensionHost, previewFrame } from "./extensions.js";
 import { captureCamera, renderAd } from "./adstudio.js";
@@ -97,6 +98,7 @@ const QUICK = [
   ["Python oyunu", "Python ile basit bir yılan oyunu yaz ve kaydet."], ["Spotify'ı aç", "Spotify'ı aç ve müzik çal."],
   ["Pi durumu", "Raspberry Pi durumunu göster."], ["Sistem bilgisi", "Bilgisayarın CPU, RAM ve disk durumu nedir?"],
   ["🧭 Navigasyon", "#nav"], ["🌐 Web ajanı", "#web"], ["3D model", "Bana 3D bir masa lambası tasarla ve göster."],
+  ["🧪 Kimya", "#chem"], ["⚛ Fizik", "#phys"],
 ];
 
 export function initUI(app) {
@@ -155,6 +157,7 @@ export function initUI(app) {
     body.innerHTML = md(text);
     el.appendChild(body);
     el._raw = text;
+    if (role === "user" || role === "assistant") el.dataset.k = histKey({ role, text });
     messages.appendChild(el);
     while (messages.children.length > 200) messages.firstChild.remove();
     scroll();
@@ -165,7 +168,11 @@ export function initUI(app) {
     if (!S.current) { S.current = addMsg("assistant", ""); S.current._raw = ""; S.current.classList.add("typing"); }
     return S.current;
   }
-  function setText(el, text) { el._raw = text; el.querySelector(".body").innerHTML = md(text); scroll(); }
+  function setText(el, text) {
+    el._raw = text; el.querySelector(".body").innerHTML = md(text);
+    if (el.dataset.k !== undefined) el.dataset.k = histKey({ role: el.classList.contains("user") ? "user" : "assistant", text });
+    scroll();
+  }
   messages.addEventListener("click", (e) => {
     if (e.target.classList.contains("copy")) {
       navigator.clipboard?.writeText(e.target.nextElementSibling.textContent);
@@ -414,9 +421,16 @@ export function initUI(app) {
       case "hello":
         setTimeout(() => ext?.reload(), 300);
         if (ev.version && $("#ver")) $("#ver").textContent = "v" + ev.version;
-        messages.innerHTML = "";
-        S.current = null; S.livePartial = { user: null, assistant: null };
-        (ev.history || []).slice(-100).forEach((h) => addMsg(h.role === "user" ? "user" : "assistant", h.text));
+        {
+          // Yeniden bağlanma/arka uç değişimi ekranı SİLMEZ: yalnızca eksik kalan son mesajlar eklenir
+          // (kartlar, görseller, harita listeleri yerinde kalır). Ekran boşsa ya da bambaşka bir
+          // konuşma geldiyse baştan çizilir.
+          const hist = (ev.history || []).slice(-100);
+          const plan = historyPlan([...messages.querySelectorAll(".msg[data-k]")].map((e) => e.dataset.k), hist);
+          if (plan.full) messages.innerHTML = "";
+          if (plan.full || !S.current) { S.current = null; S.livePartial = { user: null, assistant: null }; }
+          plan.items.forEach((h) => addMsg(h.role === "user" ? "user" : "assistant", h.text));
+        }
         S.status = ev.busy ? "thinking" : "idle";
         if (ev.voice) S.voice = ev.voice.state;
         if (ev.live) S.live = { ...ev.live, where: ev.local ? "device" : "pc" };
@@ -540,12 +554,19 @@ export function initUI(app) {
         })).catch((e) => app.mediaResult(ev.id, { error: e.message }));
         break;
       }
+      case "chem_show": case "phys_show":
+        if (ev.prefer && (ev.prefer === "remote") !== app.isRemote()) break;
+        openScience(ev);
+        break;
       case "model3d_show":
         if (ev.prefer && (ev.prefer === "remote") !== app.isRemote()) break;  // isteyen cihazda aç
         if (ev.png) model3dCard(ev);
         if (ev.show !== false) open3d(ev);
         break;
       case "files_changed": if (!$("#projects").classList.contains("hidden")) openProjects(); break;
+      case "profile_changed":
+        if (app.mode === "host" && hostSettings && ev.profile) { Object.assign(hostSettings.agent, { address: ev.profile.address, wit: ev.profile.wit, persona_note: ev.profile.persona_note, home: ev.profile.home }); }
+        break;
       case "device_paired": sys(`📱 ${ev.name} eşleştirildi`); if (!$("#pair").classList.contains("hidden")) openPair(); break;
       case "settings_changed": app.refreshState?.(); break;
       case "live_state": {
@@ -617,6 +638,8 @@ export function initUI(app) {
   $$("#quick button").forEach((b) => (b.onclick = () => {
     setTab("chat");
     if (b.dataset.q === "#web") { web.open(); return; }
+    if (b.dataset.q === "#chem") { openScience({ type: "chem_show" }); return; }
+    if (b.dataset.q === "#phys") { openScience({ type: "phys_show" }); return; }
     if (b.dataset.q === "#nav") { import("./nav.js").then((n) => n.openNav({ home: app.settings?.homeLocation || "", work: app.settings?.workLocation || "", speak: (t) => app.navSpeak?.(t) })); return; }
     submit(b.dataset.q);
   }));
@@ -932,6 +955,13 @@ export function initUI(app) {
     u.onchange = () => { if (/^https:\/\/\S*\{z\}/.test(u.value.trim())) setTileSource(u.value.trim()); else sys("Karo adresi https:// ile başlamalı ve {z}/{x}/{y} içermeli."); };
   }
 
+  // ------------------------------------------------------- bilim (kimya/fizik)
+  function openScience(ev) {
+    $("#projects").classList.add("hidden");
+    const p = ev.type === "chem_show" ? import("./science/molview.js").then((m) => m.openChem(ev)) : import("./science/physview.js").then((m) => m.openPhysics(ev));
+    p.catch((e) => sys("⚗ Bilim penceresi açılamadı: " + e.message));
+  }
+
   // ------------------------------------------------------------ 3D tasarım
   function open3d(ev) {
     $("#projects").classList.add("hidden");
@@ -982,6 +1012,22 @@ export function initUI(app) {
   const fld = (label, html, help = "") => `<div class="field"><label>${label}</label><div>${html}${help ? `<div class="muted" style="font-size:11px">${help}</div>` : ""}</div></div>`;
   const txt = (path, val, type = "text", ph = "") => `<input type="${type}" data-path="${path}" value="${esc(val ?? "")}" placeholder="${esc(ph)}" autocomplete="off" autocapitalize="off" spellcheck="false">`;
   const chk = (path, val) => `<input type="checkbox" data-path="${path}" ${val ? "checked" : ""}>`;
+  const area = (path, val, ph = "", rows = 2) => `<textarea data-path="${path}" rows="${rows}" placeholder="${esc(ph)}" spellcheck="true">${esc(val ?? "")}</textarea>`;
+  // Kişilik + ev bilgileri bölümü (PC ve cihaz ayarlarında aynı; yalnızca yol öneki farklı)
+  const WIT_OPTS = [["az", "Az — resmi ve ağırbaşlı"], ["orta", "Orta — ara sıra kuru espri"], ["çok", "Çok — sık ve iğneleyici"]];
+  const personaFields = (pre, v) => `<fieldset class="persona-set"><legend>Kişilik ve ev bilgilerim</legend>
+      <p class="muted">Jarvis bu bilgilerle evinizi ve sizi tanır; her konuşmada hatırlar. Sesle de anlatabilirsiniz: "Jarvis, kedimizin adı Pamuk" dediğinizde kendisi kaydeder. Bu bilgiler istek başına yapay zekâ sağlayıcısına (ör. Gemini) gönderilir: şifre ya da kart bilgisi yazmayın.</p>
+      ${fld("Hitap", txt(pre.address, v.address || "efendim", "text", "efendim, patron, Hasan Bey…"), "Jarvis size böyle seslenir.")}
+      ${fld("Mizah", sel(pre.wit, v.wit || "orta", WIT_OPTS))}
+      ${fld("Kişilik notu", txt(pre.note, v.note || "", "text", "ör. daha resmi ol, sabahları kısa konuş"))}
+      ${HOME_FIELDS.map(([k, label, ph]) => fld(label, area(pre.home + "." + k, v.home?.[k] || "", ph, k === "notes" ? 2 : 3))).join("")}
+      <div class="prov-actions"><button type="button" id="persona-interview">🎙 Jarvis'e evimi tanıtayım</button></div>
+    </fieldset>`;
+  const INTERVIEW = "Sana evimi tanıtmak istiyorum. Bana sırayla, her seferinde TEK kısa soru sor: evim ve odalar, evde yaşayanlar (evcil hayvanlar dahil), cihazlar ve akıllı ev, günlük rutinlerim, tercihlerim. Her cevabımı home_profile ile ilgili bölüme düzgün bir satır olarak kaydet. Bitince kısa bir özet yap.";
+  function bindInterview(root, save) {
+    const btn = $("#persona-interview", root);
+    if (btn) btn.onclick = async () => { await save(); $("#settings").classList.add("hidden"); setTab("chat"); submit(INTERVIEW); };
+  }
   const sel = (path, val, opts) => `<select data-path="${path}">${opts.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${String(v) === String(val) ? "selected" : ""}>${esc(l)}</option>`; }).join("")}</select>`;
   const LIVE_VOICES = ["Charon", "Puck", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr"];
   const HELP = {
@@ -1036,7 +1082,7 @@ export function initUI(app) {
       ${fld("Akıcılık", `<select id="ui-perf">${[["auto", "Otomatik (cihaza göre ayarlanır)"], ["high", "Yüksek kalite"], ["mid", "Dengeli"], ["low", "Pil tasarrufu / eski cihaz"]].map(([v, t]) => `<option value="${v}" ${perfMode() === v ? "selected" : ""}>${t}</option>`).join("")}</select>`)}
       ${fld("Görünüm", `<select id="ui-theme"><option value="film" ${filmTheme() ? "selected" : ""}>Atölye (film ekranları)</option><option value="classic" ${filmTheme() ? "" : "selected"}>Klasik HUD</option></select>`)}
       ${mapTilesField()}
-    </fieldset><fieldset><legend>Yapay zekâ</legend>
+    </fieldset>${personaFields({ address: "agent.address", wit: "agent.wit", note: "agent.persona_note", home: "agent.home" }, { address: s.agent.address, wit: s.agent.wit, note: s.agent.persona_note, home: s.agent.home })}<fieldset><legend>Yapay zekâ</legend>
       ${fld("Ana beyin", sel("_primary", s.llm.order[0] || "gemini", s.llm.providers.map((p) => [p.name, PROV_LABEL[p.name] || p.name])), "Önce bu denenir; dolu/hatalıysa sıradakine geçilir.")}`;
     const card = (p, i, hl = false) => {
       return `<div class="card${hl ? " hl" : ""}"><div class="prov-head"><b>${esc(hl ? PROV_LABEL[p.name] || p.name : p.name)}</b><span class="badge ${p.api_key_set ? "on" : ""}">${p.api_key_set ? "anahtar var" : "anahtar yok"}</span>
@@ -1202,6 +1248,7 @@ export function initUI(app) {
       out.textContent = r.models.length ? r.models.join(", ") : "liste alınamadı (sağlayıcı etkin ve anahtarlı mı?)";
     }));
     $("#settings-save").onclick = () => saveHost(true);
+    bindInterview(b, () => saveHost(false));
   }
   async function saveHost(close) {
     const c = collect($("#settings-body"), hostSettings);
@@ -1229,7 +1276,7 @@ export function initUI(app) {
       ${fld("Akıcılık", `<select id="ui-perf">${[["auto", "Otomatik (cihaza göre ayarlanır)"], ["high", "Yüksek kalite"], ["mid", "Dengeli"], ["low", "Pil tasarrufu / eski cihaz"]].map(([v, t]) => `<option value="${v}" ${perfMode() === v ? "selected" : ""}>${t}</option>`).join("")}</select>`)}
       ${fld("Görünüm", `<select id="ui-theme"><option value="film" ${filmTheme() ? "selected" : ""}>Atölye (film ekranları)</option><option value="classic" ${filmTheme() ? "" : "selected"}>Klasik HUD</option></select>`)}
       ${mapTilesField()}
-    </fieldset><fieldset><legend>Yapay zekâ (bu cihaz)</legend>
+    </fieldset>${personaFields({ address: "address", wit: "wit", note: "personaNote", home: "home" }, { address: s.address, wit: s.wit, note: s.personaNote, home: s.home })}<fieldset><legend>Yapay zekâ (bu cihaz)</legend>
       ${fld("Ana beyin", sel("_primary", s.providers[0]?.name, s.providers.map((p) => [p.name, PROV_LABEL[p.name] || p.name])))}
       <p class="muted">Anahtarlar yalnızca bu cihazda saklanır ve doğrudan sağlayıcıya gönderilir. Claude/ChatGPT hesap modu PC'ye bağlıyken PC üzerinden çalışır.</p>`;
     const dcard = (p, i) => {
@@ -1300,15 +1347,21 @@ export function initUI(app) {
       try { const m = await providerFor(+btn.dataset.models).listModels(); out.textContent = m.length ? m.join(", ") : "liste boş"; }
       catch (e) { out.textContent = "✗ " + (e.message || e); }
     }));
-    $("#settings-save").onclick = () => {
+    const saveDevice = () => {
       const c = collect(b, app.settings);
       if (c._primary) { const i = c.providers.findIndex((p) => p.name === c._primary); if (i > 0) c.providers.unshift(...c.providers.splice(i, 1)); }
       delete c._primary;
       for (const def of DEFAULT_PROVIDERS) { const p = c.providers.find((x) => x.name === def.name); if (p) p.apiKey = String(p.apiKey || "").trim(); }
+      c.address = String(c.address || "").trim() || "efendim";
       app.saveSettings(c);
+      return app.pushProfile?.();   // PC bağlıysa kişilik + ev bilgileri PC'ye de yazılır
+    };
+    $("#settings-save").onclick = () => {
+      saveDevice();
       $("#settings").classList.add("hidden");
       sys("Ayarlar kaydedildi");
     };
+    bindInterview(b, saveDevice);
   }
 
   return {
