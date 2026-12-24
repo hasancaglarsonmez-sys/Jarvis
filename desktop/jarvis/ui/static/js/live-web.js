@@ -13,6 +13,9 @@ import { LiveCam, SceneWatch, CAM_NUDGE, sceneDiff } from "./livecam.js";
 
 // Ses modeli araç çağrısını bozunca transkripte "<ctrl46>" gibi iç belirteçler sızar: kullanıcıya gösterme
 export const stripCtrl = (t) => String(t || "").replace(/<(?:ctrl|unused)\d+>/gi, "");
+const hasCtrl = (t) => /<(?:ctrl|unused)\d+>/i.test(String(t || ""));
+// model yalnızca "<ctrl46>" üretip susarsa kullanıcı hiçbir şey duymaz: bir kez bu notla yeniden denetilir (session.py ile aynı)
+export const BLANK_RETRY = "[sistem notu] Son yanıtın sese dönüşmedi (yalnızca iç belirteç çıktı), kullanıcı hiçbir şey duymadı. Son isteğe şimdi kısa ve sesli yanıt ver; bir iş gerekiyorsa uygun aracı çağır (3D model için make_3d_model, isteği düz cümleyle yaz).";
 const WS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 const FALLBACK = ["gemini-2.5-flash-native-audio-preview-12-2025", "gemini-live-2.5-flash-preview"];
 
@@ -174,7 +177,7 @@ export class WebLive {
         try { msg = JSON.parse(typeof m.data === "string" ? m.data : await m.data.text()); } catch { return; }
         if (msg.setupComplete) { ready = true; this.usedModel = model; this.setState("listening"); this.startVideo(); return; }
         if (msg.serverContent) this.onContent(msg.serverContent);
-        if (msg.toolCall) this.runTools(msg.toolCall.functionCalls || []);
+        if (msg.toolCall) { this.turnOk = true; this.runTools(msg.toolCall.functionCalls || []); }
         if (msg.sessionResumptionUpdate?.resumable && msg.sessionResumptionUpdate.newHandle) this.handle = msg.sessionResumptionUpdate.newHandle;
         if (msg.goAway) { try { ws.close(); } catch { /* */ } }
       };
@@ -365,7 +368,7 @@ export class WebLive {
     if (sc.interrupted) {
       // sözü kesen ses Jarvis konuşurken geldi: yazısı yankı denetiminde öyle sayılır
       if (this.sources.length || this.gate.guarded()) { this.cutAt = performance.now(); if (this.userText.trim()) this.userInGuard = true; }
-      this.muteTurn = false; this.hush(); this.flushBot(true); this.setState("listening");
+      this.muteTurn = false; this.turnJunk = this.turnOk = false; this.hush(); this.flushBot(true); this.setState("listening");
     }
     if (this.muteTurn && performance.now() - this.muteAt > MUTE_MAX_MS) this.muteTurn = this.resumeCut = false;
     const it = stripCtrl(sc.inputTranscription?.text);
@@ -378,18 +381,28 @@ export class WebLive {
       if (this.userText.trim()) this.flushUser();
       for (const p of sc.modelTurn.parts || []) {
         if (this.muteTurn) continue;   // gürültüden uydurulmuş söze verilen yanıt seslendirilmez
-        if (p.inlineData && String(p.inlineData.mimeType).startsWith("audio/")) { this.play(unb64(p.inlineData.data)); if (this.state !== "acting") this.setState("speaking"); }
-        else if (stripCtrl(p.text) && !p.thought) { const t = stripCtrl(p.text); this.botText += t; this.emit({ type: "live_transcript", role: "assistant", text: t }); }
+        if (hasCtrl(p.text)) this.turnJunk = true;
+        if (p.inlineData && String(p.inlineData.mimeType).startsWith("audio/")) { this.turnOk = true; this.play(unb64(p.inlineData.data)); if (this.state !== "acting") this.setState("speaking"); }
+        else if (stripCtrl(p.text).trim() && !p.thought) { const t = stripCtrl(p.text); this.turnOk = true; this.botText += t; this.emit({ type: "live_transcript", role: "assistant", text: t }); }
       }
     }
+    if (hasCtrl(sc.outputTranscription?.text) && !this.muteTurn) this.turnJunk = true;
     const ot = stripCtrl(sc.outputTranscription?.text);
+    if (ot.trim() && !this.muteTurn) this.turnOk = true;
     if (ot && !this.muteTurn) { this.botText += ot; this.emit({ type: "live_transcript", role: "assistant", text: ot }); }
     if (sc.turnComplete) {
       if (this.userText.trim()) this.flushUser();
       if (this.muteTurn) {
         this.muteTurn = false; this.botText = ""; this.setState("listening");
         if (this.resumeCut) { this.resumeCut = false; this.send({ realtimeInput: { text: RESUME_CUT } }); }   // yankı sözünü kesmişti: tamamlasın
-      } else this.flushBot();
+      } else {
+        this.flushBot();
+        if (this.turnJunk && !this.turnOk && !this.blankRetried) {
+          console.info("Canlı Mod: yanıt yalnızca iç belirteçti, yeniden isteniyor");
+          this.blankRetried = true; this.send({ realtimeInput: { text: BLANK_RETRY } });
+        }
+      }
+      this.turnJunk = this.turnOk = false;
     }
   }
   flushUser() {
@@ -405,7 +418,7 @@ export class WebLive {
       return;
     }
     if (t && isHallucination(t)) { console.info("Canlı Mod: gürültüden uydurulmuş söz yok sayıldı:", t); this.emit({ type: "live_drop", role: "user", text: t }); this.muteTurn = true; this.muteAt = performance.now(); this.hush(); return; }
-    if (t) { this.muteTurn = false; this.emit({ type: "user_message", text: t, source: "live" }); }
+    if (t) { this.muteTurn = false; this.blankRetried = false; this.emit({ type: "user_message", text: t, source: "live" }); }
   }
   flushBot(cut = false) { const t = this.botText.replace(/\s+/g, " ").trim(); this.botText = ""; if (t) this.botLog.add(t); if (t) this.emit({ type: "assistant_message", text: t + (cut ? " …" : ""), final: true, provider: "gemini-live", model: this.usedModel }); }
 

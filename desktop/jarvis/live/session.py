@@ -45,6 +45,13 @@ def strip_ctrl(text: str | None) -> str:
     return CTRL_TOKENS.sub("", text or "")
 
 
+# Model yalnızca "<ctrl46>" üretip susarsa (araç çağrısını beceremedi) kullanıcı hiçbir şey duymaz:
+# bir kez bu notla yeniden denetilir
+BLANK_RETRY = ("[sistem notu] Son yanıtın sese dönüşmedi (yalnızca iç belirteç çıktı), kullanıcı hiçbir "
+               "şey duymadı. Son isteğe şimdi kısa ve sesli yanıt ver; bir iş gerekiyorsa uygun aracı çağır "
+               "(3D model için make_3d_model, isteği düz cümleyle yaz).")
+
+
 # live3d: Canlı Mod'un sade 3D aracı (make_3d_model). Büyük JSON tarifli design_3d ses modeline verilmez
 LIVE_CATEGORIES = {"computer", "apps", "system", "web", "files", "memory", "browser", "meta",
                    "game", "science", "live3d"}
@@ -217,6 +224,8 @@ class LiveSession:
         self._cut_at = 0.0          # Jarvis konuşurken sözü kesildi (yankı olabilir)
         self._cam_sent_at = 0.0     # son kamera karesi
         self._resume_cut = False    # yankıyla kesilen cevap tamamlatılacak
+        self._turn_junk = self._turn_ok = False   # bu turda yalnız iç belirteç mi geldi / gerçek yanıt mı
+        self._blank_retried = False               # boş yanıt için yeniden deneme (kullanıcı sözü başına bir)
         self._cam_until = 0.0
         self._cam_comment_at = 0.0
         self._user_at = 0.0
@@ -601,6 +610,7 @@ class LiveSession:
             if "serverContent" in msg:
                 await self._on_content(msg["serverContent"])
             if "toolCall" in msg:
+                self._turn_ok = True
                 calls = msg["toolCall"].get("functionCalls") or []
                 t = asyncio.create_task(self._run_tools(calls))
                 for c in calls:
@@ -632,6 +642,7 @@ class LiveSession:
             # susturulan (gürültüye verilen) yanıt kesildiyse susturma da biter: kullanıcının
             # gerçek sözüne verilecek yanıt duyulmalı
             self._mute_turn = False
+            self._turn_junk = self._turn_ok = False
             await self._flush_bot(interrupted=True)
             await self._set_state("listening")
         if self._mute_turn and time.time() - self._mute_at > MUTE_MAX_S:
@@ -653,15 +664,23 @@ class LiveSession:
                 if self._mute_turn:
                     continue  # gürültüden uydurulmuş söze verilen yanıt seslendirilmez
                 inline = part.get("inlineData")
+                if CTRL_TOKENS.search(part.get("text") or ""):
+                    self._turn_junk = True
                 if inline and str(inline.get("mimeType", "")).startswith("audio/") and self.speaker:
+                    self._turn_ok = True
                     self.speaker.feed(base64.b64decode(inline.get("data", "")))
                     if self.state != "acting":
                         await self._set_state("speaking")
-                elif strip_ctrl(part.get("text")) and not part.get("thought"):
+                elif strip_ctrl(part.get("text")).strip() and not part.get("thought"):
+                    self._turn_ok = True
                     self._bot_text += strip_ctrl(part["text"])
                     await bus.emit("live_transcript", role="assistant", text=strip_ctrl(part["text"]))
-        ot = strip_ctrl((sc.get("outputTranscription") or {}).get("text"))
-        if ot and not self._mute_turn:
+        raw_ot = (sc.get("outputTranscription") or {}).get("text") or ""
+        if CTRL_TOKENS.search(raw_ot) and not self._mute_turn:
+            self._turn_junk = True
+        ot = strip_ctrl(raw_ot)
+        if ot.strip() and not self._mute_turn:
+            self._turn_ok = True
             self._bot_text += ot
             await bus.emit("live_transcript", role="assistant", text=ot)
         if sc.get("turnComplete"):
@@ -675,6 +694,11 @@ class LiveSession:
                     await self._send({"realtimeInput": {"text": RESUME_CUT}})
             else:
                 await self._flush_bot()
+                if self._turn_junk and not self._turn_ok and not self._blank_retried:
+                    log.info("Canlı Mod: yanıt yalnızca iç belirteçti, yeniden isteniyor")
+                    self._blank_retried = True
+                    await self._send({"realtimeInput": {"text": BLANK_RETRY}})
+            self._turn_junk = self._turn_ok = False
             if self.state == "speaking":
                 asyncio.create_task(self._idle_after_audio())
 
@@ -706,6 +730,7 @@ class LiveSession:
             return
         if text:
             self._mute_turn = False   # gerçek söz: yanıtı mutlaka seslendir
+            self._blank_retried = False
             self.core.memory.add_message("default", "user", text)
             await self.core.bus.emit("user_message", text=text, source="live", session="live")
 

@@ -407,6 +407,35 @@ def test_live_strips_leaked_control_tokens():
     assert strip_ctrl(None) == ""
 
 
+async def test_blank_ctrl_only_reply_is_retried_once(tmp_path, monkeypatch):
+    """Ekran görüntüsü: "bana yastık yap üç boyutlu model oluştur" → yanıt yalnızca <ctrl46>…, ses yok.
+    Boş balon çıkmamalı ve model bir kez (kullanıcı sözü başına) yeniden denetilmeli."""
+    from jarvis.live import session as live
+    core, events = make_core(tmp_path, monkeypatch, 1)
+    s = core.live
+    s.speaker = FakeSpeaker()
+    sent = []
+
+    async def send(obj):
+        sent.append(obj)
+    s._send = send
+    await s._on_content({"inputTranscription": {"text": "bana yastık yap üç boyutlu model oluştur"}})
+    await s._on_content({"outputTranscription": {"text": "<ctrl46><ctrl46><ctrl46>"}})
+    await s._on_content({"turnComplete": True})
+    assert not [e for e in events if e["type"] == "assistant_message"], "boş/çöp balon çıktı"
+    assert [m["realtimeInput"]["text"] for m in sent] == [live.BLANK_RETRY]
+    await s._on_content({"outputTranscription": {"text": "<ctrl46>"}})   # yine boş: ikinci kez sorulmaz
+    await s._on_content({"turnComplete": True})
+    assert len(sent) == 1
+    # yeni kullanıcı sözü → yeniden deneme hakkı yenilenir; gerçek yanıtta deneme yok
+    sent.clear()
+    await s._on_content({"inputTranscription": {"text": "Saat kaç?"}})
+    await s._on_content({"outputTranscription": {"text": "Saat on, efendim.<ctrl46>"}})
+    await s._on_content({"turnComplete": True})
+    assert not sent
+    assert [e["text"] for e in events if e["type"] == "assistant_message"] == ["Saat on, efendim."]
+
+
 async def test_own_voice_cutting_jarvis_off_is_echo_and_reply_resumes(tmp_path, monkeypatch):
     """Ekran görüntüsündeki hata: Jarvis "Efendim, stabilite ve…" derken kendi sesi sözünü kesti ve
     yazısı ("Efendim stabilite") kesintiden sonra geldi. Bu söz kullanıcı mesajı olmamalı, ekrandaki
