@@ -2,21 +2,32 @@
 // sesini kullanıcı sesi sanmaması için. Seviyeler int16 RMS ölçeğindedir (0..32767).
 export const TAIL_MS = 700;      // konuşma bittikten sonra yankı/oda yansıması için bekleme
 const OPEN_CHUNKS = 2;           // araya girme için art arda gereken yüksek parça sayısı
+const SOFT_CHUNKS = 4;           // kısık ama SÜREN ve inip çıkan ses (≈0,4 sn) de konuşma sayılır
+const SOFT_SWING = 1.35;         // konuşmada heceler seviyeyi oynatır; fan/klima uğultusu düz kalır
 const HANGOVER_MS = 800;         // kullanıcı konuşmaya başlayınca kapının açık kalma süresi
-const PREROLL = 3;               // açılınca sözün başı kaybolmasın diye geri verilen parça sayısı
-const VAD_HANGOVER_MS = 1000;    // konuşma kapısı: sözler arası kısa duraklamalarda kapanmasın
-export const MIN_SPEECH = 520;   // konuşma sayılacak en düşük seviye
+const PREROLL = 5;               // açılınca sözün başı kaybolmasın diye geri verilen parça sayısı
+const VAD_HANGOVER_MS = 1200;    // konuşma kapısı: sözler arası duraklamalarda kapanmasın
+const AEC_TAIL_MS = 400;         // telefonun yankı engelleyicisi iyi çalışıyorsa kısa kuyruk yeter
+export const MIN_SPEECH = 380;   // konuşma sayılacak en düşük seviye
+/** Ayarlar → Mikrofon hassasiyeti: yüksek = kısık sesi de duy, düşük = gürültülü ortam. */
+export const SENSITIVITY = { high: 0.6, normal: 1, low: 1.6 };
 
 /** vad=true (Canlı Mod): Jarvis susarken de yalnızca konuşma geçer; ortam gürültüsü, uzaktaki
  *  TV/konuşmalar gönderilmez (yerine sessizlik) — Gemini "hayali" cümleler duymasın. */
 export class EchoGate {
-  constructor({ minBarge = 1500, ratio = 2.2, tailMs = TAIL_MS, vad = false, minSpeech = MIN_SPEECH } = {}) {
-    this.minBarge = minBarge; this.ratio = ratio; this.tailMs = tailMs; this.vad = vad; this.minSpeech = minSpeech; this.justOpened = false;
+  constructor({ minBarge = 1500, ratio = 2.2, tailMs = TAIL_MS, vad = false, minSpeech = MIN_SPEECH, sensitivity = "normal" } = {}) {
+    const k = SENSITIVITY[sensitivity] || (Number(sensitivity) > 0 ? Number(sensitivity) : 1);
+    this.minBarge = minBarge; this.ratio = ratio; this.tailMs = tailMs; this.vad = vad; this.minSpeech = minSpeech * k; this.justOpened = false;
     this.floor = 150; this.coupling = 0.35; this.echo = 0; this.lastPlay = -1e9;
-    this.outHist = []; this.hot = 0; this.openUntil = 0; this.pre = [];
+    this.outHist = []; this.hot = 0; this.soft = 0; this.lv = []; this.openUntil = 0; this.pre = [];
   }
-  guarded(now = performance.now()) { return now - this.lastPlay < this.tailMs; }
+  /** Yankı engelleyici (telefon) Jarvis'in sesini zaten siliyorsa kuyruğu kısalt: hemen cevap verilebilsin. */
+  tail() { return this.coupling < 0.12 && this.echo < this.floor * 2 ? Math.min(this.tailMs, AEC_TAIL_MS) : this.tailMs; }
+  guarded(now = performance.now()) { return now - this.lastPlay < this.tail(); }
   speechThreshold() { return Math.max(this.minSpeech, this.floor * 3); }
+  softThreshold() { return Math.max(this.speechThreshold() * 0.55, this.floor * 2.5); }
+  /** Kapı şu an açık mı (kullanıcı konuşuyor)? Arayüzde "duyuyorum" göstergesi için. */
+  isOpen(now = performance.now()) { return now < this.openUntil; }
   threshold() {
     const out = this.outHist.length ? Math.max(...this.outHist) : 0;
     const expected = Math.max(this.echo, this.coupling * out);
@@ -31,15 +42,20 @@ export class EchoGate {
       this.echo *= 0.9;
       const learn = () => { this.floor = 0.97 * this.floor + 0.03 * Math.min(mic, this.floor * 3 + 50); };
       if (!this.vad) { learn(); this.hot = 0; return true; }
-      const th = this.speechThreshold();
-      if (now < this.openUntil) { if (mic > th * 0.5) this.openUntil = now + VAD_HANGOVER_MS; return true; }
-      if (mic > th) {
-        if (++this.hot >= OPEN_CHUNKS) { this.hot = 0; this.openUntil = now + VAD_HANGOVER_MS; this.justOpened = true; return true; }
-        return false;
+      const th = this.speechThreshold(), soft = this.softThreshold();
+      if (now < this.openUntil) { if (mic > soft * 0.8) this.openUntil = now + VAD_HANGOVER_MS; return true; }
+      if (mic > th) { this.hot++; this.soft++; }
+      else if (mic > soft) { this.hot = 0; this.soft++; }
+      else { this.hot = 0; this.soft = 0; }
+      this.lv.push(mic); if (this.lv.length > SOFT_CHUNKS) this.lv.shift();
+      const swing = this.lv.length ? Math.max(...this.lv) / Math.max(1, Math.min(...this.lv)) : 1;
+      if (this.hot >= OPEN_CHUNKS || (this.soft >= SOFT_CHUNKS && swing >= SOFT_SWING)) {
+        this.hot = 0; this.soft = 0; this.lv = []; this.openUntil = now + VAD_HANGOVER_MS; this.justOpened = true; return true;
       }
-      this.hot = 0; learn();
+      if (mic <= th) learn();   // düz uğultu tabana katılır (eşik onun üstüne çıkar)
       return false;
     }
+    this.soft = 0;
     if (now < this.openUntil) {
       if (mic > this.threshold() * 0.6) this.openUntil = now + HANGOVER_MS;
       return true;

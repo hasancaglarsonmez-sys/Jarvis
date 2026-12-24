@@ -149,6 +149,19 @@ def _rms(pcm: bytes) -> float:
 
 
 # --------------------------------------------------------------- oturum
+def vad_config(speech_gate: bool, silence_ms: float) -> dict:
+    """Sunucu konuşma algılayıcısı. Konuşma kapısı açıkken sunucuya zaten yalnızca konuşma (ya da tam
+    sessizlik) gider: algılayıcıyı ayrıca kısmak kısa/kısık sözleri kaçırır ("evet", "dur"). Kapı
+    kapalıysa gürültüden hayali söz duyulmasın diye düşük hassasiyet."""
+    if speech_gate:
+        return {"silenceDurationMs": int(silence_ms), "prefixPaddingMs": 120}
+    return {"startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
+            "silenceDurationMs": int(silence_ms), "prefixPaddingMs": 300}
+
+
+MUTE_MAX_S = 10.0   # gürültüye verilen yanıtın susturulması en çok bu kadar sürer
+
+
 class LiveSession:
     def __init__(self, core: "JarvisCore"):
         self.core = core
@@ -167,6 +180,7 @@ class LiveSession:
         self._bot_log = SpokenLog()
         self._gate = EchoGate(min_barge=core.cfg.live.barge_in_level)
         self._mute_turn = False
+        self._mute_at = 0.0
         self._tool_tasks: dict[str, asyncio.Task] = {}
         self.speaker: Optional[Speaker] = None
         self.mic: Optional[Mic] = None
@@ -360,9 +374,7 @@ class LiveSession:
             setup["contextWindowCompression"] = {"slidingWindow": {}}
             setup["sessionResumption"] = {"handle": self._handle} if self._handle else {}
             setup["realtimeInputConfig"] = {
-                "automaticActivityDetection": {"startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
-                                               "silenceDurationMs": int(cfg.silence_ms),
-                                               "prefixPaddingMs": 300},
+                "automaticActivityDetection": vad_config(cfg.speech_gate, cfg.silence_ms),
                 "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
             }
             if cfg.media_resolution:
@@ -421,15 +433,16 @@ class LiveSession:
     # ------------------------------------------------------------ gönderim
     async def _level_loop(self):
         """HUD reaktörü ses seviyesiyle atsın diye (~8/sn)."""
-        last = (-1, -1)
+        last = (-1, -1, False)
         while True:
             await asyncio.sleep(0.12)
+            hear = bool(self.core.cfg.live.speech_gate and self._gate.is_open())
             lv = (round(self.mic.level) if self.mic else 0,
-                  round(self.speaker.level) if self.speaker else 0)
-            if lv != last and (max(lv) > 120 or max(last) > 120):
+                  round(self.speaker.level) if self.speaker else 0, hear)
+            if lv != last and (max(lv[:2]) > 120 or max(last[:2]) > 120 or hear != last[2]):
                 last = lv
                 try:
-                    await self.core.bus.emit("live_level", mic=lv[0], out=lv[1])
+                    await self.core.bus.emit("live_level", mic=lv[0], out=lv[1], hear=hear)
                 except Exception:
                     pass
 
@@ -437,7 +450,7 @@ class LiveSession:
         cfg = self.core.cfg.live
         assert self.mic is not None
         self._gate = EchoGate(min_barge=cfg.barge_in_level, vad=cfg.speech_gate,
-                              min_speech=cfg.min_speech)
+                              min_speech=cfg.min_speech, sensitivity=cfg.sensitivity)
         while True:
             pcm = await self.mic.queue.get()
             if self.core.voice and self.core.voice.muted:
@@ -530,8 +543,13 @@ class LiveSession:
         if sc.get("interrupted"):
             if self.speaker:
                 self.speaker.clear()
+            # susturulan (gürültüye verilen) yanıt kesildiyse susturma da biter: kullanıcının
+            # gerçek sözüne verilecek yanıt duyulmalı
+            self._mute_turn = False
             await self._flush_bot(interrupted=True)
             await self._set_state("listening")
+        if self._mute_turn and time.time() - self._mute_at > MUTE_MAX_S:
+            self._mute_turn = False
         it = (sc.get("inputTranscription") or {}).get("text")
         if it:
             if self.speaker and (self.speaker.playing or self._gate.guarded()):
@@ -585,11 +603,12 @@ class LiveSession:
             return
         if text and is_hallucination(text):
             log.info("Canlı Mod: gürültüden uydurulmuş söz yok sayıldı: %s", text)
-            self._mute_turn = True
+            self._mute_turn, self._mute_at = True, time.time()
             if self.speaker:
                 self.speaker.clear()
             return
         if text:
+            self._mute_turn = False   # gerçek söz: yanıtı mutlaka seslendir
             self.core.memory.add_message("default", "user", text)
             await self.core.bus.emit("user_message", text=text, source="live", session="live")
 

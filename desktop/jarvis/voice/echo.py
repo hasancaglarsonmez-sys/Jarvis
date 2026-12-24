@@ -22,10 +22,15 @@ from typing import Iterable, Optional
 
 TAIL_S = 0.7          # konuşma bittikten sonra yankı/oda yansıması için bekleme
 OPEN_CHUNKS = 2       # araya girme için art arda gereken yüksek parça sayısı
+SOFT_CHUNKS = 4       # kısık ama SÜREN ve inip çıkan ses (≈0,4 sn) de konuşma sayılır
+SOFT_SWING = 1.35     # konuşmada heceler seviyeyi oynatır; fan/klima uğultusu düz kalır
 HANGOVER_S = 0.8      # kullanıcı konuşmaya başlayınca kapının açık kalma süresi
-PREROLL = 3           # açılınca baştaki kaybolmasın diye geri verilen parça sayısı
-VAD_HANGOVER_S = 1.0  # konuşma kapısı: sözler arası kısa duraklamalarda kapanmasın
-MIN_SPEECH = 520.0    # konuşma sayılacak en düşük seviye (int16 RMS)
+PREROLL = 5           # açılınca baştaki kaybolmasın diye geri verilen parça sayısı
+VAD_HANGOVER_S = 1.2  # konuşma kapısı: sözler arası duraklamalarda kapanmasın
+AEC_TAIL_S = 0.4      # yankı engelleyici (kulaklık/telefon) iyi çalışıyorsa kısa kuyruk yeter
+MIN_SPEECH = 380.0    # konuşma sayılacak en düşük seviye (int16 RMS)
+OLD_MIN_SPEECH = 520.0  # v1.4.0 varsayılanı (kayıtlı ayarlarda görülürse yenisine çevrilir)
+SENSITIVITY = {"high": 0.6, "normal": 1.0, "low": 1.6}
 
 
 class EchoGate:
@@ -36,9 +41,11 @@ class EchoGate:
     """
 
     def __init__(self, min_barge: float = 1500.0, ratio: float = 2.2, tail_s: float = TAIL_S,
-                 vad: bool = False, min_speech: float = MIN_SPEECH):
+                 vad: bool = False, min_speech: float = MIN_SPEECH, sensitivity: str = "normal"):
         self.vad = vad
-        self.min_speech = min_speech
+        self.min_speech = min_speech * SENSITIVITY.get(str(sensitivity), 1.0)
+        self._soft = 0
+        self._lv: collections.deque = collections.deque(maxlen=SOFT_CHUNKS)
         self.just_opened = False
         self.min_barge = min_barge
         self.ratio = ratio
@@ -52,13 +59,26 @@ class EchoGate:
         self.open_until = 0.0
         self.pre: collections.deque = collections.deque(maxlen=PREROLL)
 
+    def tail(self) -> float:
+        """Yankı engelleyici Jarvis'in sesini zaten siliyorsa kuyruğu kısalt (hemen cevap verilebilsin)."""
+        if self.coupling < 0.12 and self.echo < self.floor * 2:
+            return min(self.tail_s, AEC_TAIL_S)
+        return self.tail_s
+
     def guarded(self, now: Optional[float] = None) -> bool:
         """Jarvis konuşuyor ya da kuyruk süresi dolmadı mı?"""
         now = time.time() if now is None else now
-        return now - self.last_play < self.tail_s
+        return now - self.last_play < self.tail()
 
     def speech_threshold(self) -> float:
         return max(self.min_speech, self.floor * 3.0)
+
+    def soft_threshold(self) -> float:
+        return max(self.speech_threshold() * 0.55, self.floor * 2.5)
+
+    def is_open(self, now: Optional[float] = None) -> bool:
+        now = time.time() if now is None else now
+        return now < self.open_until
 
     def threshold(self) -> float:
         out = max(self._out_hist) if self._out_hist else 0.0
@@ -81,23 +101,35 @@ class EchoGate:
                 self.floor = 0.97 * self.floor + 0.03 * min(mic_rms, self.floor * 3 + 50)
                 self._hot = 0
                 return True
-            # konuşma kapısı: yalnızca ortam gürültüsünden belirgin yüksek, süren ses geçer
-            th = self.speech_threshold()
+            # konuşma kapısı: yalnızca ortam gürültüsünden belirgin yüksek ses (kısa ve yüksek ya da
+            # kısık ama süren) geçer
+            th, soft = self.speech_threshold(), self.soft_threshold()
             if now < self.open_until:
-                if mic_rms > th * 0.5:
+                if mic_rms > soft * 0.8:
                     self.open_until = now + VAD_HANGOVER_S
                 return True
             if mic_rms > th:
                 self._hot += 1
-                if self._hot >= OPEN_CHUNKS:
-                    self._hot = 0
-                    self.open_until = now + VAD_HANGOVER_S
-                    self.just_opened = True
-                    return True
+                self._soft += 1
+            elif mic_rms > soft:
+                self._hot = 0
+                self._soft += 1
+            else:
+                self._hot = self._soft = 0
+            self._lv.append(mic_rms)
+            swing = max(self._lv) / max(1.0, min(self._lv))
+            if self._hot >= OPEN_CHUNKS or (self._soft >= SOFT_CHUNKS and swing >= SOFT_SWING):
+                self._hot = self._soft = 0
+                self._lv.clear()
+                self.open_until = now + VAD_HANGOVER_S
+                self.just_opened = True
+                return True
+            if mic_rms > th:
                 return False
-            self._hot = 0
+            # düz uğultu tabana katılır (eşik onun üstüne çıkar)
             self.floor = 0.97 * self.floor + 0.03 * min(mic_rms, self.floor * 3 + 50)
             return False
+        self._soft = 0
         if now < self.open_until:
             # kullanıcı konuşuyor: sürdükçe açık tut
             if mic_rms > self.threshold() * 0.6:
@@ -137,10 +169,6 @@ class EchoGate:
             return out
         self.pre.clear()
         return [chunk]
-
-    @property
-    def is_open(self) -> bool:
-        return time.time() < self.open_until
 
 
 # ------------------------------------------------------------------- metin

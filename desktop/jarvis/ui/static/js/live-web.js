@@ -26,6 +26,16 @@ const WORKLET = `class Down extends AudioWorkletProcessor {
 }
 registerProcessor("jarvis-down", Down);`;
 
+/** Sunucu konuşma algılayıcısı (session.py → vad_config ile aynı). Konuşma kapısı açıkken sunucuya
+ *  zaten yalnızca konuşma ya da tam sessizlik gider; algılayıcıyı ayrıca kısmak kısa/kısık sözleri
+ *  ("evet", "dur") kaçırır. Kapı kapalıysa hayali söz duyulmasın diye düşük hassasiyet. */
+export function vadConfig(speechGate = true) {
+  return speechGate ? { silenceDurationMs: 700, prefixPaddingMs: 120 }
+    : { startOfSpeechSensitivity: "START_SENSITIVITY_LOW", silenceDurationMs: 700, prefixPaddingMs: 300 };
+}
+const MUTE_MAX_MS = 10000;   // gürültüye verilen yanıtın susturulması en çok bu kadar sürer
+const STALL_MS = 3000;       // bu kadar mikrofon parçası gelmezse ses kesilmiş say (iPhone: arama, Siri, kulaklık…)
+
 const b64 = (buf) => { const u = new Uint8Array(buf); let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
 const unb64 = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
 
@@ -38,8 +48,8 @@ export class WebLive {
     Object.assign(this, o); this.state = "off"; this.handle = null; this.stopping = false; this.sources = []; this.userText = ""; this.botText = "";
     // Yankı koruması: Jarvis konuşurken hoparlörden dönen kendi sesi Gemini'ye gönderilmez
     // Konuşma kapısı: kimse konuşmuyorken ortam gürültüsü yerine sessizlik gider (hayali cümle olmasın)
-    this.gate = new EchoGate({ minBarge: 1200, vad: this.speechGate !== false }); this.botLog = new SpokenLog(); this.userInGuard = false; this.outLevel = 0;
-    this.muteTurn = false;
+    this.gate = new EchoGate({ minBarge: 1200, vad: this.speechGate !== false, sensitivity: this.micSensitivity || "normal" }); this.botLog = new SpokenLog(); this.userInGuard = false; this.outLevel = 0;
+    this.muteTurn = false; this.muteAt = 0; this.lastChunk = 0; this.lastRecover = 0;
   }
   get active() { return this.state !== "off"; }
   setState(s) { this.state = s; this.emit({ type: "live_state", active: s !== "off", state: s, model: this.usedModel || this.model, where: "device" }); }
@@ -112,7 +122,7 @@ export class WebLive {
         if (!minimal) Object.assign(setup, {
           inputAudioTranscription: {}, outputAudioTranscription: {}, contextWindowCompression: { slidingWindow: {} },
           sessionResumption: this.handle ? { handle: this.handle } : {},
-          realtimeInputConfig: { automaticActivityDetection: { startOfSpeechSensitivity: "START_SENSITIVITY_LOW", silenceDurationMs: 700, prefixPaddingMs: 300 }, activityHandling: "START_OF_ACTIVITY_INTERRUPTS" },
+          realtimeInputConfig: { automaticActivityDetection: vadConfig(this.speechGate !== false), activityHandling: "START_OF_ACTIVITY_INTERRUPTS" },
         });
         ws.send(JSON.stringify({ setup }));
       };
@@ -140,23 +150,21 @@ export class WebLive {
   async setupAudio() {
     this.ctx = new (window.AudioContext || window.webkitAudioContext)();
     await this.ctx.resume();
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-    const src = this.ctx.createMediaStreamSource(this.stream);
     const onChunk = (pcm, level) => {
-      this.emit({ type: "live_level", mic: level * 9000 });
-      if (this.state === "off" || this.state === "connecting") return;
+      this.lastChunk = performance.now();
+      if (this.state === "off" || this.state === "connecting") { this.emit({ type: "live_level", mic: level * 9000 }); return; }
       const playing = this.sources.length > 0;
       let chunks = this.gate.process(pcm, level * 32767, this.outLevel, playing);
       // kapı kapalı ve Jarvis susuyor: gürültü yerine sessizlik (sunucu konuşma algılayıcısı doğru çalışsın)
       if (!chunks.length && this.gate.vad && !playing && !this.gate.guarded()) chunks = [new ArrayBuffer(pcm.byteLength)];
       for (const c of chunks) this.send({ realtimeInput: { audio: { data: b64(c), mimeType: "audio/pcm;rate=16000" } } });
+      this.emit({ type: "live_level", mic: level * 9000, hear: this.gate.vad ? this.gate.isOpen() : undefined });
     };
     if (this.ctx.audioWorklet) {
       const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
       await this.ctx.audioWorklet.addModule(url);
       this.node = new AudioWorkletNode(this.ctx, "jarvis-down");
       this.node.port.onmessage = (e) => onChunk(e.data.pcm, e.data.level);
-      src.connect(this.node);
     } else {
       const sp = this.ctx.createScriptProcessor(4096, 1, 1), ratio = this.ctx.sampleRate / 16000;
       sp.onaudioprocess = (e) => {
@@ -165,10 +173,55 @@ export class WebLive {
         for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, ch[Math.floor(i * ratio)])); out[i] = s * 32767; sum += s * s; }
         onChunk(out.buffer, Math.sqrt(sum / n));
       };
-      src.connect(sp); sp.connect(this.ctx.destination); this.node = sp;
+      sp.connect(this.ctx.destination); this.node = sp;
     }
+    await this.openMic();
     this.playAt = 0;
+    this.watchAudio();
   }
+  async openMic() {
+    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    this.src = this.ctx.createMediaStreamSource(this.stream);
+    this.src.connect(this.node);
+    const tr = this.stream.getAudioTracks()[0];
+    if (tr) tr.onended = () => { if (!this.stopping) this.recoverMic("mikrofon kapandı"); };
+    this.lastChunk = performance.now();
+  }
+  /** iPhone/iPad: arama, Siri, kulaklık takıp çıkarma ya da uygulamadan çıkıp dönünce ses motoru
+   *  duraklar ve Jarvis sessizce dinlemeyi bırakırdı. Kesintiyi fark edip mikrofonu geri açar. */
+  watchAudio() {
+    const kick = () => { if (this.ctx && this.ctx.state !== "running" && this.ctx.state !== "closed") this.ctx.resume().catch(() => {}); };
+    this.ctx.onstatechange = () => { if (!this.stopping && this.state !== "off") setTimeout(kick, 300); };
+    this.onVisible = () => { if (document.visibilityState === "visible" && this.state !== "off") { kick(); setTimeout(() => this.checkAudio(), 800); } };
+    document.addEventListener("visibilitychange", this.onVisible);
+    this.audioTimer = setInterval(() => this.checkAudio(), 1500);
+  }
+  checkAudio() {
+    if (!this.ctx || this.stopping || this.state === "off" || this.state === "connecting") return;
+    if (this.ctx.state !== "running") this.ctx.resume().catch(() => {});
+    const tr = this.stream?.getAudioTracks()[0];
+    if (!tr || tr.readyState === "ended" || performance.now() - this.lastChunk > STALL_MS) this.recoverMic("ses kesildi");
+  }
+  async recoverMic(why = "") {
+    const now = performance.now();
+    if (now - this.lastRecover < 5000 || !this.ctx || this.stopping) return;
+    this.lastRecover = now;
+    try {
+      if (this.ctx.state !== "running") await this.ctx.resume();
+      if (this.ctx.state !== "running") throw new Error("ses motoru açılamadı");
+      try { this.src?.disconnect(); } catch { /* */ }
+      this.stream?.getTracks().forEach((t) => t.stop());
+      await this.openMic();
+      this.note("🎙 Mikrofon yeniden bağlandı" + (why ? " (" + why + ")" : ""));
+    } catch {
+      // iOS ses motorunu ancak bir dokunuşla geri açar
+      this.note("🎙 Dinlemeye devam etmek için ekrana bir kez dokunun");
+      const tap = () => { document.removeEventListener("pointerdown", tap, true); this.lastRecover = 0; this.ctx?.resume().then(() => this.recoverMic("dokunuş")).catch(() => {}); };
+      document.addEventListener("pointerdown", tap, true);
+      this.tapHandler = tap;
+    }
+  }
+  note(text) { this.emit({ type: "live_state", active: this.state !== "off", state: this.state, model: this.usedModel || this.model, where: "device", note: text }); }
   play(pcmBytes) {
     const n = pcmBytes.length >> 1, dv = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength);
     const buf = this.ctx.createBuffer(1, n, 24000), ch = buf.getChannelData(0);
@@ -229,7 +282,9 @@ export class WebLive {
 
   // -------------------------------------------------------------- içerik
   onContent(sc) {
-    if (sc.interrupted) { this.hush(); this.flushBot(true); this.setState("listening"); }
+    // susturulan (gürültüye verilen) yanıt kesildiyse susturma da biter: gerçek söze verilen yanıt duyulmalı
+    if (sc.interrupted) { this.muteTurn = false; this.hush(); this.flushBot(true); this.setState("listening"); }
+    if (this.muteTurn && performance.now() - this.muteAt > MUTE_MAX_MS) this.muteTurn = false;
     const it = sc.inputTranscription?.text;
     if (it) {
       if (this.sources.length || this.gate.guarded()) this.userInGuard = true;
@@ -254,8 +309,8 @@ export class WebLive {
     const t = this.userText.replace(/\s+/g, " ").trim(), guard = this.userInGuard;
     this.userText = ""; this.userInGuard = false;
     if (t && isEcho(t, [...this.botLog.recent(), this.botText], guard)) { console.info("Canlı Mod: kendi sesim yok sayıldı:", t); return; }
-    if (t && isHallucination(t)) { console.info("Canlı Mod: gürültüden uydurulmuş söz yok sayıldı:", t); this.muteTurn = true; this.hush(); return; }
-    if (t) this.emit({ type: "user_message", text: t, source: "live" });
+    if (t && isHallucination(t)) { console.info("Canlı Mod: gürültüden uydurulmuş söz yok sayıldı:", t); this.muteTurn = true; this.muteAt = performance.now(); this.hush(); return; }
+    if (t) { this.muteTurn = false; this.emit({ type: "user_message", text: t, source: "live" }); }
   }
   flushBot(cut = false) { const t = this.botText.replace(/\s+/g, " ").trim(); this.botText = ""; if (t) this.botLog.add(t); if (t) this.emit({ type: "assistant_message", text: t + (cut ? " …" : ""), final: true, provider: "gemini-live", model: this.usedModel }); }
 
@@ -288,11 +343,16 @@ export class WebLive {
 
   cleanup() {
     this.stopVideo(); this.hush();
+    clearInterval(this.audioTimer); this.audioTimer = null;
+    if (this.onVisible) document.removeEventListener("visibilitychange", this.onVisible);
+    if (this.tapHandler) document.removeEventListener("pointerdown", this.tapHandler, true);
+    if (this.ctx) this.ctx.onstatechange = null;
+    try { this.src?.disconnect(); } catch { /* */ }
     try { this.node?.disconnect(); } catch { /* */ }
     this.stream?.getTracks().forEach((t) => t.stop());
     this.cam?.getTracks().forEach((t) => t.stop());
     try { this.ctx?.close(); } catch { /* */ }
-    this.ctx = this.stream = this.cam = this.video = this.node = null;
+    this.ctx = this.stream = this.cam = this.video = this.node = this.src = null;
     if (this.state !== "off") this.setState("off");
   }
 }

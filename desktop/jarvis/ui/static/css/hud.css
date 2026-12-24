@@ -517,3 +517,7 @@ body.workshop #top { position: relative; z-index: 30; background: linear-gradien
 .msg.up-preview { max-width: min(560px, 96%); }
 .msg.up-preview .up-meta { font-size: 12px; margin: 4px 0 8px; line-height: 1.45; }
 .msg.up-preview .jx-preview { border-radius: 2px; box-shadow: 0 0 14px rgba(90, 216, 255, .15) inset; }
+/* Canlı Mod: konuşma kapısı açık, Jarvis sizi duyuyor */
+#core-wrap.hearing #core { filter: drop-shadow(0 0 12px rgba(120, 255, 190, .55)); }
+#core-wrap.hearing #status-text { color: #8dffc8; }
+#core-wrap.hearing #sphere { filter: drop-shadow(0 0 14px rgba(120, 255, 190, .45)); }

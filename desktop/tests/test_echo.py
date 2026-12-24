@@ -130,7 +130,7 @@ def test_speech_gate_blocks_noise_and_passes_speech():
     # konuşma başlayınca baştaki parçalar (ön tampon) da gider
     out = g.process(b"s0", 2500, now=t); t += 0.1
     out += g.process(b"s1", 2600, now=t); t += 0.1
-    assert out == [b"n28", b"n29", b"s0", b"s1"]
+    assert out == [b"n26", b"n27", b"n28", b"n29", b"s0", b"s1"]   # ≈0,5 sn ön tampon
     # sözler arası kısa duraklama kapıyı kapatmaz; uzun sessizlik kapatır
     assert g.process(b"p", 150, now=t) == [b"p"]
     t += 1.5
@@ -155,3 +155,62 @@ def test_hallucination_filter():
     for t in ["Spotify'ı aç", "evet", "teşekkürler Jarvis", "İstanbul'a kaç km var"]:
         assert not h(t), t
     assert h("Jarvis, bilgisayar, aç, kapat.", "Jarvis, bilgisayar, Arduino, Raspberry Pi, aç, kapat.")
+
+
+def _quiet_gate(**kw):
+    g = EchoGate(vad=True, **kw)
+    t = 0.0
+    for _ in range(60):
+        g.process(b"n", 90, now=t)
+        t += 0.1
+    return g, t
+
+
+def test_soft_speech_passes_but_hum_and_click_do_not():
+    """v1.4.0 kısık sesi hiç geçirmiyordu ("bazen dinlemiyor")."""
+    g, t = _quiet_gate()
+    out = []
+    for i, v in enumerate([260, 340, 290, 360, 300, 330]):
+        out += g.process(b"k%d" % i, v, now=t + i * 0.1)
+    assert b"k0" in out and b"k3" in out and out[-1] == b"k5"
+    g, t = _quiet_gate()                      # fan/klima: düz uğultu konuşma değildir
+    for i in range(120):
+        assert g.process(b"h", 330, now=t + i * 0.1) == []
+    assert g.speech_threshold() > 800
+    g, t = _quiet_gate()                      # tek tık
+    assert g.process(b"c", 3000, now=t) == [] and g.process(b"n", 90, now=t + 0.1) == []
+    assert EchoGate(vad=True, sensitivity="high").min_speech < EchoGate(vad=True).min_speech
+    assert EchoGate(vad=True, sensitivity="low").min_speech > EchoGate(vad=True).min_speech
+
+
+def test_short_tail_when_echo_is_cancelled():
+    g = EchoGate(vad=True)
+    t = 0.0
+    for _ in range(40):                       # kulaklık/yankı engelleyici: mikrofon yankı duymuyor
+        g.process(b"e", 60, 6000, True, now=t)
+        t += 0.1
+    assert g.tail() < echo.TAIL_S and not g.guarded(t + g.tail() + 0.01)
+    h = EchoGate(vad=True)
+    t = 0.0
+    for _ in range(40):                       # hoparlör: yankı var → tam kuyruk
+        h.process(b"e", 2400, 6000, True, now=t)
+        t += 0.1
+    assert h.tail() == echo.TAIL_S
+
+
+def test_recorder_keeps_short_words_drops_single_click(monkeypatch):
+    from jarvis.voice.wake import WakeWord
+    v, _ = _assistant(monkeypatch)
+    v._running = True
+    loud = np.full(WakeWord.FRAME, 2000, dtype=np.int16)
+    quiet = np.zeros(WakeWord.FRAME, dtype=np.int16)
+    n_sil = int(v.cfg.silence_seconds / (WakeWord.FRAME / 16000)) + 3
+
+    def run(n_loud):
+        while not v._q.empty():
+            v._q.get_nowait()
+        for f in [quiet] * 2 + [loud] * n_loud + [quiet] * n_sil:
+            v._q.put(f)
+        return v._record(100.0)
+    assert len(run(2)) > 0        # "evet", "dur": ≈160 ms (v1.4.0 bunu atıyordu)
+    assert len(run(1)) == 0       # tek tık

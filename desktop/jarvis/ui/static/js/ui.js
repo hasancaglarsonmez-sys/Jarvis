@@ -124,7 +124,9 @@ export function initUI(app) {
     wrap.dataset.state = st;
     wrap.classList.toggle("live", !!S.live?.active);
     core.setMode(st);
-    $("#status-text").textContent = S.live?.active && st !== "offline" ? "CANLI · " + (STATE_LABEL[st] || st) : STATE_LABEL[st] || st;
+    const hearing = S.live?.active && S.liveHear && (st === "listening" || st === "speaking");
+    wrap.classList.toggle("hearing", !!hearing);
+    $("#status-text").textContent = S.live?.active && st !== "offline" ? "CANLI · " + (hearing ? "DUYUYORUM" : STATE_LABEL[st] || st) : STATE_LABEL[st] || st;
     $("#btn-stop").classList.toggle("hidden", !(S.status === "thinking" || S.status === "acting" || S.voice === "speaking" || S.live?.state === "speaking"));
     $("#btn-mic").classList.toggle("on", S.voice === "listening");
     const lb = $("#btn-live");
@@ -537,13 +539,18 @@ export function initUI(app) {
         const was = S.live?.active;
         S.live = { ...ev, where: ev.where || "pc" };
         if (!was && ev.active) { sweepSound(true); sys("◉ Canlı Mod açıldı — konuşabilirsiniz" + (ev.where === "device" ? "" : "; ekranınızı canlı görüyorum")); }
-        if (was && !ev.active) { sweepSound(false); sys("○ Canlı Mod kapandı"); S.livePartial = { user: null, assistant: null }; }
+        if (was && !ev.active) { sweepSound(false); sys("○ Canlı Mod kapandı"); S.livePartial = { user: null, assistant: null }; S.liveHear = false; }
         if (ev.note) sub(ev.note);
         refreshCore();
         break;
       }
       case "live_transcript": livePartial(ev.role === "user" ? "user" : "assistant", ev.text); break;
-      case "live_level": core.setLevel(Math.min(1, Math.max(ev.mic || 0, ev.out || 0) / 6000)); break;
+      case "live_level": {
+        core.setLevel(Math.min(1, Math.max(ev.mic || 0, ev.out || 0) / 6000));
+        // konuşma kapısı açık: Jarvis sizi duyuyor (ekranda "DUYUYORUM")
+        if (ev.hear !== undefined && !!ev.hear !== !!S.liveHear) { S.liveHear = !!ev.hear; refreshCore(); }
+        break;
+      }
       case "live_camera": break;
       case "screen": showFrame(ev.data); break;
       case "screen_error": $("#screen-hint").textContent = "Ekran alınamadı: " + ev.message; $("#screen-hint").classList.remove("hidden"); break;
@@ -1063,8 +1070,9 @@ export function initUI(app) {
       ${fld("Kare genişliği", txt("live.frame_width", lv.frame_width, "number"))}
       ${fld("Ses çıkışı", sel("live.audio_mode", lv.audio_mode, [["speaker", "Hoparlör (yankı koruması)"], ["headphones", "Kulaklık (en hızlı)"]]))}
       ${fld("Söz kesme eşiği", txt("live.barge_in_level", lv.barge_in_level, "number"), "Hoparlörde Jarvis konuşurken sözünü kesmek için gereken ses yüksekliği.")}
-      ${fld("Konuşma kapısı", chk("live.speech_gate", lv.speech_gate !== false), "Kimse konuşmuyorken ortam sesi gönderilmez; Jarvis gürültüden hayali cümleler duymaz. Kısık sesle konuşuyorsanız eşiği düşürün.")}
-      ${fld("Konuşma eşiği", txt("live.min_speech", lv.min_speech ?? 520, "number"), "Konuşma sayılacak en düşük ses (varsayılan 520).")}
+      ${fld("Konuşma kapısı", chk("live.speech_gate", lv.speech_gate !== false), "Kimse konuşmuyorken ortam sesi gönderilmez; Jarvis gürültüden hayali cümleler duymaz.")}
+      ${fld("Mikrofon hassasiyeti", sel("live.sensitivity", lv.sensitivity || "normal", [["high", "Yüksek — kısık sesle de duysun"], ["normal", "Normal"], ["low", "Düşük — gürültülü ortam"]]), "Jarvis bazen sizi duymuyorsa Yüksek; TV'den/gürültüden söz uyduruyorsa Düşük.")}
+      ${fld("Konuşma eşiği", txt("live.min_speech", lv.min_speech ?? 380, "number"), "İnce ayar: konuşma sayılacak en düşük ses (varsayılan 380; hassasiyet bununla çarpılır).")}
       ${fld("Sessizlik (ms)", txt("live.silence_ms", lv.silence_ms, "number"))}
       ${fld("Açılışta başlat", chk("live.auto_start", lv.auto_start))}
     </fieldset><fieldset><legend>Ses</legend>
@@ -1219,6 +1227,7 @@ export function initUI(app) {
       ${fld("Ses", sel("live.voice", s.live.voice, LIVE_VOICES))}
       ${fld("Kamera", chk("live.camera", s.live.camera), "PC bağlı değilken kamerayı Jarvis'e göster (PC bağlıyken PC ekranı gösterilir).")}
       ${fld("Konuşma kapısı", chk("live.speechGate", s.live.speechGate !== false), "Kimse konuşmuyorken ortam sesi gönderilmez; Jarvis gürültüden/TV'den hayali cümleler duymaz.")}
+      ${fld("Mikrofon hassasiyeti", sel("live.micSensitivity", s.live.micSensitivity || "normal", [["high", "Yüksek — kısık sesle de duysun"], ["normal", "Normal"], ["low", "Düşük — gürültülü ortam"]]), "Jarvis bazen sizi duymuyorsa Yüksek; TV'den/gürültüden söz uyduruyorsa Düşük. Konuşurken üstte 'DUYUYORUM' yazar.")}
     </fieldset><fieldset><legend>Ses</legend>
       ${fld("Yanıtları seslendir", chk("voice.speak", s.voice.speak))}
       ${fld("Dil", sel("voice.lang", s.voice.lang, [["tr-TR", "Türkçe"], ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["de-DE", "Deutsch"]]))}

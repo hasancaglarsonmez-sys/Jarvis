@@ -184,3 +184,55 @@ async def test_live_voice_commands(tmp_path, monkeypatch, text, on):
     await core.agent.handle(text, source="voice")
     await asyncio.sleep(0)
     assert calls == [on]
+
+
+async def test_mute_never_swallows_real_answer(tmp_path, monkeypatch):
+    """Gürültüden uydurulan söze verilen yanıt susturulur; ama kullanıcı hemen konuşursa
+    (yanıt kesilse de, kesilmese de) gerçek söze verilen yanıt MUTLAKA seslendirilir."""
+    core, events = make_core(tmp_path, monkeypatch, 1)
+    s = core.live
+    s.speaker = FakeSpeaker()
+    pcm = base64.b64encode(b"\x01\x00" * 2400).decode()
+    audio = {"modelTurn": {"parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": pcm}}]}}
+    for interrupted in (True, False):
+        s.speaker.audio.clear()
+        await s._on_content({"inputTranscription": {"text": "Altyazı M.K."}})
+        await s._on_content(audio)
+        assert s._mute_turn and not s.speaker.audio            # gürültüye cevap yok
+        if interrupted:
+            await s._on_content({"interrupted": True})
+        await s._on_content({"inputTranscription": {"text": "saat kaç"}})
+        await s._on_content(audio)
+        assert s.speaker.audio, "gerçek soruya verilen yanıt susturuldu"
+        await s._on_content({"turnComplete": True})
+    users = [e["text"] for e in events if e["type"] == "user_message"]
+    assert users.count("saat kaç") == 2 and "Altyazı M.K." not in users
+
+
+def test_server_vad_not_dampened_when_speech_gate_on():
+    from jarvis.live.session import vad_config
+    assert "startOfSpeechSensitivity" not in vad_config(True, 700)
+    assert vad_config(False, 700)["startOfSpeechSensitivity"] == "START_SENSITIVITY_LOW"
+
+
+def test_old_speech_threshold_is_migrated(tmp_path):
+    import yaml
+    from jarvis.config import load_config
+    p = tmp_path / "config.yaml"
+    p.write_text(yaml.safe_dump({"live": {"min_speech": 520.0}}), encoding="utf-8")
+    assert load_config(p).live.min_speech == 380.0
+
+
+async def test_level_loop_reports_hearing(tmp_path, monkeypatch):
+    """PC Canlı Mod: konuşma kapısı açıkken arayüze 'duyuyorum' bilgisi gider (çökmeden)."""
+    core, events = make_core(tmp_path, monkeypatch, 1)
+    s = core.live
+    s.mic, s.speaker = FakeMic(None, None), FakeSpeaker()
+    s.mic.level = 900.0
+    s._gate.vad = True
+    s._gate.open_until = __import__("time").time() + 5
+    task = asyncio.create_task(s._level_loop())
+    await asyncio.sleep(0.3)
+    task.cancel()
+    lv = [e for e in events if e["type"] == "live_level"]
+    assert lv and lv[-1]["hear"] is True

@@ -106,7 +106,8 @@ class LiveConfig(BaseModel):
                               "MEDIA_RESOLUTION_HIGH"] = ""
     silence_ms: int = 700
     speech_gate: bool = True        # kimse konuşmuyorken ortam sesi yerine sessizlik gönder
-    min_speech: float = 520.0       # konuşma sayılacak en düşük mikrofon seviyesi (int16 RMS)
+    min_speech: float = 380.0       # konuşma sayılacak en düşük mikrofon seviyesi (int16 RMS)
+    sensitivity: str = "normal"     # mikrofon hassasiyeti: high (kısık ses) | normal | low (gürültülü ortam)
     auto_start: bool = False
 
 
@@ -340,6 +341,8 @@ def load_config(path: Path | None = None) -> Config:
                     cfg.llm.order.append(p.name)
     else:
         cfg = Config()
+    if cfg.live.min_speech == 520.0:
+        cfg.live.min_speech = 380.0   # v1.4.0'ın yüksek eşiği kısık sesi kaçırıyordu
     cfg._path = path
     cfg.apply_env()
     if not path.exists():

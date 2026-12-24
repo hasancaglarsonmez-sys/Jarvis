@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from ..app import JarvisCore
 
 log = logging.getLogger("jarvis.voice")
+MIN_VOICED_S = 0.15   # en az ≈2 ses parçası (80 ms): tek tık konuşma sayılmaz
 
 YES = re.compile(r"\b(evet|onayl[ıi]yorum|onayla|tamam|olur|yap|devam|yes|ok(ey)?|sure)\b", re.I)
 NO = re.compile(r"\b(hay[ıi]r|iptal|vazge[çc]|dur|yapma|no|cancel|olmaz)\b", re.I)
@@ -280,6 +281,7 @@ class VoiceAssistant:
                 pre.append(f)
                 if rms > threshold:
                     started = True
+                    voiced += frame_s          # başlatan parça da konuşmadır
                     frames.extend(pre)
                 elif time.time() - t0 > 6:
                     return np.zeros(0, dtype=np.int16)
@@ -290,8 +292,9 @@ class VoiceAssistant:
             silence = silence + frame_s if rms < threshold else 0.0
             if silence >= self.cfg.silence_seconds or len(frames) * frame_s > 25:
                 break
-        if voiced < 0.24:
-            # yalnızca bir tık/çarpma sesi: konuşma yok (tanıyıcı boşluğa cümle uydurmasın)
+        if voiced < MIN_VOICED_S:
+            # yalnızca bir tık/çarpma sesi (tek parça): konuşma yok (tanıyıcı boşluğa cümle uydurmasın).
+            # "evet", "dur" gibi kısa sözler en az iki parça sürer ve geçer.
             return np.zeros(0, dtype=np.int16)
         return np.concatenate(frames) if frames else np.zeros(0, dtype=np.int16)
 

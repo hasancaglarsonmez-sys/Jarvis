@@ -28,7 +28,7 @@ async function probeSameOrigin() {
   } catch { return null; }
 }
 
-export const UI_VERSION = "1.4.0";
+export const UI_VERSION = "1.4.1";
 
 async function start() {
   backgroundFx(document.getElementById("fx"));
@@ -99,7 +99,7 @@ async function start() {
       const pc = st.pc?.connected ? st.pc : null;
       voice.cancelSpeech();
       st.live = new WebLive({
-        apiKey: gem?.apiKey || "", model: settings.live.model, voice: settings.live.voice, camera: settings.live.camera, speechGate: settings.live.speechGate !== false,
+        apiKey: gem?.apiKey || "", model: settings.live.model, voice: settings.live.voice, camera: settings.live.camera, speechGate: settings.live.speechGate !== false, micSensitivity: settings.live.micSensitivity || "normal",
         tools: st.local.tools, pc,
         systemPrompt: livePrompt(!!pc), extraPrompt: settings.userName ? `Kullanıcının adı: ${settings.userName}` : "",
         toolCtx: { router: st.local.router, emit: (e) => route(e, "live"), settings, pc, state: {} },
