@@ -720,7 +720,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
                     await (core.live.start() if action == "start" else core.live.stop()
                            if action == "stop" else core.live.toggle())
                 elif kind == "live_text":
-                    await core.live.send_text(str(msg.get("text", "")))
+                    await core.live.send_text(str(msg.get("text", "")), str(msg.get("note", ""))[:400])
                 elif kind == "live_frame":
                     # arayüzün web kamerası → Canlı Mod (Jarvis kullanıcıyı görür)
                     try:
@@ -728,7 +728,8 @@ def create_app(core: "JarvisCore") -> FastAPI:
                     except Exception:
                         jpeg = b""
                     if jpeg[:2] == b"\xff\xd8" and len(jpeg) < 2_000_000:
-                        await core.live.camera_frame(jpeg, bool(msg.get("comment")))
+                        await core.live.camera_frame(jpeg, bool(msg.get("comment")),
+                                                     force=bool(msg.get("force")))
                 elif kind == "media_result":
                     core.media.resolve(str(msg.get("id", "")), msg)
                 elif kind == "upgrade_test_result":

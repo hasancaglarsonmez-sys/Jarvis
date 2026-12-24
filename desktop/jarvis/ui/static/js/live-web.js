@@ -190,7 +190,9 @@ export class WebLive {
     });
   }
   send(obj) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(obj)); }
-  sendText(text) { this.send({ realtimeInput: { text } }); this.emit({ type: "user_message", text, source: "live" }); }
+  sendText(text, note = "") { this.send({ realtimeInput: { text: (note ? note + " " : "") + text } }); this.emit({ type: "user_message", text, source: "live" }); }
+  /** Kullanıcının gönderdiği resim: kare olarak gider; ekran/kamera karesi birkaç saniye onu ezmez. */
+  sendImage(img) { this.holdVideo = performance.now() + 6000; this.send({ realtimeInput: { video: { data: img.data, mimeType: img.mime || "image/jpeg" } } }); }
 
   // ------------------------------------------------------------------ ses
   async setupAudio() {
@@ -330,7 +332,7 @@ export class WebLive {
     this.stopVideo();
     let last = "";
     const tick = async () => {
-      if (this.ws?.readyState !== 1) return;
+      if (this.ws?.readyState !== 1 || performance.now() < (this.holdVideo || 0)) return;
       try {
         let data;
         if (this.camOn) {

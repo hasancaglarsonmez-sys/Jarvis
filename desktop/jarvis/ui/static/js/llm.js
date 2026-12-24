@@ -343,7 +343,10 @@ export class OpenAIProvider {
     const msgs = native ? messages : promptTools.flatten(messages);
     const out = [];
     let pending = [];
-    const imgParts = (imgs) => imgs.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mime || "image/jpeg"};base64,${i.data}` } }));
+    // PDF: OpenAI uyumlu uçlar resim alanında kabul etmez → modele not
+    const imgParts = (imgs) => imgs.map((i) => String(i.mime || "image/jpeg").startsWith("image/")
+      ? { type: "image_url", image_url: { url: `data:${i.mime || "image/jpeg"};base64,${i.data}` } }
+      : { type: "text", text: "(Kullanıcı bir PDF ekledi ama bu yapay zekâ sağlayıcısı PDF okuyamıyor: PDF için Gemini'yi seçmesini ya da metni yapıştırmasını söyle.)" });
     const flush = () => { if (pending.length) { out.push({ role: "user", content: [{ type: "text", text: "Araç sonucundaki görüntü:" }, ...imgParts(pending)] }); pending = []; } };
     for (const m of msgs) {
       if (m.role !== "tool") flush();

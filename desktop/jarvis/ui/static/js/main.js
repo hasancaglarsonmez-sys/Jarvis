@@ -14,6 +14,7 @@ import { configureLocalUpgrader } from "./upgrade-local.js";
 import { configureLocalWebAgent, localWebAgent } from "./webagent-local.js";
 import { LiveCam, SceneWatch } from "./livecam.js";
 import { exportBundle, importBundle, saveFile, pickFile, backupName, summary as xferSummary } from "./transfer.js";
+import { compose } from "./attach.js";
 
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 const YES = /\b(evet|onaylıyorum|onayla|tamam|olur|yap|devam|yes|okay)\b/i;
@@ -32,7 +33,7 @@ async function probeSameOrigin() {
   } catch { return null; }
 }
 
-export const UI_VERSION = "1.6.1";
+export const UI_VERSION = "1.6.2";
 
 async function start() {
   backgroundFx(document.getElementById("fx"));
@@ -81,13 +82,22 @@ async function start() {
   const app = {
     get mode() { return st.mode; },
     get settings() { return settings; },
-    send(text, images = [], via = "ui") {
+    send(text, atts = [], via = "ui") {
       st.lastSent = Date.now();
       if (via !== "voice") st.voiceTurn = false;
-      if (st.live?.active) { st.live.sendText(text); return; }
-      if (st.mode === "host" && st.pcLive) { st.pc.liveText(text); return; }
-      voice.cancelSpeech();
-      st.active?.send(text, images);
+      // ekler: metin dosyaları mesaja, resim/PDF'ler modele medya olarak (attach.js)
+      const { text: full, media } = atts.length ? compose(text, atts) : { text, media: [] };
+      const imgs = media.filter((m) => String(m.mime).startsWith("image/")), docs = media.length - imgs.length;
+      const note = imgs.length ? `[sistem notu] Kullanıcı ${imgs.length > 1 ? imgs.length + " resim" : "bir resim"} gönderdi: az önce gelen görüntü kare${imgs.length > 1 ? "leri" : "si"} o; ekran ya da kamera değil.` : "";
+      const liveOn = st.live?.active || (st.mode === "host" && st.pcLive);
+      if (liveOn && !docs) {
+        if (st.live?.active) { imgs.forEach((i) => st.live.sendImage(i)); st.live.sendText(full, note); }
+        else { imgs.forEach((i) => st.pc.raw({ type: "live_frame", data: i.data, force: true })); st.pc.liveText(full, note); }
+        return;
+      }
+      if (liveOn) ui.sys("📄 PDF Canlı Mod'a verilemiyor: yazılı sohbette inceleniyor, yanıt buraya yazılacak.");
+      else voice.cancelSpeech();
+      st.active?.send(full, media);
     },
     stop() {
       voice.cancelSpeech();

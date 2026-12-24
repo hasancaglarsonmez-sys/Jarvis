@@ -18,6 +18,7 @@ import { openMap, getLocation, setTileSource, TILE_SOURCES } from "./maps.js";
 import { webAgentPanel } from "./webagent-ui.js";
 import { camPip } from "./livecam.js";
 import { summary as xferSummary } from "./transfer.js";
+import { readAttachment, splitFiles, MAX_FILES } from "./attach.js";
 
 const model3d = () => import("./model3d/viewer.js");  // three.js yalnızca 3D açılınca yüklenir
 const BINARY = /\.(png|jpe?g|gif|webp|stl|glb|mp4|webm|zip|bin|hex|elf)$/i;
@@ -155,7 +156,7 @@ export function initUI(app) {
     if (src) el.innerHTML = `<div class="src">${esc(src)}</div>`;
     const body = document.createElement("div");
     body.className = "body";
-    body.innerHTML = md(text);
+    body.innerHTML = role === "user" ? userHtml(text) : md(text);
     el.appendChild(body);
     el._raw = text;
     if (role === "user" || role === "assistant") el.dataset.k = histKey({ role, text });
@@ -165,12 +166,18 @@ export function initUI(app) {
     return el;
   }
   const sys = (t) => addMsg("system", t);
+  /** Kullanıcı balonu: eklenen dosyaların içeriği gösterilmez, adı çip olarak görünür. */
+  function userHtml(text) {
+    const { text: rest, files } = splitFiles(text);
+    const chips = files.map((f) => `<span class="att-chip">${/\.(jpe?g|png|gif|webp|heic|heif)$/i.test(f.name) ? "🖼" : "📄"} ${esc(f.name)}${f.lines ? ` · ${f.lines} satır` : ""}</span>`).join("");
+    return md(rest) + (chips ? `<div class="att-chips">${chips}</div>` : "");
+  }
   function ensureAssistant() {
     if (!S.current) { S.current = addMsg("assistant", ""); S.current._raw = ""; S.current.classList.add("typing"); }
     return S.current;
   }
   function setText(el, text) {
-    el._raw = text; el.querySelector(".body").innerHTML = md(text);
+    el._raw = text; el.querySelector(".body").innerHTML = el.classList.contains("user") ? userHtml(text) : md(text);
     if (el.dataset.k !== undefined) el.dataset.k = histKey({ role: el.classList.contains("user") ? "user" : "assistant", text });
     scroll();
   }
@@ -465,7 +472,7 @@ export function initUI(app) {
         S.current = null; S.step = -1;
         if (ev.source === "live" || ev.session === "live") liveFinal("user", ev);
         else addMsg("user", ev.text + (ev.queued ? "\n\n_(sırada — görev sürerken eklendi)_" : ""), { source: ev.source });
-        if (ev.text) band.say(ev.text);
+        if (ev.text) { const f = splitFiles(ev.text); band.say([f.text, ...f.files.map((x) => "📎 " + x.name)].filter(Boolean).join("  ")); }
         break;
       case "text_delta": {
         const el = ensureAssistant();
@@ -629,8 +636,9 @@ export function initUI(app) {
   function submit(text) {
     text = (text ?? input.value).trim();
     if (!text && !S.attachments.length) return;
-    app.send(text || "Bu görsele bak.", S.attachments);
-    input.value = ""; S.attachments = []; $("#attach-preview").classList.add("hidden"); autosize();
+    if (S.reading) { sys("⏳ Ekler hâlâ hazırlanıyor, bir saniye…"); return; }
+    app.send(text, S.attachments);
+    input.value = ""; S.attachments = []; renderAttachments(); autosize();
     blip(990, .04, .03);
   }
   function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 180) + "px"; }
@@ -642,21 +650,40 @@ export function initUI(app) {
   $("#btn-live").onclick = () => app.toggleLive();
   $("#btn-cam").onclick = () => app.liveCamera(!app.liveCamOn()).catch(camErr);
   $("#btn-attach").onclick = () => $("#file").click();
-  async function addImage(file) {
-    const img = await createImageBitmap(file).catch(() => null);
-    if (!img) return;
-    const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
-    const c = document.createElement("canvas");
-    c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
-    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-    const url = c.toDataURL("image/jpeg", 0.82);
-    S.attachments.push({ data: url.split(",")[1], mime: "image/jpeg" });
-    const p = $("#attach-preview");
-    p.classList.remove("hidden");
-    p.innerHTML = S.attachments.map((a) => `<img src="data:${a.mime};base64,${a.data}">`).join("");
+  // ekler: resim, PDF, Word, metin/kod dosyası (attach.js). Açılamayan dosya sessizce kaybolmaz: neden söylenir.
+  async function addFiles(files) {
+    files = [...files].filter(Boolean);
+    if (!files.length) return;
+    S.reading = (S.reading || 0) + 1;
+    try {
+      for (const f of files) {
+        if (S.attachments.length >= MAX_FILES) { sys(`📎 Bir mesajda en çok ${MAX_FILES} ek olabilir; "${f.name}" eklenmedi.`); continue; }
+        try {
+          const a = await readAttachment(f);
+          // PC bağlantısı tek mesajda ~16 MB taşır: eklerin toplamı sınırlı
+          const total = S.attachments.reduce((n, x) => n + (x.data || x.text || "").length, 0) + (a.data || a.text || "").length;
+          if (total > 14e6) { sys(`📎 "${f.name}" eklenmedi: eklerin toplamı çok büyük. Ayrı mesajlarla gönderin.`); continue; }
+          S.attachments.push(a); renderAttachments();
+        } catch (e) { sys("⚠️ " + e.message); }
+      }
+    } finally { S.reading--; }
   }
-  $("#file").onchange = (e) => { [...e.target.files].forEach(addImage); e.target.value = ""; };
-  input.addEventListener("paste", (e) => { for (const it of e.clipboardData?.items || []) if (it.type.startsWith("image/")) addImage(it.getAsFile()); });
+  function renderAttachments() {
+    const p = $("#attach-preview");
+    p.classList.toggle("hidden", !S.attachments.length);
+    p.innerHTML = S.attachments.map((a, i) => `<span class="att" title="${esc(a.name)}">${a.kind === "image" ? `<img src="data:${a.mime};base64,${a.data}" alt="">` : `<span class="att-file">${a.kind === "pdf" ? "PDF" : "📄"}<small>${esc(a.name)}</small></span>`}<button class="att-x" data-i="${i}" title="Kaldır" aria-label="Eki kaldır">×</button></span>`).join("");
+    p.querySelectorAll(".att-x").forEach((b) => (b.onclick = () => { S.attachments.splice(+b.dataset.i, 1); renderAttachments(); }));
+  }
+  $("#file").onchange = (e) => { const fl = [...e.target.files]; e.target.value = ""; addFiles(fl); };
+  input.addEventListener("paste", (e) => {
+    const fl = [...(e.clipboardData?.items || [])].filter((it) => it.kind === "file").map((it) => it.getAsFile());
+    if (fl.length) { e.preventDefault(); addFiles(fl); }
+  });
+  // PC penceresinde/iPad'de sürükle-bırak
+  const chatEl = $("#chat") || document.body;
+  chatEl.addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.types || [])].includes("Files")) { e.preventDefault(); chatEl.classList.add("drop-on"); } });
+  chatEl.addEventListener("dragleave", () => chatEl.classList.remove("drop-on"));
+  chatEl.addEventListener("drop", (e) => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); chatEl.classList.remove("drop-on"); addFiles(e.dataTransfer.files); });
   $("#quick").innerHTML = QUICK.map(([l, q]) => `<button data-q="${esc(q)}">${esc(l)}</button>`).join("");
   $$("#quick button").forEach((b) => (b.onclick = () => {
     setTab("chat");

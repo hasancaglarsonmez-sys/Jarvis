@@ -285,24 +285,26 @@ class LiveSession:
     async def toggle(self) -> dict:
         return await (self.stop() if self.active else self.start())
 
-    async def send_text(self, text: str):
-        """Canlı oturuma yazılı mesaj (HUD'dan veya iPhone'dan)."""
+    async def send_text(self, text: str, note: str = ""):
+        """Canlı oturuma yazılı mesaj (HUD'dan veya iPhone'dan). note: yalnızca modele giden ön bilgi
+        (ör. "az önceki kare kullanıcının gönderdiği resim"); sohbette görünmez."""
         if self._ws is not None and text.strip():
-            await self._send({"realtimeInput": {"text": text}})
+            await self._send({"realtimeInput": {"text": (note.strip() + " " if note.strip() else "") + text}})
             self.core.memory.add_message("default", "user", text.strip())   # yazılan da sohbete/hafızaya girer
             await self.core.bus.emit("user_message", text=text, source="live", session="live")
 
-    async def camera_frame(self, jpeg: bytes, comment: bool = False) -> bool:
+    async def camera_frame(self, jpeg: bytes, comment: bool = False, force: bool = False) -> bool:
         """Arayüzün yakaladığı kamera karesi (PC web kamerası ya da telefon). Kamera açıkken ekran
         gönderimi durur; Jarvis kullanıcıyı görür. comment=True: sahne değişti — kullanıcı
         sessizse ve Jarvis konuşmuyorsa ara sıra kendiliğinden kısa bir yorum yapar."""
         if self._ws is None or not jpeg:
             return False
         now = time.time()
-        self._cam_until = now + CAM_HOLD_S
+        # force: kullanıcının gönderdiği resim — her zaman gider, ekran karesi bir süre onu ezmesin
+        self._cam_until = now + (CAM_HOLD_S * 2 if force else CAM_HOLD_S)
         # her kare modelin belleğini doldurur: boştayken (kimse konuşmuyor, sahne aynı) 3 sn'de bir yeter
         busy = self._gate.is_open() or self.state == "acting" or now - self._user_at < 5
-        if busy or comment or now - self._cam_sent_at >= CAM_IDLE_S:
+        if force or busy or comment or now - self._cam_sent_at >= CAM_IDLE_S:
             await self._send_frame(jpeg)
             self._cam_sent_at = now
         if comment and self.state == "listening" and now - self._cam_comment_at > CAM_COMMENT_GAP_S \

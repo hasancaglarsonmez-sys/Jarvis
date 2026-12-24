@@ -129,7 +129,10 @@ class OpenAICompatProvider(Provider):
         if text:
             parts.append({"type": "text", "text": text})
         for img in images:
-            parts.append({"type": "image_url", "image_url": {"url": img.data_url()}})
+            if img.mime.startswith("image/"):
+                parts.append({"type": "image_url", "image_url": {"url": img.data_url()}})
+            else:   # PDF: OpenAI uyumlu uçlar resim alanında kabul etmez
+                parts.append({"type": "text", "text": "(Kullanıcı bir PDF ekledi ama bu yapay zekâ sağlayıcısı PDF okuyamıyor: PDF için Gemini'yi seçmesini ya da metni yapıştırmasını söyle.)"})
         return {"role": "user", "content": parts}
 
     def _payload(self, messages, tools, model, temperature, max_tokens, stream: bool):

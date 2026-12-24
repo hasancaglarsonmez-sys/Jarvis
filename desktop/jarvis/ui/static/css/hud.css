@@ -202,7 +202,15 @@ a { color: var(--cy2); }
 #btn-stop { border-color: rgba(255, 74, 61, .5); color: var(--red); }
 @keyframes pulse { 50% { box-shadow: 0 0 0 9px rgba(90, 216, 255, 0), var(--glow); } }
 #attach-preview { display: flex; gap: 6px; padding: 0 0 6px; }
+#attach-preview { flex-wrap: wrap; }
+#attach-preview .att { position: relative; display: inline-flex; }
 #attach-preview img { height: 54px; border: 1px solid var(--line); }
+#attach-preview .att-file { height: 54px; min-width: 54px; max-width: 150px; padding: 4px 8px; display: flex; flex-direction: column; justify-content: center; gap: 2px; border: 1px solid var(--line); font: 600 12px var(--mono); color: var(--ice); background: rgba(80,160,220,.08); }
+#attach-preview .att-file small { font: 10px var(--mono); color: var(--dim, #8aa); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#attach-preview .att-x { position: absolute; top: -7px; right: -7px; width: 22px; height: 22px; padding: 0; border-radius: 50%; font-size: 14px; line-height: 20px; background: #0b1622; border: 1px solid var(--line); color: var(--ice); }
+.att-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.att-chip { font: 11px var(--mono); padding: 3px 8px; border: 1px solid var(--line); color: var(--ice); background: rgba(80,160,220,.08); }
+.drop-on { outline: 2px dashed var(--ice); outline-offset: -6px; }
 #hints { text-align: center; font: 10px var(--mono); color: #3f6476; letter-spacing: .1em; padding: 4px 0 0; }
 
 /* -------------------------------------------------------------- sağ panel */

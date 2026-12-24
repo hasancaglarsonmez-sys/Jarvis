@@ -76,7 +76,7 @@ export class PCBackend {
   stop() { this.raw({ type: "stop" }); }
   confirm(id, approved) { this.raw({ type: "confirm", id, approved }); }
   liveToggle() { this.raw({ type: "live_toggle" }); }
-  liveText(text) { this.raw({ type: "live_text", text }); }
+  liveText(text, note = "") { this.raw({ type: "live_text", text, note }); }
   screen(on, { fps = 2, width = 1100, quality = 55 } = {}) { this.raw(on ? { type: "screen_subscribe", fps, width, quality } : { type: "screen_unsubscribe" }); }
   // ev.type (tap, key_down, mouse_rel…) "action" olarak gider; WS mesaj türü her zaman "input".
   input(ev) { const { type, ...rest } = ev; return this.raw({ ...rest, type: "input", action: type }); }

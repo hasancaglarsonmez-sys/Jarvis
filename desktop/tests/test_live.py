@@ -326,7 +326,7 @@ def test_live_frame_over_websocket(tmp_path, monkeypatch):
     core, _ = make_core(tmp_path, monkeypatch, 1)
     got = []
 
-    async def camera_frame(jpeg, comment=False):
+    async def camera_frame(jpeg, comment=False, force=False):
         got.append((jpeg[:2], comment))
         return True
     core.live.camera_frame = camera_frame
@@ -478,3 +478,42 @@ async def test_own_voice_cutting_jarvis_off_is_echo_and_reply_resumes(tmp_path, 
     await s._on_content(audio)
     assert s.speaker.audio and "optimizasyon" in [e["text"] for e in events if e["type"] == "user_message"]
     assert not sent
+
+
+async def test_user_sent_image_reaches_live_and_note_stays_hidden(tmp_path, monkeypatch):
+    """Canlı Mod açıkken gönderilen resim kayboluyordu: artık kare olarak gider (kamera seyreltmesine
+    takılmaz) ve "bu kare kullanıcının resmi" notu yalnızca modele gider, sohbete/hafızaya girmez."""
+    import time as _t
+    core, events = make_core(tmp_path, monkeypatch, 1)
+    s = core.live
+    s._ws = object()
+    sent, frames = [], []
+
+    async def send(obj):
+        sent.append(obj)
+
+    async def send_frame(jpeg, mime="image/jpeg"):
+        frames.append(jpeg)
+    s._send, s._send_frame = send, send_frame
+    jpeg = b"\xff\xd8resim"
+    s._cam_sent_at = _t.time()            # kamera az önce kare yolladı: normal kare seyreltilir…
+    assert await s.camera_frame(jpeg) and frames == []
+    assert await s.camera_frame(jpeg, force=True) and frames == [jpeg]   # …kullanıcının resmi değil
+    await s.send_text("Bu görsele bak.", "[sistem notu] Kullanıcı bir resim gönderdi.")
+    assert sent[-1]["realtimeInput"]["text"] == "[sistem notu] Kullanıcı bir resim gönderdi. Bu görsele bak."
+    assert [e["text"] for e in events if e["type"] == "user_message"] == ["Bu görsele bak."]
+    assert core.memory.history("default", 2)[-1] == ("user", "Bu görsele bak.")
+
+
+def test_pdf_attachment_kept_for_gemini_and_explained_to_other_providers():
+    from jarvis.llm.openai_compat import OpenAICompatProvider
+    from jarvis.llm.types import ImagePart
+    from jarvis.server.api import _decode_images
+    imgs = _decode_images(["data:application/pdf;base64,JVBERi0=", "data:image/png;base64,iVBO"])
+    assert [i.mime for i in imgs] == ["application/pdf", "image/png"]
+    assert imgs[0].data == b"%PDF-"
+    msg = OpenAICompatProvider._user_content("özetle", [ImagePart(b"%PDF-", "application/pdf"),
+                                                        ImagePart(b"\x89PNG", "image/png")])
+    kinds = [p["type"] for p in msg["content"]]
+    assert kinds == ["text", "text", "image_url"]
+    assert "PDF" in msg["content"][1]["text"]

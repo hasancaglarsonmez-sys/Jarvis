@@ -275,8 +275,9 @@ class ClaudeCodeProvider(CLIProvider):
                             encoding="utf-8")
         content: list[dict] = [{"type": "text", "text": prompt}]
         for img in images:
-            content.append({"type": "image", "source": {
-                "type": "base64", "media_type": img.mime, "data": img.b64()}})
+            # Claude: resim "image", PDF "document" bloğu
+            content.append({"type": "image" if img.mime.startswith("image/") else "document",
+                            "source": {"type": "base64", "media_type": img.mime, "data": img.b64()}})
         stdin = (json.dumps({"type": "user", "message": {"role": "user", "content": content}},
                             ensure_ascii=False) + "\n").encode("utf-8")
         args = [*cmd, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
@@ -372,6 +373,9 @@ class CodexProvider(CLIProvider):
         system, prompt, images = flatten(messages, tools)
         work = _work_dir()
         files: list[Path] = []
+        if any(not i.mime.startswith("image/") for i in images):
+            prompt += "\n\n(Kullanıcı bir PDF ekledi ama bu yapay zekâ sağlayıcısı PDF okuyamıyor: PDF için Gemini'yi seçmesini ya da metni yapıştırmasını söyle.)"
+            images = [i for i in images if i.mime.startswith("image/")]
         for i, img in enumerate(images):
             ext = "png" if "png" in img.mime else "jpg"
             f = work / f"codex_img_{os.getpid()}_{id(messages)}_{i}.{ext}"
