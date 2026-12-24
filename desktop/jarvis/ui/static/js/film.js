@@ -1,93 +1,107 @@
 // "Atölye" görünümü: renkli parçacık küre (ses tepkili), mavi şema çizimi (ölçü etiketli), konuşulan komutun
 // büyük harflerle yazıldığı komut bandı. Hepsi özgün çizimdir; tuval (canvas) üzerinde üretilir.
 
+import { animate, canvasFitter, onPerf } from "./perf.js";
+
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-
-function fit(canvas) {
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const r = canvas.getBoundingClientRect();
-  const W = Math.max(1, Math.round(r.width * dpr)), H = Math.max(1, Math.round(r.height * dpr));
-  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
-  return { g: canvas.getContext("2d"), W, H, dpr };
-}
-const visible = (el) => !document.hidden && el.offsetParent !== null && el.getClientRects().length > 0;
 
 // ------------------------------------------------------------ renkli küre
 const SPEED = { idle: 0.16, listening: 0.32, thinking: 0.95, acting: 0.6, speaking: 0.42, offline: 0.03, error: 0.03 };
 
-/** Ses ve duruma tepki veren renkli parçacık küre. buildCore ile aynı arayüz: setLevel, setMode, stop. */
+/** Ses ve duruma tepki veren renkli parçacık küre. buildCore ile aynı arayüz: setLevel, setMode, stop.
+ *  Hız için: parçacıklar renk kovalarına ayrılır (kare başına ≤120 renk), tuval boyutu ResizeObserver ile,
+ *  çizim ortak zamanlayıcıda (kare sınırı + görünmezken durur), parçacık sayısı kalite düzeyine göre. */
+const HB = 24, DB = 5;
 export function spectralSphere(canvas, { compact = false } = {}) {
-  const N = compact ? 560 : 1150, pts = [];
-  for (let i = 0; i < N; i++) {
-    const y = 1 - ((i + 0.5) / N) * 2, r = Math.sqrt(1 - y * y), th = i * 2.399963;
-    pts.push([Math.cos(th) * r, y, Math.sin(th) * r, Math.random()]);
-  }
-  let level = 0, target = 0, mode = "idle", raf = 0, last = performance.now(), t = 0, rot = 0, speed = 0.16, hueShift = 0;
-  function frame(now) {
-    raf = requestAnimationFrame(frame);
-    if (!visible(canvas)) { last = now; return; }
-    const dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
+  const fit = canvasFitter(canvas);
+  let pts = [];
+  const build = (frac) => {
+    const N = Math.max(160, Math.round((compact ? 700 : 1440) * frac));
+    if (pts.length === N) return;
+    pts = [];
+    for (let i = 0; i < N; i++) {
+      const y = 1 - ((i + 0.5) / N) * 2, r = Math.sqrt(1 - y * y), th = i * 2.399963, x = Math.cos(th) * r, z = Math.sin(th) * r;
+      // tayf: kürenin bir yanı mavi-mor, öbür yanı yeşil-sarı-kırmızı (renk kovası sabit)
+      const hb = Math.min(HB - 1, Math.floor(clamp((x * 0.55 + y * 0.65 + z * 0.2 + 1.2) / 2.4, 0, 1) * HB));
+      pts.push({ x, y, z, seed: Math.random(), hb });
+    }
+  };
+  const off = onPerf((lv, p) => build(p.particles));
+  const buckets = Array.from({ length: HB * DB }, () => []);
+  let level = 0, target = 0, mode = "idle", t = 0, rot = 0, speed = 0.16, hueShift = 0;
+  function frame(now, dt) {
+    t += dt;
     let synth = 0;
     if (mode === "thinking") synth = 0.28 + 0.14 * Math.sin(t * 6);
     else if (mode === "acting") synth = 0.35 + 0.2 * Math.sin(t * 9);
     else if (mode === "speaking") synth = 0.3 + 0.35 * Math.abs(Math.sin(t * 7) * Math.sin(t * 2.3));
     else if (mode === "listening") synth = 0.14;
-    level += (Math.max(target, synth) - level) * 0.16;
-    target *= 0.9;
+    const k = Math.min(1, dt * 10);
+    level += (Math.max(target, synth) - level) * k;
+    target *= Math.pow(0.9, dt * 60);
     speed += ((SPEED[mode] ?? 0.16) - speed) * dt * 2;
     rot += dt * speed;
     hueShift += ((mode === "acting" ? 1 : 0) - hueShift) * dt * 2;
 
-    const { g, W, H, dpr } = fit(canvas);
+    const { g, W, H, dpr } = fit();
     g.clearRect(0, 0, W, H);
     const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.34;
     const gray = mode === "offline" || mode === "error";
     const halo = g.createRadialGradient(cx, cy, R * 0.15, cx, cy, R * 1.55);
-    halo.addColorStop(0, gray ? "rgba(90,90,90,.10)" : `rgba(70,150,210,${0.1 + level * 0.12})`);
+    halo.addColorStop(0, gray ? "rgba(90,90,90,.10)" : `rgba(70,150,210,${(0.1 + level * 0.12).toFixed(3)})`);
     halo.addColorStop(1, "rgba(0,0,0,0)");
     g.fillStyle = halo; g.fillRect(0, 0, W, H);
 
-    // ölçek halkası
+    // ölçek halkası (tek yol)
     g.strokeStyle = gray ? "rgba(140,150,155,.25)" : "rgba(120,200,230,.28)"; g.lineWidth = dpr;
-    g.beginPath(); g.arc(cx, cy, R * 1.32, 0, TAU); g.stroke();
-    for (let k = 0; k < 120; k++) {
-      const a = (k / 120) * TAU + rot * 0.3, l = (k % 10 === 0 ? 7 : 3) * dpr;
-      g.beginPath(); g.moveTo(cx + Math.cos(a) * R * 1.32, cy + Math.sin(a) * R * 1.32);
-      g.lineTo(cx + Math.cos(a) * (R * 1.32 + l), cy + Math.sin(a) * (R * 1.32 + l)); g.stroke();
+    g.beginPath(); g.arc(cx, cy, R * 1.32, 0, TAU);
+    for (let q = 0; q < 120; q++) {
+      const a = (q / 120) * TAU + rot * 0.3, l = (q % 10 === 0 ? 7 : 3) * dpr, ca = Math.cos(a), sa = Math.sin(a);
+      g.moveTo(cx + ca * R * 1.32, cy + sa * R * 1.32); g.lineTo(cx + ca * (R * 1.32 + l), cy + sa * (R * 1.32 + l));
     }
+    g.stroke();
 
     const tilt = 0.42, ct = Math.cos(tilt), st = Math.sin(tilt), cr = Math.cos(rot), sr = Math.sin(rot);
-    g.globalCompositeOperation = "lighter";
+    for (const bk of buckets) bk.length = 0;
+    const lv = level * 0.24, t31 = t * 3.1, t24 = t * 2.4, t5 = t * 5;
     for (const p of pts) {
-      const [x, y, z, seed] = p;
-      const x1 = x * cr + z * sr, z1 = -x * sr + z * cr;
-      const y1 = y * ct - z1 * st, z2 = y * st + z1 * ct;
-      const n = Math.sin(seed * 40 + t * 3.1) * 0.5 + Math.sin(x * 6 + y * 4 + t * 2.4) * 0.5;
-      const rr = R * (1 + level * 0.24 * n + 0.012 * Math.sin(seed * 90 + t * 5));
+      const x1 = p.x * cr + p.z * sr, z1 = -p.x * sr + p.z * cr;
+      const y1 = p.y * ct - z1 * st, z2 = p.y * st + z1 * ct;
+      const n = Math.sin(p.seed * 40 + t31) * 0.5 + Math.sin(p.x * 6 + p.y * 4 + t24) * 0.5;
+      const rr = R * (1 + lv * n + 0.012 * Math.sin(p.seed * 90 + t5));
       const depth = (z2 + 1) / 2;
-      // tayf: kürenin bir yanı mavi-mor, öbür yanı yeşil-sarı-kırmızı
-      let hue = 250 - clamp((x * 0.55 + y * 0.65 + z * 0.2 + 1.2) / 2.4, 0, 1) * 250;
-      hue = hue * (1 - hueShift * 0.65) + 38 * hueShift * 0.65;
-      const a = (0.22 + 0.78 * depth) * (gray ? 0.45 : 0.95);
+      const db = Math.min(DB - 1, (depth * DB) | 0);
       const s = (compact ? 0.9 + depth * 2.1 : 1.1 + depth * 2.3) * dpr;
-      g.fillStyle = gray ? `rgba(160,170,175,${a})` : `hsla(${hue | 0},${80 + level * 20 | 0}%,${50 + depth * 14 | 0}%,${a.toFixed(2)})`;
-      g.fillRect(cx + x1 * rr - s / 2, cy + y1 * rr - s / 2, s, s);
+      buckets[p.hb * DB + db].push(cx + x1 * rr - s / 2, cy + y1 * rr - s / 2, s);
+    }
+    g.globalCompositeOperation = "lighter";
+    const sat = (80 + level * 20) | 0;
+    for (let hb = 0; hb < HB; hb++) {
+      let hue = 250 - ((hb + 0.5) / HB) * 250;
+      hue = hue * (1 - hueShift * 0.65) + 38 * hueShift * 0.65;
+      for (let db = 0; db < DB; db++) {
+        const bk = buckets[hb * DB + db];
+        if (!bk.length) continue;
+        const depth = (db + 0.5) / DB, a = (0.22 + 0.78 * depth) * (gray ? 0.45 : 0.95);
+        g.fillStyle = gray ? `rgba(160,170,175,${a.toFixed(2)})` : `hsla(${hue | 0},${sat}%,${50 + depth * 14 | 0}%,${a.toFixed(2)})`;
+        g.beginPath();
+        for (let i = 0; i < bk.length; i += 3) g.rect(bk[i], bk[i + 1], bk[i + 2], bk[i + 2]);
+        g.fill();
+      }
     }
     g.globalCompositeOperation = "source-over";
     // tel kafes: ekvator ve iki boylam
     g.strokeStyle = gray ? "rgba(150,150,150,.12)" : "rgba(150,220,245,.14)";
-    g.beginPath(); g.ellipse(cx, cy, R, R * st, 0, 0, TAU); g.stroke();
-    for (const off of [0, Math.PI / 2]) {
-      const w = Math.abs(Math.cos(rot + off)) * R;
-      g.beginPath(); g.ellipse(cx, cy, w, R, 0, 0, TAU); g.stroke();
-    }
+    g.beginPath(); g.ellipse(cx, cy, R, R * st, 0, 0, TAU);
+    for (const o of [0, Math.PI / 2]) { const w = Math.abs(Math.cos(rot + o)) * R; g.moveTo(cx + w, cy); g.ellipse(cx, cy, w, R, 0, 0, TAU); }
+    g.stroke();
   }
-  raf = requestAnimationFrame(frame);
+  const loop = animate(frame, { fps: 30, el: canvas });
   return {
     setLevel(v) { target = Math.max(target, clamp(v, 0, 1)); },
     setMode(m) { mode = m; },
-    stop() { cancelAnimationFrame(raf); },
+    stop() { loop.stop(); off(); },
   };
 }
 
@@ -107,12 +121,15 @@ const DRONE = {
 
 /** Mavi şema penceresi: ölçü cetveli, etiketli noktalar, küçük önizleme, sayı tablosu, tarama çizgisi. */
 export function blueprint(canvas) {
-  let spec = DRONE, raf = 0, last = performance.now(), t = 0, spin = 0, busy = 0, mode = "idle";
+  let spec = DRONE, t = 0, spin = 0, busy = 0, mode = "idle";
+  const fit = canvasFitter(canvas);
+  let layer = null, layerKey = "";   // ızgara + cetvel: yalnız boyut değişince çizilir
   const nums = Array.from({ length: 12 }, () => (Math.random() * 900) | 0);
 
   function drawDrone(g, s, ox, oy) {
-    const L = (x1, y1, x2, y2) => { g.beginPath(); g.moveTo(ox + x1 * s, oy + y1 * s); g.lineTo(ox + x2 * s, oy + y2 * s); g.stroke(); };
-    const C = (x, y, r) => { g.beginPath(); g.arc(ox + x * s, oy + y * s, r * s, 0, TAU); g.stroke(); };
+    const L = (x1, y1, x2, y2) => { g.moveTo(ox + x1 * s, oy + y1 * s); g.lineTo(ox + x2 * s, oy + y2 * s); };
+    const C = (x, y, r) => { g.moveTo(ox + (x + r) * s, oy + y * s); g.arc(ox + x * s, oy + y * s, r * s, 0, TAU); };
+    g.beginPath();
     const rotors = [[112, 64], [288, 64], [112, 196], [288, 196]];
     // kollar (çift çizgi)
     for (const [x, y] of rotors) {
@@ -120,8 +137,8 @@ export function blueprint(canvas) {
       L(200 + nx, 130 + ny, x + nx, y + ny); L(200 - nx, 130 - ny, x - nx, y - ny);
     }
     // gövde
-    g.beginPath(); g.roundRect(ox + 166 * s, oy + 102 * s, 68 * s, 56 * s, 12 * s); g.stroke();
-    g.beginPath(); g.roundRect(ox + 178 * s, oy + 114 * s, 44 * s, 32 * s, 6 * s); g.stroke();
+    g.roundRect(ox + 166 * s, oy + 102 * s, 68 * s, 56 * s, 12 * s);
+    g.roundRect(ox + 178 * s, oy + 114 * s, 44 * s, 32 * s, 6 * s);
     C(200, 96, 7); C(200, 96, 3);
     L(186, 146, 214, 146); L(186, 150, 214, 150);
     // rotorlar
@@ -132,10 +149,12 @@ export function blueprint(canvas) {
     });
     // ölçü çizgisi
     L(112, 244, 288, 244); L(112, 239, 112, 249); L(288, 239, 288, 249);
+    g.stroke();
   }
 
   function drawBoard(g, s, ox, oy, sp) {
-    const R = (x, y, w, h, r = 4) => { g.beginPath(); g.roundRect(ox + x * s, oy + y * s, w * s, h * s, r * s); g.stroke(); };
+    const R = (x, y, w, h, r = 4) => g.roundRect(ox + x * s, oy + y * s, w * s, h * s, r * s);
+    g.beginPath();
     R(70, 52, 260, 160, 8);                 // kart
     R(76, 120, 34, 40, 2);                  // USB
     R(80, 176, 22, 26, 2);                  // güç girişi
@@ -143,36 +162,46 @@ export function blueprint(canvas) {
     for (let i = 0; i < 14; i++) { R(150 + i * 12, 58, 8, 8, 1); }    // dijital pinler
     for (let i = 0; i < 6; i++) { R(234 + i * 12, 196, 8, 8, 1); }    // analog pinler
     for (let i = 0; i < 6; i++) { R(150 + i * 12, 196, 8, 8, 1); }    // güç pinleri
+    g.stroke();
     g.font = `${8 * s}px ui-monospace, Consolas, monospace`; g.fillStyle = "rgba(150,215,235,.7)";
     g.fillText("D13 ············ D0", 150 * s + ox, 80 * s + oy);
     g.fillText("PWR", 150 * s + ox, 192 * s + oy); g.fillText("A0 ··· A5", 234 * s + ox, 192 * s + oy);
     g.fillText(sp.board || "UNO", 212 * s + ox, 134 * s + oy);
   }
 
-  function frame(now) {
-    raf = requestAnimationFrame(frame);
-    if (!visible(canvas)) { last = now; return; }
-    const dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
-    busy += ((mode === "thinking" || mode === "acting" ? 1 : 0) - busy) * dt * 2;
-    spin += dt * (2 + busy * 14);
-    const { g, W, H, dpr } = fit(canvas);
+  function staticLayer(W, H, dpr) {
+    const key = W + "x" + H;
+    if (layer && layerKey === key) return layer;
+    layer = layer || document.createElement("canvas"); layer.width = W; layer.height = H; layerKey = key;
+    const g = layer.getContext("2d");
     g.clearRect(0, 0, W, H);
-    // ızgara
     const step = 14 * dpr;
-    g.strokeStyle = "rgba(90,180,210,.07)"; g.lineWidth = 1;
-    for (let x = 0; x < W; x += step) { g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); g.stroke(); }
-    for (let y = 0; y < H; y += step) { g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(W, y + 0.5); g.stroke(); }
-    // sağ cetvel
+    g.strokeStyle = "rgba(90,180,210,.07)"; g.lineWidth = 1; g.beginPath();
+    for (let x = 0; x < W; x += step) { g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); }
+    for (let y = 0; y < H; y += step) { g.moveTo(0, y + 0.5); g.lineTo(W, y + 0.5); }
+    g.stroke();
     const rx = W - 30 * dpr;
     g.strokeStyle = "rgba(150,210,230,.35)"; g.fillStyle = "rgba(150,210,230,.45)"; g.font = `${8 * dpr}px ui-monospace, Consolas, monospace`;
-    g.beginPath(); g.moveTo(rx, 4 * dpr); g.lineTo(rx, H - 4 * dpr); g.stroke();
+    g.beginPath(); g.moveTo(rx, 4 * dpr); g.lineTo(rx, H - 4 * dpr);
     for (let y = 8 * dpr, k = 0; y < H - 6 * dpr; y += 7 * dpr, k++) {
       const l = k % 5 === 0 ? 8 : 4;
-      g.beginPath(); g.moveTo(rx, y); g.lineTo(rx - l * dpr, y); g.stroke();
+      g.moveTo(rx, y); g.lineTo(rx - l * dpr, y);
       if (k % 10 === 0) g.fillText(String(275 - k * 5), rx + 3 * dpr, y + 3 * dpr);
     }
+    g.stroke();
+    return layer;
+  }
+
+  function frame(now, dt) {
+    t += dt;
+    busy += ((mode === "thinking" || mode === "acting" ? 1 : 0) - busy) * dt * 2;
+    spin += dt * (2 + busy * 14);
+    const { g, W, H, dpr } = fit();
+    g.clearRect(0, 0, W, H);
+    g.drawImage(staticLayer(W, H, dpr), 0, 0);
     // çizim
     const s = Math.min((W - 40 * dpr) / 400, H / 260), ox = (W - 34 * dpr - 400 * s) / 2, oy = (H - 260 * s) / 2;
+    if (!(s > 0.05)) return;   // tuval henüz yerleşmedi
     g.lineWidth = Math.max(1, 1.2 * dpr);
     g.strokeStyle = "rgba(92,200,228,.85)";
     if (spec.kind === "board") drawBoard(g, s, ox, oy, spec); else drawDrone(g, s, ox, oy);
@@ -209,7 +238,7 @@ export function blueprint(canvas) {
     sg.addColorStop(0, "rgba(92,200,228,0)"); sg.addColorStop(1, "rgba(92,200,228,.18)");
     g.fillStyle = sg; g.fillRect(sx - 40 * dpr, 0, 40 * dpr, H);
   }
-  raf = requestAnimationFrame(frame);
+  const loop = animate(frame, { fps: 30, el: canvas });
   return {
     get title() { return spec.title; },
     setMode(m) { mode = m; },
@@ -231,7 +260,7 @@ export function blueprint(canvas) {
         }),
       };
     },
-    stop() { cancelAnimationFrame(raf); },
+    stop() { loop.stop(); },
   };
 }
 

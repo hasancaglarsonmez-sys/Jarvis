@@ -1,3 +1,4 @@
+import { animate } from "./perf.js";
 // Holografik HUD görselleri: çekirdek (reaktör), açılış sekansı, arka plan, arayüz sesleri.
 const NS = "http://www.w3.org/2000/svg";
 const C = 200;
@@ -80,9 +81,9 @@ export function buildCore(svg, { compact = false } = {}) {
   el("circle", { cx: C, cy: C, r: 30, fill: "none", stroke: "#ffffff", "stroke-opacity": ".55", "stroke-width": "1.2" }, svg);
 
   const N = compact ? 64 : 96;
-  let level = 0, target = 0, t = 0, mode = "idle", raf = 0;
-  function frame() {
-    t += 1;
+  let level = 0, target = 0, t = 0, mode = "idle";
+  function frame(now, dt) {
+    t += dt * 60;
     let synth = 0;
     if (mode === "thinking") synth = .25 + .15 * Math.sin(t / 6);
     else if (mode === "acting") synth = .35 + .2 * Math.sin(t / 4);
@@ -102,13 +103,12 @@ export function buildCore(svg, { compact = false } = {}) {
     wave.setAttribute("d", "M" + pts.map((p) => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" L") + "Z");
     wave2.setAttribute("d", "M" + pts2.map((p) => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" L") + "Z");
     core.setAttribute("r", (50 + level * 12).toFixed(1));
-    raf = requestAnimationFrame(frame);
   }
-  raf = requestAnimationFrame(frame);
+  const loop = animate(frame, { fps: 30, el: svg });
   return {
     setLevel(v) { target = Math.max(target, Math.min(1, v)); },
     setMode(m) { mode = m; },
-    stop() { cancelAnimationFrame(raf); },
+    stop() { loop.stop(); },
   };
 }
 
@@ -148,23 +148,21 @@ export function backgroundFx(canvas) {
   const P = Array.from({ length: small ? 24 : 46 }, () => ({ x: Math.random(), y: Math.random(), vx: (Math.random() - .5) * .0004, vy: (Math.random() - .5) * .0004, r: Math.random() * 1.4 + .3 }));
   function resize() { w = canvas.clientWidth; h = canvas.clientHeight; canvas.width = w * dpr; canvas.height = h * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
   addEventListener("resize", resize); resize();
-  let last = 0;
-  function step(ts) {
-    requestAnimationFrame(step);
-    if (ts - last < 40 || document.hidden) return;
-    last = ts;
+  function step() {
     ctx.clearRect(0, 0, w, h);
     for (const p of P) {
       if (!reduce) { p.x = (p.x + p.vx + 1) % 1; p.y = (p.y + p.vy + 1) % 1; }
-      ctx.beginPath(); ctx.arc(p.x * w, p.y * h, p.r, 0, 7); ctx.fillStyle = "rgba(120,220,255,.5)"; ctx.fill();
     }
+    ctx.fillStyle = "rgba(120,220,255,.5)"; ctx.beginPath();
+    for (const p of P) { ctx.moveTo(p.x * w + p.r, p.y * h); ctx.arc(p.x * w, p.y * h, p.r, 0, 7); }
+    ctx.fill();
     ctx.lineWidth = .5;
     for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
       const dx = (P[i].x - P[j].x) * w, dy = (P[i].y - P[j].y) * h, d = dx * dx + dy * dy;
-      if (d < 120 * 120) { ctx.strokeStyle = `rgba(90,216,255,${.12 * (1 - Math.sqrt(d) / 120)})`; ctx.beginPath(); ctx.moveTo(P[i].x * w, P[i].y * h); ctx.lineTo(P[j].x * w, P[j].y * h); ctx.stroke(); }
+      if (d < 120 * 120) { ctx.strokeStyle = `rgba(90,216,255,${(.12 * (1 - Math.sqrt(d) / 120)).toFixed(3)})`; ctx.beginPath(); ctx.moveTo(P[i].x * w, P[i].y * h); ctx.lineTo(P[j].x * w, P[j].y * h); ctx.stroke(); }
     }
   }
-  requestAnimationFrame(step);
+  animate(step, { fps: 20, el: canvas });
 }
 
 // ------------------------------------------------------------ arayüz sesleri

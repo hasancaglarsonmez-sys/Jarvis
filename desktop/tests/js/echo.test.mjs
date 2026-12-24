@@ -18,9 +18,29 @@ test("kullanıcı yüksek sesle araya girince sözün başıyla birlikte geçer"
   for (let i = 0; i < 20; i++) { t += 100; g.process("e", 1500, 6000, true, t); }
   const th = g.threshold();
   assert.deepEqual(g.process("a", th * 1.5, 6000, true, t + 100), []);
-  const out = g.process("b", th * 1.5, 6000, true, t + 200);
-  assert.equal(out.at(-1), "b"); assert.ok(out.includes("a"));
-  assert.deepEqual(g.process("c", th * 0.9, 6000, true, t + 300), ["c"]);
+  assert.deepEqual(g.process("b", th * 1.6, 6000, true, t + 200), []);   // konuşurken iki parça yetmez
+  const out = g.process("c", th * 1.4, 6000, true, t + 300);
+  assert.equal(out.at(-1), "c"); assert.ok(out.includes("a"));
+  assert.deepEqual(g.process("d", th * 0.9, 6000, true, t + 400), ["d"]);
+});
+
+test("hoparlörü izleyen yüksek yankı araya girme sayılmaz; kullanıcı yine girebilir", () => {
+  const g = new EchoGate({ minBarge: 1200 });
+  let t = 0, sent = [];
+  const outs = Array(3).fill([3000, 7000, 5000, 9000, 4000, 8000, 6000, 9500, 3500, 7500]).flat();
+  for (const o of outs) { t += 100; sent = sent.concat(g.process("e", o * 0.9, o, true, t)); }
+  assert.ok(sent.filter((x) => x === "e").length <= 3, "kendi sesini kullanıcı sanmamalı");
+  assert.ok(g.coupling > 0.6);
+  let got = [];
+  for (let k = 0; k < 5; k++) { t += 100; got = got.concat(g.process("u", 22000 + (k % 2) * 3000, 6000, true, t)); }
+  assert.ok(got.includes("u"));
+  const g2 = new EchoGate();
+  for (const o of [3000, 7000, 5000, 9000, 4000, 8000, 6000, 9500]) g2.pairs.push([o * 0.9, o]);
+  assert.ok(g2.echoLike());
+  g2.pairs = [3000, 7000, 5000, 9000, 4000, 8000, 6000, 9500].map((o, k) => [k % 3 ? 14000 : 6000, o]);
+  assert.ok(!g2.echoLike());
+  const g3 = new EchoGate({ coupling: 1.2 }); assert.equal(g3.coupling, 1.2);
+  const c0 = g3.coupling; g3.penalize(); assert.ok(g3.coupling > c0);
 });
 
 test("metin yankı filtresi", () => {

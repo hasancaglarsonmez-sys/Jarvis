@@ -3,6 +3,12 @@
 // değilse PC bağlıysa PC ekranı (PC araçlarıyla telefondan yönetim). Kamera oturum içinde aç/kapa/çevir.
 import { functionDeclarations } from "./llm.js";
 import { EchoGate, SpokenLog, isEcho, isHallucination } from "./echo.js";
+
+// öğrenilen hoparlör→mikrofon yankı oranı oturumdan oturuma saklanır (her seferinde sıfırdan öğrenip
+// ilk cümlelerde kendi sesine takılmasın)
+const COUPLING_KEY = "jarvis.echoCoupling";
+function loadCoupling() { try { const v = Number(globalThis.localStorage?.getItem(COUPLING_KEY)); return v > 0 ? v : null; } catch { return null; } }
+function saveCoupling(v) { try { if (v > 0) globalThis.localStorage?.setItem(COUPLING_KEY, String(Math.round(v * 1000) / 1000)); } catch { /* */ } }
 import { LiveCam, SceneWatch, CAM_NUDGE } from "./livecam.js";
 
 const WS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
@@ -50,7 +56,7 @@ export class WebLive {
     Object.assign(this, o); this.state = "off"; this.handle = null; this.stopping = false; this.sources = []; this.userText = ""; this.botText = "";
     // Yankı koruması: Jarvis konuşurken hoparlörden dönen kendi sesi Gemini'ye gönderilmez
     // Konuşma kapısı: kimse konuşmuyorken ortam gürültüsü yerine sessizlik gider (hayali cümle olmasın)
-    this.gate = new EchoGate({ minBarge: 1200, vad: this.speechGate !== false, sensitivity: this.micSensitivity || "normal" }); this.botLog = new SpokenLog(); this.userInGuard = false; this.outLevel = 0;
+    this.gate = new EchoGate({ minBarge: 1200, vad: this.speechGate !== false, sensitivity: this.micSensitivity || "normal", coupling: loadCoupling() }); this.botLog = new SpokenLog(); this.userInGuard = false; this.outLevel = 0;
     this.muteTurn = false; this.muteAt = 0; this.lastChunk = 0; this.lastRecover = 0;
     this.camera_ = new LiveCam(); this.watch = new SceneWatch(); this.camComment = o.camComment !== false;
     this.lastUserAt = 0; this.camNudges = 0;
@@ -158,8 +164,8 @@ export class WebLive {
     const onChunk = (pcm, level) => {
       this.lastChunk = performance.now();
       if (this.state === "off" || this.state === "connecting") { this.emit({ type: "live_level", mic: level * 9000 }); return; }
-      const playing = this.sources.length > 0;
-      let chunks = this.gate.process(pcm, level * 32767, this.outLevel, playing);
+      const playing = this.isPlaying();
+      let chunks = this.gate.process(pcm, level * 32767, this.outNow(), playing);
       // kapı kapalı ve Jarvis susuyor: gürültü yerine sessizlik (sunucu konuşma algılayıcısı doğru çalışsın)
       if (!chunks.length && this.gate.vad && !playing && !this.gate.guarded()) chunks = [new ArrayBuffer(pcm.byteLength)];
       for (const c of chunks) this.send({ realtimeInput: { audio: { data: b64(c), mimeType: "audio/pcm;rate=16000" } } });
@@ -180,6 +186,13 @@ export class WebLive {
       };
       sp.connect(this.ctx.destination); this.node = sp;
     }
+    // Hoparlöre o an GERÇEKTEN çıkan sesin seviyesi (Gemini sesi gerçek zamandan hızlı yollar; gelen
+    // parçanın seviyesi o an çalınanı göstermez — yankı eşiği yanlış hesaplanıp kendi sesi geçiyordu)
+    try {
+      this.outBus = this.ctx.createGain(); this.outMeter = this.ctx.createAnalyser(); this.outMeter.fftSize = 1024;
+      this.outBus.connect(this.outMeter); this.outBus.connect(this.ctx.destination);
+      this.meterBuf = new Float32Array(this.outMeter.fftSize);
+    } catch { this.outBus = this.outMeter = null; }
     await this.openMic();
     this.playAt = 0;
     this.watchAudio();
@@ -233,13 +246,27 @@ export class WebLive {
     let sum = 0;
     for (let i = 0; i < n; i++) { const v = dv.getInt16(i * 2, true) / 32768; ch[i] = v; sum += v * v; }
     const s = this.ctx.createBufferSource();
-    s.buffer = buf; s.connect(this.ctx.destination);
+    s.buffer = buf; s.connect(this.outBus || this.ctx.destination);
     const t = Math.max(this.ctx.currentTime + 0.03, this.playAt);
     s.start(t); this.playAt = t + buf.duration;
     this.sources.push(s);
     this.outLevel = 0.6 * this.outLevel + 0.4 * Math.sqrt(sum / n) * 32767;
     s.onended = () => { this.sources = this.sources.filter((x) => x !== s); if (!this.sources.length && this.state === "speaking") this.setState("listening"); };
     this.emit({ type: "live_level", out: Math.sqrt(sum / n) * 9000 });
+  }
+  /** Ses hâlâ duyuluyor mu? Kaynak bitse de çıkış gecikmesi (Bluetooth'ta 0,2 sn+) kadar sürer. */
+  isPlaying() {
+    if (this.sources.length) return true;
+    const c = this.ctx;
+    if (!c || !this.playAt) return false;
+    const lat = Math.min(0.5, (c.outputLatency || 0) + (c.baseLatency || 0));
+    return c.currentTime < this.playAt + lat;
+  }
+  outNow() {
+    if (!this.outMeter) return this.outLevel;
+    this.outMeter.getFloatTimeDomainData(this.meterBuf);
+    let sum = 0; for (const v of this.meterBuf) sum += v * v;
+    return Math.sqrt(sum / this.meterBuf.length) * 32767;
   }
   /** Başka bir kaynaktan (navigasyon sesi) hoparlöre konuşma çıkacak: yankı sayılsın, gönderilmesin. */
   noteSpeech(text) {
@@ -324,7 +351,13 @@ export class WebLive {
   flushUser() {
     const t = this.userText.replace(/\s+/g, " ").trim(), guard = this.userInGuard;
     this.userText = ""; this.userInGuard = false;
-    if (t && isEcho(t, [...this.botLog.recent(), this.botText], guard)) { console.info("Canlı Mod: kendi sesim yok sayıldı:", t); return; }
+    if (t && isEcho(t, [...this.botLog.recent(), this.botText], guard)) {
+      // ses zaten Gemini'ye gitti: kendi sözüne vereceği yanıt seslendirilmez, kapı sıkılaşır
+      console.info("Canlı Mod: kendi sesim yok sayıldı:", t);
+      this.gate.penalize(); saveCoupling(this.gate.coupling);
+      this.muteTurn = true; this.muteAt = performance.now();
+      return;
+    }
     if (t && isHallucination(t)) { console.info("Canlı Mod: gürültüden uydurulmuş söz yok sayıldı:", t); this.muteTurn = true; this.muteAt = performance.now(); this.hush(); return; }
     if (t) { this.muteTurn = false; this.emit({ type: "user_message", text: t, source: "live" }); }
   }
@@ -358,6 +391,7 @@ export class WebLive {
   }
 
   cleanup() {
+    saveCoupling(this.gate.coupling);
     this.stopVideo(); this.hush();
     clearInterval(this.audioTimer); this.audioTimer = null;
     if (this.onVisible) document.removeEventListener("visibilitychange", this.onVisible);
@@ -370,7 +404,7 @@ export class WebLive {
     this.camera_.stop();
     if (hadCam) this.emit({ type: "live_camera", on: false });
     try { this.ctx?.close(); } catch { /* */ }
-    this.ctx = this.stream = this.node = this.src = null;
+    this.ctx = this.stream = this.node = this.src = this.outBus = this.outMeter = null;
     if (this.state !== "off") this.setState("off");
   }
 }

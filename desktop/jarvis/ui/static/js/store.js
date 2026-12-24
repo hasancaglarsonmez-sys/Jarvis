@@ -41,6 +41,26 @@ export function loadSettings() {
 export function saveSettings(s) { localStorage.setItem(KEY, JSON.stringify(s)); }
 
 // ----------------------------------------------------------------- hafıza
+const HIST_KEEP = 400;
+/** Modele gidecek geçmiş (PC'deki history_for ile aynı): son n mesaj, şimdiki söz hariç; eskiler
+ *  kısaltılır, ardışık aynı roller birleşir, yanıtsız kalmış söz işaretlenir. */
+export function historyFor(hist, n = 30, current = "") {
+  let rows = hist.slice();
+  if (current && rows.length && rows.at(-1).role === "user" && rows.at(-1).text === current) rows.pop();
+  rows = rows.slice(-n);
+  const out = [];
+  rows.forEach((m, i) => {
+    const role = m.role === "user" ? "user" : "assistant";
+    let text = String(m.text || "");
+    if (!text) return;
+    if (i < rows.length - 8 && text.length > 1500) text = text.slice(0, 1500) + " …";
+    if (out.length && out.at(-1).role === role) out.at(-1).text += "\n\n" + text;
+    else out.push({ role, text });
+  });
+  while (out.length && out[0].role !== "user") out.shift();
+  if (out.length && out.at(-1).role === "user") out.push({ role: "assistant", text: "(Bu mesaja yanıt veremedim — uygulama kapanmış ya da görev durdurulmuş olabilir.)" });
+  return out;
+}
 export const memory = {
   facts() { try { return JSON.parse(localStorage.getItem("jarvis.facts") || "[]"); } catch { return []; } },
   add(text) {
@@ -63,10 +83,22 @@ export const memory = {
     return f.map((x) => [x, words.filter((w) => x.text.toLowerCase().includes(w)).length]).filter((a) => a[1]).sort((a, b) => b[1] - a[1]).slice(0, 15).map((a) => a[0]);
   },
   history() { try { return JSON.parse(localStorage.getItem("jarvis.history") || "[]"); } catch { return []; } },
+  /** Sohbet geçmişine ekler. Eskiden yalnız son 40 mesaj tutuluyordu: uzun sohbetin başı kayboluyordu. */
   push(role, text) {
+    if (!text || !String(text).trim()) return;
     const h = memory.history();
-    h.push({ role, text: String(text).slice(0, 4000) });
-    localStorage.setItem("jarvis.history", JSON.stringify(h.slice(-40)));
+    h.push({ role, text: String(text).slice(0, 3000), t: Date.now() });
+    for (let keep = HIST_KEEP; keep >= 50; keep = Math.floor(keep / 2)) {
+      try { localStorage.setItem("jarvis.history", JSON.stringify(h.slice(-keep))); return; } catch { /* kota doldu: daha az tut */ }
+    }
+  },
+  /** Eski konuşmalarda kelime araması (Türkçe büyük/küçük harf duyarsız), en yeni önce. */
+  searchHistory(q, limit = 12) {
+    const norm = (x) => String(x || "").replace(/İ/g, "i").replace(/I/g, "ı").toLocaleLowerCase("tr");
+    const words = norm(q).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2);
+    if (!words.length) return [];
+    return memory.history().map((m, i) => [m, i, words.filter((w) => norm(m.text).includes(w)).length])
+      .filter((a) => a[2]).sort((a, b) => b[2] - a[2] || b[1] - a[1]).slice(0, limit).map((a) => a[0]);
   },
   clearHistory() { localStorage.removeItem("jarvis.history"); },
 };

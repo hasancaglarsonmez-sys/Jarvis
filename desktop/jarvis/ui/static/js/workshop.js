@@ -1,3 +1,4 @@
+import { animate } from "./perf.js";
 // ATÖLYE: tam ekran, işletim sistemi gibi çok pencereli mavi şema (blueprint) arayüzü.
 // Mevcut HUD panelleri sürüklenip boyutlandırılabilen pencerelere taşınır; yanına parçacık küresi,
 // sinir ağı, terminal, sistem grafikleri ve dönen tel kafes şema pencereleri eklenir. Özgün tasarım.
@@ -96,14 +97,7 @@ export class Workshop {
       this.obs.observe(coreWrap, { attributes: true, attributeFilter: ["data-state"] });
       this.setState(coreWrap.dataset.state || "idle");
     }
-    let last = performance.now();
-    const loop = (now) => {
-      if (!this.on) return;
-      const dt = Math.min(0.05, (now - last) / 1000); last = now;
-      for (const a of this.anims) a(now / 1000, dt);
-      this.raf = requestAnimationFrame(loop);
-    };
-    this.raf = requestAnimationFrame(loop);
+    this.loop = animate((now, dt) => { if (this.on) for (const a of this.anims) a(now / 1000, Math.min(0.05, dt)); }, { fps: 30 });
     this.hexTimer = setInterval(() => this.hexTick(), 120);
     this.log("sys", "ATÖLYE ARAYÜZÜ ETKİN · " + this.wins.size + " PENCERE");
     this.extMount?.(true);
@@ -113,7 +107,7 @@ export class Workshop {
     if (!this.on) return;
     this.on = false;
     localStorage.setItem(ON_KEY, "0");
-    cancelAnimationFrame(this.raf); clearInterval(this.hexTimer);
+    this.loop?.stop(); this.loop = null; clearInterval(this.hexTimer);
     this.obs?.disconnect();
     removeEventListener("resize", this.onResize);
     for (const [el, parent, next] of this.moved.reverse()) parent.insertBefore(el, next && next.parentNode === parent ? next : null);

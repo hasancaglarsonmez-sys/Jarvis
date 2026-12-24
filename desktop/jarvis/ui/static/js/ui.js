@@ -10,6 +10,7 @@ import { captureCamera, renderAd } from "./adstudio.js";
 import { Workshop } from "./workshop.js";
 import { qrSvg, pairLink, parsePairLink, scanQR } from "./phone.js";
 import { spectralSphere, blueprint, dictation, filmTheme, setFilmTheme } from "./film.js";
+import { perfMode, setPerfMode } from "./perf.js";
 import { openSimulator } from "./sim/panel.js";
 import { simulate, formatSummary, pickSimFile } from "./sim/index.js";
 import { openMap, getLocation, setTileSource, TILE_SOURCES } from "./maps.js";
@@ -415,7 +416,7 @@ export function initUI(app) {
         if (ev.version && $("#ver")) $("#ver").textContent = "v" + ev.version;
         messages.innerHTML = "";
         S.current = null; S.livePartial = { user: null, assistant: null };
-        (ev.history || []).slice(-30).forEach((h) => addMsg(h.role === "user" ? "user" : "assistant", h.text));
+        (ev.history || []).slice(-100).forEach((h) => addMsg(h.role === "user" ? "user" : "assistant", h.text));
         S.status = ev.busy ? "thinking" : "idle";
         if (ev.voice) S.voice = ev.voice.state;
         if (ev.live) S.live = { ...ev.live, where: ev.local ? "device" : "pc" };
@@ -1032,6 +1033,7 @@ export function initUI(app) {
       ${fld("Adım onayı", chk("agent.step_confirm", s.agent.step_confirm), "PC'de her eylemden önce sorar (adım adım kontrol).")}
       ${fld("Maks. adım", txt("agent.max_steps", s.agent.max_steps, "number"))}
       ${fld("Arayüz sesleri", `<input type="checkbox" id="ui-sounds" ${soundsOn ? "checked" : ""}>`)}
+      ${fld("Akıcılık", `<select id="ui-perf">${[["auto", "Otomatik (cihaza göre ayarlanır)"], ["high", "Yüksek kalite"], ["mid", "Dengeli"], ["low", "Pil tasarrufu / eski cihaz"]].map(([v, t]) => `<option value="${v}" ${perfMode() === v ? "selected" : ""}>${t}</option>`).join("")}</select>`)}
       ${fld("Görünüm", `<select id="ui-theme"><option value="film" ${filmTheme() ? "selected" : ""}>Atölye (film ekranları)</option><option value="classic" ${filmTheme() ? "" : "selected"}>Klasik HUD</option></select>`)}
       ${mapTilesField()}
     </fieldset><fieldset><legend>Yapay zekâ</legend>
@@ -1142,6 +1144,7 @@ export function initUI(app) {
     const b2 = b; b2.innerHTML = html;
     $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
     $("#ui-theme").onchange = (e) => setFilmTheme(e.target.value === "film");
+    $("#ui-perf") && ($("#ui-perf").onchange = (e) => setPerfMode(e.target.value));
     bindMapTiles();
     $$("[data-test]", b).forEach((btn) => (btn.onclick = async () => {
       const out = $("#tr-" + btn.dataset.test);
@@ -1223,6 +1226,7 @@ export function initUI(app) {
       ${fld("İş konumu", txt("workLocation", s.workLocation || "", "text", "ör. Maslak, İstanbul"), "\"İşe yol tarifi\" için.")}
       ${fld("Çalışma şekli", sel("mode", s.mode, [["auto", "Otomatik (PC varsa PC, yoksa bu cihaz)"], ["pc", "Her zaman PC"], ["local", "Her zaman bu cihaz"]]))}
       ${fld("Arayüz sesleri", `<input type="checkbox" id="ui-sounds" ${soundsOn ? "checked" : ""}>`)}
+      ${fld("Akıcılık", `<select id="ui-perf">${[["auto", "Otomatik (cihaza göre ayarlanır)"], ["high", "Yüksek kalite"], ["mid", "Dengeli"], ["low", "Pil tasarrufu / eski cihaz"]].map(([v, t]) => `<option value="${v}" ${perfMode() === v ? "selected" : ""}>${t}</option>`).join("")}</select>`)}
       ${fld("Görünüm", `<select id="ui-theme"><option value="film" ${filmTheme() ? "selected" : ""}>Atölye (film ekranları)</option><option value="classic" ${filmTheme() ? "" : "selected"}>Klasik HUD</option></select>`)}
       ${mapTilesField()}
     </fieldset><fieldset><legend>Yapay zekâ (bu cihaz)</legend>
@@ -1271,6 +1275,7 @@ export function initUI(app) {
     b.innerHTML = html;
     $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
     $("#ui-theme").onchange = (e) => setFilmTheme(e.target.value === "film");
+    $("#ui-perf") && ($("#ui-perf").onchange = (e) => setPerfMode(e.target.value));
     bindMapTiles();
     $("#set-pair").onclick = () => { $("#settings").classList.add("hidden"); openPair(); };
     $("#clr-hist").onclick = () => { memory.clearHistory(); messages.innerHTML = ""; sys("Sohbet geçmişi silindi"); };

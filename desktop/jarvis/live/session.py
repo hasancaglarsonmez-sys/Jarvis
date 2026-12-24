@@ -90,7 +90,15 @@ class Speaker:
     def playing(self) -> bool:
         with self._lock:
             pending = len(self._buf)
-        return pending > 0 or time.time() - self.last_audio < 0.25
+        # çıkış gecikmesi (Bluetooth hoparlör/kulaklıkta 0,2 sn'yi bulur): ses hâlâ duyuluyor olabilir
+        return pending > 0 or time.time() - self.last_audio < 0.25 + self.latency
+
+    @property
+    def latency(self) -> float:
+        try:
+            return min(0.5, float(self._stream.latency)) if self._stream is not None else 0.0
+        except Exception:
+            return 0.0
 
     def close(self):
         if self._stream is not None:
@@ -374,11 +382,11 @@ class LiveSession:
     def _system_prompt(self) -> str:
         core = self.core
         facts = [t for _, t in core.memory.facts(30)]
-        recent = core.memory.history("default", 6)
+        recent = core.memory.history("default", 14)
         extra = ""
         if recent:
             extra = "## Son konuşma (normal moddan)\n" + "\n".join(
-                f"- {r}: {t[:300]}" for r, t in recent)
+                f"- {'Kullanıcı' if r == 'user' else 'Jarvis'}: {t[:260]}" for r, t in recent)
         return prompts.build_system_prompt(
             user_name=core.cfg.agent.user_name, facts=facts, source="voice", extra=extra,
             workspace=str(core.cfg.workspace_dir), base=prompts.LIVE)
@@ -477,8 +485,10 @@ class LiveSession:
     async def _mic_loop(self):
         cfg = self.core.cfg.live
         assert self.mic is not None
+        # öğrenilen hoparlör→mikrofon yankı oranı bir sonraki oturuma devredilir
         self._gate = EchoGate(min_barge=cfg.barge_in_level, vad=cfg.speech_gate,
-                              min_speech=cfg.min_speech, sensitivity=cfg.sensitivity)
+                              min_speech=cfg.min_speech, sensitivity=cfg.sensitivity,
+                              coupling=self._gate.coupling if self._gate else None)
         while True:
             pcm = await self.mic.queue.get()
             if self.core.voice and self.core.voice.muted:
@@ -628,7 +638,10 @@ class LiveSession:
         guarded, self._user_in_guard = self._user_in_guard, False
         if text and self.core.cfg.live.audio_mode == "speaker" and is_echo(
                 text, self._bot_log.recent() + [self._bot_text], during_playback=guarded):
+            # Ses zaten modele gitti: kendi sözüne vereceği yanıt seslendirilmez, kapı da sıkılaşır
             log.info("Canlı Mod: kendi sesim kullanıcı sözü sanılmadı: %s", text)
+            self._gate.penalize()
+            self._mute_turn, self._mute_at = True, time.time()
             return
         if text and is_hallucination(text):
             log.info("Canlı Mod: gürültüden uydurulmuş söz yok sayıldı: %s", text)

@@ -1,6 +1,6 @@
 // Yerel arka uç: PC olmadan, tarayıcının içinde çalışan Jarvis ajanı (Gemini / Abacus / FreeLLMAPI).
 import { Router } from "./llm.js";
-import { memory } from "./store.js";
+import { memory, historyFor } from "./store.js";
 import { buildTools } from "./tools.js";
 
 const HEAVY = /kod|program|script|python|javascript|html|css|algoritma|arduino|esp32|esp8266|devre|sensör|breadboard|raspberry|gpio|proje|simüle|3 ?d\b|tasarla|tasarım|model|stl|dişli|hologram|analiz|karşılaştır|planla|hesapla|matematik|ödev|açıkla/i;
@@ -84,7 +84,8 @@ export class LocalBackend {
     this.emit({ type: "status", state: "thinking" });
     const tier = HEAVY.test(text) || images.length ? "smart" : "fast";
     const msgs = [{ role: "system", text: systemPrompt(this.settings, !!this.pc?.connected) }];
-    for (const h of memory.history().slice(-12)) msgs.push({ role: h.role === "user" ? "user" : "assistant", text: h.text });
+    memory.push("user", text || (images.length ? "[görsel]" : ""));   // görev başında: kapanırsa/iptalde kaybolmasın
+    for (const h of historyFor(memory.history(), 30, text)) msgs.push(h);
     msgs.push({ role: "user", text, images });
     const specs = this.tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
     const ctx = { router: this.router, emit: (e) => this.emit(e), settings: this.settings, pc: this.pc?.connected ? this.pc : null, signal, state: {} };
@@ -127,7 +128,7 @@ export class LocalBackend {
     } finally {
       this.busy = false; this.ctrl = null;
       if (final) {
-        memory.push("user", text); memory.push("assistant", final);
+        memory.push("assistant", final);
         this.emit({ type: "assistant_message", text: final, final: true, provider: this.router.last, model: this.router.lastModel, elapsed: +((performance.now() - t0) / 1000).toFixed(1) });
       }
       this.emit({ type: "status", state: "idle" });

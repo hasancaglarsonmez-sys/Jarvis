@@ -2,6 +2,9 @@
 // sesini kullanıcı sesi sanmaması için. Seviyeler int16 RMS ölçeğindedir (0..32767).
 export const TAIL_MS = 700;      // konuşma bittikten sonra yankı/oda yansıması için bekleme
 const OPEN_CHUNKS = 2;           // araya girme için art arda gereken yüksek parça sayısı
+const OPEN_CHUNKS_PLAYING = 3;   // Jarvis konuşurken araya girme: biraz daha uzun (≈0,3 sn) kanıt
+const ECHO_CORR = 0.8;           // mikrofon zarfı hoparlörünkini bu kadar izliyorsa Jarvis'in kendi sesidir
+const COUPLING_UP = 0.25, COUPLING_DOWN = 0.05;   // yankı oranı yükselince hızlı öğren
 const SOFT_CHUNKS = 4;           // kısık ama SÜREN ve inip çıkan ses (≈0,4 sn) de konuşma sayılır
 const SOFT_SWING = 1.35;         // konuşmada heceler seviyeyi oynatır; fan/klima uğultusu düz kalır
 const HANGOVER_MS = 800;         // kullanıcı konuşmaya başlayınca kapının açık kalma süresi
@@ -15,11 +18,27 @@ export const SENSITIVITY = { high: 0.6, normal: 1, low: 1.6 };
 /** vad=true (Canlı Mod): Jarvis susarken de yalnızca konuşma geçer; ortam gürültüsü, uzaktaki
  *  TV/konuşmalar gönderilmez (yerine sessizlik) — Gemini "hayali" cümleler duymasın. */
 export class EchoGate {
-  constructor({ minBarge = 1500, ratio = 2.2, tailMs = TAIL_MS, vad = false, minSpeech = MIN_SPEECH, sensitivity = "normal" } = {}) {
+  constructor({ minBarge = 1500, ratio = 2.2, tailMs = TAIL_MS, vad = false, minSpeech = MIN_SPEECH, sensitivity = "normal", coupling = null } = {}) {
     const k = SENSITIVITY[sensitivity] || (Number(sensitivity) > 0 ? Number(sensitivity) : 1);
     this.minBarge = minBarge; this.ratio = ratio; this.tailMs = tailMs; this.vad = vad; this.minSpeech = minSpeech * k; this.justOpened = false;
-    this.floor = 150; this.coupling = 0.35; this.echo = 0; this.lastPlay = -1e9;
-    this.outHist = []; this.hot = 0; this.soft = 0; this.lv = []; this.openUntil = 0; this.pre = [];
+    // yankı oranı öğrenilir; önceki oturumdan devralınabilir
+    this.floor = 150; this.coupling = coupling > 0 ? Math.min(3, Math.max(0.02, coupling)) : 0.35; this.echo = 0; this.lastPlay = -1e9;
+    this.outHist = []; this.pairs = []; this.hot = 0; this.soft = 0; this.lv = []; this.openUntil = 0; this.pre = [];
+  }
+  /** Metin filtresi kendi sesini yakaladı: kapı yankıyı kaçırmış demektir — oranı yükselt. */
+  penalize() { this.coupling = Math.min(3, Math.max(this.coupling * 1.6, 0.6)); this.echo = Math.max(this.echo, this.floor * 4); }
+  learn(mic) {
+    const o = this.outHist.length ? Math.max(...this.outHist) : 0;
+    if (o > 300) { const c = Math.min(3, Math.max(0.02, mic / o)), a = c > this.coupling ? COUPLING_UP : COUPLING_DOWN; this.coupling = (1 - a) * this.coupling + a * c; }
+  }
+  /** Mikrofon seviyesi hoparlörün inip çıkışını (0–2 parça gecikmeyle) izliyor mu? (echo.py → echo_like) */
+  echoLike() {
+    if (this.pairs.length < 6) return false;
+    const mic = this.pairs.map((p) => p[0]), out = this.pairs.map((p) => p[1]), om = Math.max(...out);
+    if (om < 300 || mic.at(-1) > 4 * Math.max(this.coupling, 0.35) * om) return false;
+    let best = 0;
+    for (let lag = 0; lag < 3; lag++) best = Math.max(best, corr(mic.slice(lag), out.slice(0, out.length - lag)));
+    return best >= ECHO_CORR;
   }
   /** Yankı engelleyici (telefon) Jarvis'in sesini zaten siliyorsa kuyruğu kısalt: hemen cevap verilebilsin. */
   tail() { return this.coupling < 0.12 && this.echo < this.floor * 2 ? Math.min(this.tailMs, AEC_TAIL_MS) : this.tailMs; }
@@ -36,8 +55,10 @@ export class EchoGate {
   /** Bu parça geçsin mi? */
   feed(mic, out = 0, playing = false, now = performance.now()) {
     this.justOpened = false;
-    if (playing) { this.lastPlay = now; this.outHist.push(out); if (this.outHist.length > 6) this.outHist.shift(); }
-    else if (!this.guarded(now)) this.outHist = [];
+    if (playing) {
+      this.lastPlay = now; this.outHist.push(out); if (this.outHist.length > 6) this.outHist.shift();
+      this.pairs.push([mic, out]); if (this.pairs.length > 10) this.pairs.shift();
+    } else if (!this.guarded(now)) { this.outHist = []; this.pairs = []; }
     if (!this.guarded(now)) {
       this.echo *= 0.9;
       const learn = () => { this.floor = 0.97 * this.floor + 0.03 * Math.min(mic, this.floor * 3 + 50); };
@@ -60,15 +81,13 @@ export class EchoGate {
       if (mic > this.threshold() * 0.6) this.openUntil = now + HANGOVER_MS;
       return true;
     }
-    if (mic > this.threshold()) {
-      if (++this.hot >= OPEN_CHUNKS) { this.hot = 0; this.openUntil = now + HANGOVER_MS; this.justOpened = true; return true; }
+    const th = this.threshold();
+    if (mic > th && playing && this.echoLike()) { this.hot = 0; this.learn(mic); return false; }   // hoparlörü izleyen ses: yankı
+    if (mic > th) {
+      if (++this.hot >= (playing ? OPEN_CHUNKS_PLAYING : OPEN_CHUNKS)) { this.hot = 0; this.openUntil = now + HANGOVER_MS; this.justOpened = true; return true; }
     } else {
       this.hot = 0;
-      if (playing) {
-        this.echo = this.echo ? 0.9 * this.echo + 0.1 * mic : mic;
-        const o = this.outHist.length ? Math.max(...this.outHist) : 0;
-        if (o > 300) this.coupling = 0.95 * this.coupling + 0.05 * Math.min(3, Math.max(0.02, mic / o));
-      }
+      if (playing) { this.echo = this.echo ? 0.9 * this.echo + 0.1 * mic : mic; this.learn(mic); }
     }
     return false;
   }
@@ -79,6 +98,17 @@ export class EchoGate {
     this.pre = [];
     return [chunk];
   }
+}
+
+function corr(a, b) {
+  const n = Math.min(a.length, b.length);
+  if (n < 4) return 0;
+  a = a.slice(-n); b = b.slice(-n);
+  const ma = a.reduce((x, y) => x + y, 0) / n, mb = b.reduce((x, y) => x + y, 0) / n;
+  let va = 0, vb = 0, cv = 0;
+  for (let i = 0; i < n; i++) { va += (a[i] - ma) ** 2; vb += (b[i] - mb) ** 2; cv += (a[i] - ma) * (b[i] - mb); }
+  if (va <= 1e-9 || vb <= (0.15 * mb) ** 2 * n) return 0;   // hoparlör düz: karar verilemez
+  return cv / Math.sqrt(va * vb);
 }
 
 export function normalizeWords(text) {

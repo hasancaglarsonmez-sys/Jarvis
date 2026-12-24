@@ -29,7 +29,7 @@ a { color: var(--cy2); }
 ::-webkit-scrollbar-thumb { background: var(--cy-faint); border-radius: 3px; }
 
 /* ----------------------------------------------------------- arka plan */
-#bg { position: fixed; inset: 0; z-index: 0; pointer-events: none;
+#bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
   background:
     radial-gradient(ellipse 70% 55% at 50% 32%, rgba(20, 110, 170, .22), transparent 70%),
     radial-gradient(ellipse 60% 50% at 50% 120%, rgba(255, 120, 40, .06), transparent 70%),
@@ -39,11 +39,11 @@ a { color: var(--cy2); }
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 0 56 16v32L28 64 0 48V16zM28 64v33' fill='none' stroke='%235ad8ff' stroke-opacity='.35' stroke-width='.6'/%3E%3C/svg%3E");
   -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 35%, #000 20%, transparent 75%);
           mask-image: radial-gradient(ellipse 80% 70% at 50% 35%, #000 20%, transparent 75%); }
-#bg::after { /* tarama çizgileri */
-  content: ""; position: absolute; inset: 0;
+#bg::after { /* tarama çizgileri: arka plan konumu yerine transform (yalnız birleştirici çalışır, ekran yeniden boyanmaz) */
+  content: ""; position: absolute; left: 0; right: 0; top: -300px; bottom: 0;
   background: repeating-linear-gradient(0deg, rgba(255,255,255,.018) 0 1px, transparent 1px 3px);
-  animation: scan 9s linear infinite; }
-@keyframes scan { to { background-position: 0 300px; } }
+  will-change: transform; animation: scan 9s linear infinite; }
+@keyframes scan { to { transform: translate3d(0, 300px, 0); } }
 #fx { position: absolute; inset: 0; width: 100%; height: 100%; }
 
 /* --------------------------------------------------------- açılış ekranı */
@@ -408,8 +408,8 @@ body.workshop #grid, body.workshop #tabs, body.workshop #bg { display: none !imp
 body.workshop #top { position: relative; z-index: 30; background: linear-gradient(180deg, rgba(2, 12, 24, .95), rgba(2, 12, 24, .75)); height: 5.6vh; min-height: 40px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }
 #ws-desk { position: fixed; inset: 0; z-index: 5; overflow: hidden; }
 #ws-grid { position: absolute; inset: 0; width: 100%; height: 100%; }
-#ws-scan { position: absolute; left: 0; right: 0; height: 18vh; top: -20vh; background: linear-gradient(180deg, transparent, rgba(90, 216, 255, .045), transparent); animation: wsscan 9s linear infinite; pointer-events: none; }
-@keyframes wsscan { to { top: 110vh; } }
+#ws-scan { position: absolute; left: 0; right: 0; height: 18vh; top: -20vh; background: linear-gradient(180deg, transparent, rgba(90, 216, 255, .045), transparent); will-change: transform; animation: wsscan 9s linear infinite; pointer-events: none; }
+@keyframes wsscan { to { transform: translate3d(0, 130vh, 0); } }
 #ws-desk[data-state="thinking"] #ws-scan, #ws-desk[data-state="acting"] #ws-scan { animation-duration: 3s; }
 #ws-wins { position: absolute; inset: 0; }
 .ws-win { position: absolute; display: flex; flex-direction: column; box-sizing: border-box; min-width: 150px; min-height: 110px; background: rgba(3, 16, 30, .74); border: 1px solid rgba(90, 216, 255, .32); box-shadow: inset 0 0 0 1px rgba(90, 216, 255, .04), 0 10px 30px rgba(0, 0, 0, .35); backdrop-filter: blur(3px); animation: wsin .35s ease-out both; }
@@ -522,3 +522,9 @@ body.workshop #top { position: relative; z-index: 30; background: linear-gradien
 #core-wrap.hearing #core { filter: drop-shadow(0 0 12px rgba(120, 255, 190, .55)); }
 #core-wrap.hearing #status-text { color: #8dffc8; }
 #core-wrap.hearing #sphere { filter: drop-shadow(0 0 14px rgba(120, 255, 190, .45)); }
+
+/* ---- akıcılık (perf.js): düşük düzeyde bulanıklık ve sonsuz süs animasyonları kapanır ---- */
+body.perf-noblur *, body.perf-noblur *::before, body.perf-noblur *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+body.perf-noblur .ws-win, body.perf-noblur .panel { background-color: rgba(3, 16, 30, .9); }
+body.perf-still #bg::after, body.perf-still #ws-scan, body.perf-still .spin, body.perf-still .sweep { animation: none !important; }
+body.perf-still #ws-scan { display: none; }

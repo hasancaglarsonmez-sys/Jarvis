@@ -153,6 +153,9 @@ export function buildTools() {
   add("remember", "Kullanıcı hakkında kalıcı bir bilgiyi hafızaya kaydeder.", S({ fact: P("string", "Hatırlanacak bilgi (tek cümle)") }, ["fact"]),
     (a) => `Kaydedildi (#${memory.add(a.fact)}).`);
   add("recall", "Hafızada bilgi arar.", S({ query: P("string", "Konu") }), (a) => memory.search(a.query).map((f) => `#${f.id}: ${f.text}`).join("\n") || "Kayıtlı bilgi yok.");
+  add("conversation_search", "Eski konuşmalarda (sohbet geçmişi, Canlı Mod, kendini geliştirme ve web ajanı kayıtları) kelimeyle arar. Kullanıcı 'hatırlıyor musun', 'daha önce/geçen sefer', 'kurduğumuz X' dediğinde ya da geçmişte konuşulan bir şeyi bilmediğinde önce bunu kullan.",
+    S({ query: P("string", "Aranacak kelimeler") }, ["query"]),
+    (a) => memory.searchHistory(a.query, 12).map((m) => `[${m.t ? new Date(m.t).toLocaleString("tr-TR") : "?"}] ${m.role === "user" ? "Kullanıcı" : "Jarvis"}: ${String(m.text).slice(0, 400)}`).join("\n") || "Eski konuşmalarda bununla ilgili bir şey bulamadım.");
   add("forget", "Hafızadan bir bilgiyi siler.", S({ id: P("integer", "Bilgi numarası") }, ["id"]), (a) => (memory.remove(a.id) ? "Silindi." : "Bulunamadı."));
 
   add("save_file", "Projeler klasörüne metin dosyası yazar (kod, not, rapor). Kullanıcı Projeler ekranından görüp indirebilir.",

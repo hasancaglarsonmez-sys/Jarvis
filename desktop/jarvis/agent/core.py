@@ -109,6 +109,31 @@ def classify(text: str) -> tuple[str, set[str]]:
     return tier, cats
 
 
+def history_for(memory: Memory, session: str, n: int, current: str = "") -> list[tuple[str, str]]:
+    """Modele gidecek sohbet geçmişi: son n mesaj (görev başında kaydedilen şimdiki söz hariç);
+    eski mesajlar kısaltılır, ardışık aynı roller birleşir, yanıtsız kalmış söz işaretlenir."""
+    rows = memory.history(session, n + 1)
+    if rows and current and rows[-1] == ("user", current):
+        rows = rows[:-1]
+    rows = rows[-n:]
+    out: list[list[str]] = []
+    for i, (role, content) in enumerate(rows):
+        if role not in ("user", "assistant"):
+            continue
+        if i < len(rows) - 8 and len(content) > 1500:
+            content = content[:1500] + " …"
+        if out and out[-1][0] == role:
+            out[-1][1] += "\n\n" + content
+        else:
+            out.append([role, content])
+    while out and out[0][0] != "user":   # bazı sağlayıcılar kullanıcıyla başlamayı ister
+        out.pop(0)
+    if out and out[-1][0] == "user":
+        out.append(["assistant", "(Bu mesaja yanıt veremedim — uygulama kapanmış ya da görev "
+                                 "durdurulmuş olabilir.)"])
+    return [(r, c) for r, c in out]
+
+
 def _sig(call) -> str:
     return call.name + json.dumps(call.args, sort_keys=True, ensure_ascii=False)[:300]
 
@@ -128,6 +153,23 @@ class Agent:
         self.game = None  # app.py: GamePilot (otonom oyun modu)
         self.web = None   # app.py: WebAgent (otonom web ajanı)
         self.last_reply = ""
+        bus.subscribe(self._journal)
+
+    # Kendini geliştirme ve web ajanı kendi oturumlarında konuşur; bu mesajlar da ana sohbet
+    # geçmişine yazılır: uygulama yeniden açılınca (kurulum yeniden başlatır) sohbetten kaybolmasın,
+    # Jarvis de ne kurduğunu/ne bulduğunu hatırlasın.
+    JOURNAL = {"upgrade": "Kendini geliştirme", "webagent": "Web ajanı"}
+
+    def _journal(self, ev: dict):
+        t = ev.get("type")
+        if t == "assistant_message" and ev.get("session") in self.JOURNAL and ev.get("text"):
+            self.memory.add_message("default", "assistant",
+                                    f"[{self.JOURNAL[ev['session']]}] {ev['text']}")
+        elif t == "upgrade_progress" and ev.get("status") == "installed":
+            what = (ev.get("request") or ev.get("slug") or "").strip()[:180]
+            if what:
+                self.memory.add_fact(f"Kendime eklediğim özellik ({time.strftime('%d.%m.%Y')}): "
+                                     f"{what} [{ev.get('slug', '')}]")
 
     @property
     def busy(self) -> bool:
@@ -168,6 +210,7 @@ class Agent:
         if self.busy:
             # Görev sürerken gelen mesaj, bir sonraki adımda modele iletilir
             self._inbox.append((text, list(images or [])))
+            self.memory.add_message(session, "user", text)
             await self.bus.emit("user_message", text=text, source=source, session=session,
                                 queued=True)
             return ""
@@ -182,6 +225,7 @@ class Agent:
     # ------------------------------------------------------------------ main
     async def _run(self, text: str, images: list[ImagePart], session: str, source: str) -> str:
         bus = self.bus
+        self.memory.add_message(session, "user", text or ("[görsel]" if images else ""))
         await bus.emit("user_message", text=text, source=source, session=session)
         await bus.emit("status", state="thinking")
         started = time.time()
@@ -195,6 +239,7 @@ class Agent:
             await self._finish(session, text, reply, started)
             return reply
         except asyncio.CancelledError:
+            self.memory.add_message(session, "assistant", "Görev durduruldu.")
             await bus.emit("assistant_message", text="Görev durduruldu.", session=session,
                            final=True)
             await bus.emit("status", state="idle")
@@ -215,7 +260,6 @@ class Agent:
 
     async def _finish(self, session: str, user_text: str, reply: str, started: float,
                       fast: bool = False):
-        self.memory.add_message(session, "user", user_text)
         self.memory.add_message(session, "assistant", reply)
         self.last_reply = reply
         await self.bus.emit("assistant_message", text=reply, session=session, final=True,
@@ -251,7 +295,7 @@ class Agent:
             user_name=self.cfg.agent.user_name, facts=facts, source=source, extra=extra,
             workspace=str(self.cfg.workspace_dir), hidden_categories=hidden)
         msgs = [Message.system(system)]
-        for role, content in self.memory.history(session, self.cfg.agent.history_turns):
+        for role, content in history_for(self.memory, session, self.cfg.agent.history_turns, text):
             msgs.append(Message(role=role, content=content))
         msgs.append(Message.user(text, images))
         return msgs
@@ -367,6 +411,18 @@ def register_meta_tools(registry: Registry, memory: Memory):
     def recall(query: str) -> str:
         rows = memory.search_facts(query) or memory.facts(20)
         return "\n".join(f"#{i}: {t}" for i, t in rows) or "Kayıtlı bilgi yok."
+
+    @registry.tool("Eski konuşmalarda (tüm sohbet geçmişi, kendini geliştirme ve web ajanı "
+                   "kayıtları dahil) kelimeyle arar. Kullanıcı 'hatırlıyor musun', 'daha önce/geçen "
+                   "sefer ne konuşmuştuk', 'kurduğumuz X' dediğinde ya da geçmişte konuşulan bir "
+                   "şeyi bilmediğinde önce bunu kullan.", category="memory", thread="loop")
+    def conversation_search(query: str, limit: int = 12) -> str:
+        rows = memory.search_messages(query, max(1, min(30, int(limit or 12))))
+        if not rows:
+            return "Eski konuşmalarda bununla ilgili bir şey bulamadım."
+        return "\n".join(f"[{time.strftime('%d.%m.%Y %H:%M', time.localtime(c))}] "
+                         f"{'Kullanıcı' if r == 'user' else 'Jarvis'}: {t[:400]}"
+                         for c, r, t in rows)
 
     @registry.tool("Hafızadaki bir bilgiyi siler (id ile).", category="memory", thread="loop")
     def forget(fact_id: int) -> str:

@@ -182,7 +182,7 @@ class AgentConfig(BaseModel):
     user_name: str = ""
     home_location: str = ""     # harita aramaları için yedek konum (adres ya da "enlem,boylam")
     work_location: str = ""     # "işe yol tarifi" için
-    history_turns: int = 16
+    history_turns: int = 40     # modele giden son mesaj sayısı (eskiler conversation_search ile)
     fast_intents: bool = True
     keep_screenshots: int = 2
     step_confirm: bool = False  # her PC eyleminden önce onay iste (adım adım mod)
@@ -341,6 +341,8 @@ def load_config(path: Path | None = None) -> Config:
                     cfg.llm.order.append(p.name)
     else:
         cfg = Config()
+    if cfg.agent.history_turns == 16:
+        cfg.agent.history_turns = 40      # v1.5'e kadar 16 (8 soru-cevap): Jarvis çabuk unutuyordu
     if cfg.live.min_speech == 520.0:
         cfg.live.min_speech = 380.0   # v1.4.0'ın yüksek eşiği kısık sesi kaçırıyordu
     cfg._path = path

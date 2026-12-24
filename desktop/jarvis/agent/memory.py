@@ -8,6 +8,10 @@ import time
 from pathlib import Path
 
 
+def _norm(text: str) -> str:
+    return (text or "").replace("İ", "i").replace("I", "ı").lower()
+
+
 class Memory:
     def __init__(self, path: Path):
         self.path = path
@@ -67,14 +71,36 @@ class Memory:
             return cur.rowcount > 0
 
     # --------------------------------------------------------------- messages
-    def add_message(self, session: str, role: str, content: str):
+    def add_message(self, session: str, role: str, content: str) -> int | None:
         if not content:
-            return
+            return None
         with self._lock:
-            self._db.execute(
+            cur = self._db.execute(
                 "INSERT INTO messages(session, role, content, created) VALUES (?, ?, ?, ?)",
                 (session, role, content, time.time()))
             self._db.commit()
+            return cur.lastrowid
+
+    def search_messages(self, query: str, limit: int = 12, scan: int = 6000
+                        ) -> list[tuple[float, str, str]]:
+        """Eski konuşmalarda kelime araması (Türkçe büyük/küçük harf duyarsız).
+        Dönen: (zaman, rol, metin) — en çok kelime eşleşen, eşitse en yeni önce."""
+        words = [w for w in _norm(query).split() if len(w) > 2] or [_norm(query).strip()]
+        words = [w for w in words if w]
+        if not words:
+            return []
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, role, content, created FROM messages ORDER BY id DESC LIMIT ?",
+                (scan,)).fetchall()
+        scored = []
+        for mid, role, content, created in rows:
+            low = _norm(content)
+            score = sum(1 for w in words if w in low)
+            if score:
+                scored.append((score, mid, created, role, content))
+        scored.sort(key=lambda x: (-x[0], -x[1]))
+        return [(c, r, t) for _, _, c, r, t in scored[:limit]]
 
     def history(self, session: str, limit: int = 16) -> list[tuple[str, str]]:
         with self._lock:

@@ -554,7 +554,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
         try:
             await send({"type": "hello", **core.state(),
                         "history": [{"role": r, "text": t}
-                                    for r, t in core.memory.history("default", 30)]})
+                                    for r, t in core.memory.history("default", 100)]})
             while True:
                 raw = await websocket.receive_text()
                 try:

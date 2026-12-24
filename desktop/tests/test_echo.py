@@ -36,10 +36,39 @@ def test_gate_lets_user_barge_in_with_preroll():
         g.process(b"e", 1500, 6000, True, now=t)
     th = g.threshold()
     assert g.process(b"a", th * 1.5, 6000, True, now=t + 0.1) == []        # tek parça yetmez
-    out = g.process(b"b", th * 1.5, 6000, True, now=t + 0.2)
-    assert out[-1] == b"b" and b"a" in out and len(out) <= echo.PREROLL + 1  # sözün başı da gider
+    assert g.process(b"b", th * 1.6, 6000, True, now=t + 0.2) == []        # konuşurken iki de yetmez
+    out = g.process(b"c", th * 1.4, 6000, True, now=t + 0.3)
+    assert out[-1] == b"c" and b"a" in out and len(out) <= echo.PREROLL + 1  # sözün başı da gider
     # kullanıcı konuşmayı sürdürdükçe kapı açık kalır
-    assert g.process(b"c", th * 0.9, 6000, True, now=t + 0.3) == [b"c"]
+    assert g.process(b"d", th * 0.9, 6000, True, now=t + 0.4) == [b"d"]
+
+
+def test_loud_echo_that_follows_speaker_is_not_barge_in():
+    """Hoparlör mikrofona yakın (dizüstü): yankı ilk eşiği aşar ama hoparlörün inip çıkışını
+    izler — kendi sesi sayılır ve oran hızla öğrenilir; kullanıcı konuşunca yine araya girer."""
+    g = EchoGate(min_barge=1500)
+    t, sent = 0.0, []
+    outs = [3000, 7000, 5000, 9000, 4000, 8000, 6000, 9500, 3500, 7500] * 3
+    for o in outs:                       # yankı = hoparlörün 0,9 katı (varsayılan oran 0,35)
+        t += 0.1
+        sent += g.process(b"e", o * 0.9, o, True, now=t)
+    assert sent.count(b"e") <= 3, "Jarvis kendi sesini kullanıcı sanmamalı"
+    assert g.coupling > 0.6
+    # kullanıcı Jarvis'in üstüne yüksek sesle konuşuyor: zarf hoparlörü izlemez
+    got = []
+    for k in range(5):
+        t += 0.1
+        got += g.process(b"u", 22000 + (k % 2) * 3000, 6000, True, now=t)
+    assert b"u" in got
+
+
+def test_learned_coupling_carries_over_and_penalize():
+    g = EchoGate(coupling=1.2)
+    assert g.coupling == 1.2
+    g2 = EchoGate()
+    before = g2.coupling
+    g2.penalize()
+    assert g2.coupling > before and g2.threshold() > EchoGate().threshold() - 1
 
 
 def test_is_echo_text_rules():
@@ -214,3 +243,19 @@ def test_recorder_keeps_short_words_drops_single_click(monkeypatch):
         return v._record(100.0)
     assert len(run(2)) > 0        # "evet", "dur": ≈160 ms (v1.4.0 bunu atıyordu)
     assert len(run(1)) == 0       # tek tık
+
+
+def test_echo_like_follows_speaker_envelope():
+    g = EchoGate()
+    outs = [3000, 7000, 5000, 9000, 4000, 8000, 6000, 9500]
+    for o in outs:
+        g._pairs.append((o * 0.9, o))
+    assert g.echo_like()                       # mikrofon hoparlörü izliyor → yankı
+    g._pairs.clear()
+    for k, o in enumerate(outs):               # kullanıcı üstüne konuşuyor: zarf bağımsız
+        g._pairs.append((14000 if k % 3 else 6000, o))
+    assert not g.echo_like()
+    g._pairs.clear()
+    for o in [6000] * 8:                       # düz hoparlör: karar verilemez → yankı sayma
+        g._pairs.append((5000, o))
+    assert not g.echo_like()

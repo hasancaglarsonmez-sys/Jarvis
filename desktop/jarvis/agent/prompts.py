@@ -183,6 +183,9 @@ def build_system_prompt(*, user_name: str = "", facts: list[str] | None = None,
     if hidden_categories:
         lines.append("- Şu araç grupları şu an yüklü değil, gerekirse load_tools ile yükle: "
                      + ", ".join(hidden_categories))
+    lines.append("- Hafıza: sohbet geçmişi kalıcıdır. Kullanıcı eski bir konuşmaya ya da birlikte "
+                 "yaptığınız/kurduğunuz bir şeye değinir ve aşağıda göremezsen 'hatırlamıyorum' deme: "
+                 "önce conversation_search ile eski konuşmalarda ara.")
     if facts:
         lines.append("\n## Kullanıcı hakkında hatırladıkların")
         lines.extend(f"- {f}" for f in facts)

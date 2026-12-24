@@ -168,7 +168,7 @@ export class LocalUpgrader {
   progress(job, step, detail = "") {
     job.message = step;
     const passed = job.results.filter((r) => r.ok).length;
-    this.deps.emit({ type: "upgrade_progress", id: job.id, slug: job.slug, status: job.status, engine: job.engine, update: !!job.base,
+    this.deps.emit({ type: "upgrade_progress", id: job.id, slug: job.slug, request: job.request, status: job.status, engine: job.engine, update: !!job.base,
       passed, total: job.results.length, step, detail, message: step });
   }
   say(text) { this.deps.emit({ type: "assistant_message", session: "upgrade", final: true, text }); }

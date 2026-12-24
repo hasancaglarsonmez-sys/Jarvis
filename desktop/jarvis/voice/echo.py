@@ -22,6 +22,10 @@ from typing import Iterable, Optional
 
 TAIL_S = 0.7          # konuşma bittikten sonra yankı/oda yansıması için bekleme
 OPEN_CHUNKS = 2       # araya girme için art arda gereken yüksek parça sayısı
+OPEN_CHUNKS_PLAYING = 3  # Jarvis konuşurken araya girme: biraz daha uzun (≈0,3 sn) kanıt
+ECHO_CORR = 0.8       # mikrofon zarfı hoparlörünkini bu kadar izliyorsa duyulan Jarvis'in kendi sesidir
+COUPLING_UP = 0.25    # yankı oranı yükselince hızlı öğren (yoksa ilk cümlelerde kendini keserdi)
+COUPLING_DOWN = 0.05
 SOFT_CHUNKS = 4       # kısık ama SÜREN ve inip çıkan ses (≈0,4 sn) de konuşma sayılır
 SOFT_SWING = 1.35     # konuşmada heceler seviyeyi oynatır; fan/klima uğultusu düz kalır
 HANGOVER_S = 0.8      # kullanıcı konuşmaya başlayınca kapının açık kalma süresi
@@ -41,7 +45,8 @@ class EchoGate:
     """
 
     def __init__(self, min_barge: float = 1500.0, ratio: float = 2.2, tail_s: float = TAIL_S,
-                 vad: bool = False, min_speech: float = MIN_SPEECH, sensitivity: str = "normal"):
+                 vad: bool = False, min_speech: float = MIN_SPEECH, sensitivity: str = "normal",
+                 coupling: Optional[float] = None):
         self.vad = vad
         self.min_speech = min_speech * SENSITIVITY.get(str(sensitivity), 1.0)
         self._soft = 0
@@ -51,7 +56,9 @@ class EchoGate:
         self.ratio = ratio
         self.tail_s = tail_s
         self.floor = 150.0                 # ortam gürültüsü
-        self.coupling = 0.35               # mikrofon/hoparlör yankı oranı (öğrenilir)
+        # mikrofon/hoparlör yankı oranı (öğrenilir; önceki oturumdan devralınabilir)
+        self.coupling = min(3.0, max(0.02, coupling)) if coupling else 0.35
+        self._pairs: collections.deque = collections.deque(maxlen=10)   # (mikrofon, hoparlör)
         self.echo = 0.0                    # konuşma sırasında ölçülen yankı seviyesi
         self.last_play = -1e9
         self._out_hist: collections.deque = collections.deque(maxlen=6)
@@ -80,6 +87,29 @@ class EchoGate:
         now = time.time() if now is None else now
         return now < self.open_until
 
+    def penalize(self):
+        """Metin filtresi kendi sesini yakaladı: kapı yankıyı kaçırmış demektir — oranı yükselt."""
+        self.coupling = min(3.0, max(self.coupling * 1.6, 0.6))
+        self.echo = max(self.echo, self.floor * 4)
+
+    def _learn(self, mic_rms: float):
+        out = max(self._out_hist) if self._out_hist else 0.0
+        if out > 300:
+            c = min(3.0, max(0.02, mic_rms / out))
+            a = COUPLING_UP if c > self.coupling else COUPLING_DOWN
+            self.coupling = (1 - a) * self.coupling + a * c
+
+    def echo_like(self) -> bool:
+        """Mikrofon seviyesi hoparlörün inip çıkışını (0–2 parça gecikmeyle) izliyor mu? Kullanıcı
+        Jarvis'in üstüne konuşunca zarf bozulur; yalnız yankıysa ikisi birlikte oynar."""
+        if len(self._pairs) < 6:
+            return False
+        mic = [m for m, _ in self._pairs]
+        out = [o for _, o in self._pairs]
+        if max(out) < 300 or mic[-1] > 4.0 * max(self.coupling, 0.35) * max(out):
+            return False
+        return max(_corr(mic[lag:], out[:len(out) - lag]) for lag in range(3)) >= ECHO_CORR
+
     def threshold(self) -> float:
         out = max(self._out_hist) if self._out_hist else 0.0
         expected = max(self.echo, self.coupling * out)
@@ -92,8 +122,10 @@ class EchoGate:
         if playing:
             self.last_play = now
             self._out_hist.append(out_rms)
+            self._pairs.append((mic_rms, out_rms))
         elif not self.guarded(now):
             self._out_hist.clear()
+            self._pairs.clear()
         if not self.guarded(now):
             self.echo *= 0.9
             if not self.vad:
@@ -136,9 +168,14 @@ class EchoGate:
                 self.open_until = now + HANGOVER_S
             return True
         th = self.threshold()
+        if mic_rms > th and playing and self.echo_like():
+            # eşiği aşan ama hoparlörü birebir izleyen ses: yankı (oran düşük tahmin edilmiş)
+            self._hot = 0
+            self._learn(mic_rms)
+            return False
         if mic_rms > th:
             self._hot += 1
-            if self._hot >= OPEN_CHUNKS:
+            if self._hot >= (OPEN_CHUNKS_PLAYING if playing else OPEN_CHUNKS):
                 self._hot = 0
                 self.open_until = now + HANGOVER_S
                 self.just_opened = True
@@ -148,10 +185,7 @@ class EchoGate:
             # kapı kapalıyken duyulan ses yankıdır: oranı öğren
             if playing:
                 self.echo = 0.9 * self.echo + 0.1 * mic_rms if self.echo else mic_rms
-                out = max(self._out_hist) if self._out_hist else 0.0
-                if out > 300:
-                    c = min(3.0, max(0.02, mic_rms / out))
-                    self.coupling = 0.95 * self.coupling + 0.05 * c
+                self._learn(mic_rms)
         return False
 
     def process(self, chunk, mic_rms: float, out_rms: float = 0.0, playing: bool = False,
@@ -169,6 +203,19 @@ class EchoGate:
             return out
         self.pre.clear()
         return [chunk]
+
+
+def _corr(a: list, b: list) -> float:
+    n = min(len(a), len(b))
+    if n < 4:
+        return 0.0
+    a, b = a[-n:], b[-n:]
+    ma, mb = sum(a) / n, sum(b) / n
+    va = sum((x - ma) ** 2 for x in a)
+    vb = sum((y - mb) ** 2 for y in b)
+    if va <= 1e-9 or vb <= (0.15 * mb) ** 2 * n:   # hoparlör düz: karar verilemez
+        return 0.0
+    return sum((x - ma) * (y - mb) for x, y in zip(a, b)) / (va * vb) ** 0.5
 
 
 # ------------------------------------------------------------------- metin
