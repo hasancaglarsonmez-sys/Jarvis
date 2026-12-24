@@ -298,3 +298,43 @@ async def test_gemini_all_full_raises_with_retry_time_and_router_falls_back():
     assert r.text == "yedek" and r.provider == "abacus"
     assert router.status()[0]["cooldown"] > 800  # 15 dk sonra istek atmadan yeniden bakılır
     assert router.status()[0]["cooling"]["gemini-2.5-flash"]["why"] == "günlük kota doldu"
+
+
+@pytest.mark.asyncio
+async def test_fast_answers_think_little_and_learn_unsupported_setting():
+    """Yavaş yanıt düzeltmesi: hızlı katmanda düşünme payı düşük (sınırsız düşünme 10-30 sn sürüyordu).
+    Takma ad (gemini-flash-latest) düşünme düzeyini reddederse bütçe, o da reddedilirse ayarsız denenir
+    ve bu model için öğrenilir (her mesajda boşa istek gitmez). Ağır işlerde (smart) sınır yok."""
+    calls = []
+
+    def handler(req: httpx.Request):
+        model = req.url.path.split("/models/")[1].split(":")[0]
+        body = json.loads(req.content)
+        th = (body.get("generationConfig") or {}).get("thinkingConfig")
+        calls.append((model, th))
+        if model == "gemini-flash-latest" and th:
+            return httpx.Response(400, json={"error": {"code": 400, "message": "Unable to submit request because thinking is not supported by this model."}})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "ok"}]}, "finishReason": "STOP"}]})
+
+    p = GeminiProvider("gemini", api_key="k", models={"fast": "gemini-flash-latest", "smart": "gemini-3-pro"})
+    p._client = mock_client(handler)
+    assert (await p.chat([Message.user("selam")], tier="fast")).text == "ok"
+    assert [c[1] for c in calls] == [{"thinkingLevel": "low"}, {"thinkingBudget": 512}, None]
+    calls.clear()
+    await p.chat([Message.user("tekrar")], tier="fast")
+    assert calls == [("gemini-flash-latest", None)], "öğrenilen ayar unutuldu"
+    calls.clear()
+    p.models["fast"] = "gemini-2.5-flash"
+    await p.chat([Message.user("hızlı")], tier="fast")
+    assert calls == [("gemini-2.5-flash", {"thinkingBudget": 512})]
+    calls.clear()
+    await p.chat([Message.user("kod yaz")], tier="smart")
+    assert calls == [("gemini-3-pro", None)]
+
+
+def test_everyday_chat_uses_fast_model():
+    from jarvis.agent.core import classify
+    for text in ("nasılsın jarvis", "bugün hava nasıl", "bana bir fıkra anlat", "salon ışığını kapat"):
+        assert classify(text)[0] == "fast", text
+    assert classify("arduino ile servo kontrol eden devre yap")[0] == "smart"
+    assert classify("x" * 300)[0] == "smart"

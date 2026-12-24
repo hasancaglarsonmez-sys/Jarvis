@@ -46,12 +46,17 @@ class EventBus:
             asyncio.run_coroutine_threadsafe(self.emit(type_, **data), self.loop)
 
     # ---------------------------------------------------------------- confirm
-    async def request_confirm(self, title: str, detail: str = "", timeout: float = 90.0) -> bool:
+    async def request_confirm(self, title: str, detail: str = "", timeout: float = 90.0,
+                              local_only: bool = False) -> bool:
+        """local_only: yalnızca bu bilgisayardan (PC penceresi/sesi) onaylanabilir; eşleşmiş
+        telefondan gelen "evet" sayılmaz (ör. API anahtarlarını telefona vermek)."""
         cid = uuid.uuid4().hex[:10]
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending[cid] = fut
         self._pending_info[cid] = {"id": cid, "title": title, "detail": detail}
-        await self.emit("confirm_request", id=cid, title=title, detail=detail)
+        if local_only:
+            self._pending_info[cid]["local_only"] = True
+        await self.emit("confirm_request", id=cid, title=title, detail=detail, local_only=local_only)
         try:
             return bool(await asyncio.wait_for(fut, timeout))
         except asyncio.TimeoutError:
@@ -61,11 +66,14 @@ class EventBus:
             self._pending.pop(cid, None)
             self._pending_info.pop(cid, None)
 
-    def resolve_confirm(self, cid: str | None, approved: bool) -> bool:
+    def resolve_confirm(self, cid: str | None, approved: bool, local: bool = True) -> bool:
+        """local=False: eşleşmiş cihazdan gelen yanıt; local_only onayları onaylayamaz (reddedebilir)."""
         if cid is None:  # en son bekleyen onay (sesle "evet" dendiğinde)
             if not self._pending:
                 return False
             cid = list(self._pending)[-1]
+        if approved and not local and (self._pending_info.get(cid) or {}).get("local_only"):
+            return False
         fut = self._pending.get(cid)
         if fut and not fut.done():
             fut.get_loop().call_soon_threadsafe(

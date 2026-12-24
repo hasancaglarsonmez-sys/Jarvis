@@ -155,9 +155,44 @@ async def test_live_model_fallback(tmp_path, monkeypatch):
         await asyncio.wait_for(ok.wait(), 10)
         assert core.live.model == "yedek-model"
         await core.live.stop()
-    # önce tam kurulum, sonra sade kurulum, sonra yedek model
-    assert models_tried[:3] == ["models/olmayan-model", "models/olmayan-model",
+    # önce hızlı (düşünmesiz) tam kurulum, sonra düşünme ayarsız, sonra sade kurulum, sonra yedek model
+    assert models_tried[:4] == ["models/olmayan-model", "models/olmayan-model", "models/olmayan-model",
                                 "models/yedek-model"]
+
+
+async def test_live_answers_without_thinking_delay(tmp_path, monkeypatch):
+    """Canlı Mod yavaşlığı: ses modeli yanıttan önce düşünmesin. Model bu ayarı reddederse
+    sade kuruluma düşmeden (yazı dökümü kaybolmadan) ayarsız tam kurulumla bağlanır ve öğrenilir."""
+    from jarvis.live import session as live
+    live.NO_THINK_LIVE.clear()
+    setups = []
+    ok = asyncio.Event()
+
+    async def handler(ws):
+        setup = json.loads(await ws.recv())["setup"]
+        setups.append(setup)
+        if "thinkingConfig" in setup["generationConfig"] and setup["model"].endswith("eski-model"):
+            await ws.close(1007, "Invalid JSON payload: unknown field thinkingConfig")
+            return
+        await ws.send(json.dumps({"setupComplete": {}}))
+        ok.set()
+        await ws.wait_closed()
+
+    async with websockets.serve(handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        core, events = make_core(tmp_path, monkeypatch, port, ["eski-model"])
+        await core.live.start()
+        await asyncio.wait_for(ok.wait(), 10)
+        await core.live.stop()
+        assert [s["generationConfig"].get("thinkingConfig") for s in setups] == [{"thinkingBudget": 0}, None]
+        assert "inputAudioTranscription" in setups[1], "sade kuruluma düşüp döküm kaybolmamalı"
+        assert "eski-model" in live.NO_THINK_LIVE
+        setups.clear(); ok.clear()
+        core2, _ = make_core(tmp_path / "b", monkeypatch, port, ["yeni-model"])
+        await core2.live.start()
+        await asyncio.wait_for(ok.wait(), 10)
+        await core2.live.stop()
+        assert setups[0]["generationConfig"]["thinkingConfig"] == {"thinkingBudget": 0}
 
 
 async def test_live_requires_gemini_key(tmp_path, monkeypatch):
@@ -363,3 +398,54 @@ async def test_live_stop_keeps_half_finished_turn(tmp_path, monkeypatch):
     hist = core.memory.history("default", 5)
     assert ("user", "garaj alarmını kur") in hist
     assert any(r == "assistant" and t.startswith("Kuruyorum, efendim; sensör") for r, t in hist)
+
+
+def test_live_strips_leaked_control_tokens():
+    from jarvis.live.session import strip_ctrl
+    assert strip_ctrl("<ctrl46><ctrl46>") == ""
+    assert strip_ctrl("Hazırlıyorum<ctrl46>, efendim.") == "Hazırlıyorum, efendim."
+    assert strip_ctrl(None) == ""
+
+
+async def test_own_voice_cutting_jarvis_off_is_echo_and_reply_resumes(tmp_path, monkeypatch):
+    """Ekran görüntüsündeki hata: Jarvis "Efendim, stabilite ve…" derken kendi sesi sözünü kesti ve
+    yazısı ("Efendim stabilite") kesintiden sonra geldi. Bu söz kullanıcı mesajı olmamalı, ekrandaki
+    yarım balon kalkmalı, cevaba verilen yanıt susturulmalı ve Jarvis kesilen cevabını tamamlamalı."""
+    import time as _t
+
+    from jarvis.live import session as live
+    core, events = make_core(tmp_path, monkeypatch, 1)
+    s = core.live
+    s.speaker = FakeSpeaker()
+    sent = []
+
+    async def send(obj):
+        sent.append(obj)
+    s._send = send
+    core.cfg.live.audio_mode = "speaker"
+    pcm = base64.b64encode(b"\x01\x00" * 2400).decode()
+    audio = {"modelTurn": {"parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": pcm}}]}}
+    await s._on_content({"inputTranscription": {"text": "Hatayı çözdün mü?"}})
+    await s._on_content(audio)
+    await s._on_content({"outputTranscription": {"text": "Efendim, stabilite ve optimizasyon çalışmaları"}})
+    s.speaker.playing = True
+    await s._on_content({"interrupted": True})              # yankı sunucunun konuşma algılayıcısını tetikledi
+    s.speaker.playing = False
+    s._gate.last_play = _t.time() - 5                        # yankı kuyruğu çoktan bitti…
+    await s._on_content({"inputTranscription": {"text": "Efendim stabilite"}})   # …yazı geç geldi
+    s.speaker.audio.clear()
+    await s._on_content(audio)                               # kendi sözüne verdiği yanıt
+    assert not s.speaker.audio, "yankıya verilen yanıt seslendirildi"
+    await s._on_content({"turnComplete": True})
+    users = [e["text"] for e in events if e["type"] == "user_message"]
+    assert users == ["Hatayı çözdün mü?"]
+    assert [e["text"] for e in events if e["type"] == "live_drop"] == ["Efendim stabilite"]
+    assert sent and sent[-1]["realtimeInput"]["text"] == live.RESUME_CUT
+    assert ("user", "Efendim stabilite") not in core.memory.history("default", 10)
+    # kesintiden çok sonra (sessizlikte) söylenen kısa söz yankı sayılmaz
+    sent.clear()
+    s._cut_at = _t.time() - 30
+    await s._on_content({"inputTranscription": {"text": "optimizasyon"}})
+    await s._on_content(audio)
+    assert s.speaker.audio and "optimizasyon" in [e["text"] for e in events if e["type"] == "user_message"]
+    assert not sent

@@ -17,6 +17,7 @@ import { simulate, formatSummary, pickSimFile } from "./sim/index.js";
 import { openMap, getLocation, setTileSource, TILE_SOURCES } from "./maps.js";
 import { webAgentPanel } from "./webagent-ui.js";
 import { camPip } from "./livecam.js";
+import { summary as xferSummary } from "./transfer.js";
 
 const model3d = () => import("./model3d/viewer.js");  // three.js yalnızca 3D açılınca yüklenir
 const BINARY = /\.(png|jpe?g|gif|webp|stl|glb|mp4|webm|zip|bin|hex|elf)$/i;
@@ -201,10 +202,22 @@ export function initUI(app) {
         <div class="gem-row"><input id="w-gem" type="password" placeholder="AIza…" autocomplete="off" autocapitalize="off" spellcheck="false">${navigator.clipboard?.readText ? '<button class="btn" id="w-gem-paste">Yapıştır</button>' : ""}<button class="btn primary" id="w-gem-save">Kaydet ve başla</button></div>
         <div class="muted" id="w-gem-out">Anahtar almak 1 dakika: <b>ücretsiz al ↗</b> → Google hesabıyla giriş → <b>Create API key</b> → kopyala → buraya <b>Yapıştır</b>. Sohbet, PC kontrolü, Canlı Mod ve oyun modu Gemini ile çalışır.</div></div>` : ""}
       <div class="row" style="justify-content:center;display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn ${needKey ? "" : "primary"}" data-w="settings">Ayarları aç</button>${app.mode === "device" ? '<button class="btn" data-w="pair">📷 PC\'ye bağlan (QR)</button>' : '<button class="btn" data-w="pair">📱 Telefona kur</button>'}</div>`;
+      <button class="btn ${needKey ? "" : "primary"}" data-w="settings">Ayarları aç</button>${app.mode === "device" ? '<button class="btn" data-w="pair">📷 PC\'ye bağlan (QR)</button><button class="btn" data-w="restore" title="Eski telefondan ya da PC\'den aldığınız Jarvis yedek dosyası">📂 Yedekten yükle</button>' : '<button class="btn" data-w="pair">📱 Telefona kur</button>'}</div>
+      ${app.mode === "device" ? '<p class="muted" style="font-size:11px">Verileriniz başka cihazdaysa: PC\'ye bağlanınca oradaki sohbet ve hafıza buraya kendiliğinden gelir; eski telefondan geçiyorsanız orada Ayarlar → <b>Verilerimi aktar</b> → <b>Yedek dosyası indir</b>, burada <b>Yedekten yükle</b>.</p><div class="muted" id="w-restore-out"></div>' : ""}`;
     w.classList.remove("hidden");
     w.querySelector('[data-w="settings"]').onclick = () => openSettings();
     const p = w.querySelector('[data-w="pair"]'); if (p) p.onclick = () => openPair();
+    const rs = w.querySelector('[data-w="restore"]');
+    if (rs) rs.onclick = async () => {
+      const out = $("#w-restore-out");
+      try {
+        if (out) out.textContent = "Yedek dosyası seçin…";
+        const r = await app.transfer.restore();
+        if (!r) { if (out) out.textContent = ""; return; }
+        // sohbet ekranı yüklenen geçmişle dolunca karşılama kartı kapanır: sonucu sohbete yaz
+        sys("📂 Yedek yüklendi: " + xferSummary(r) + (r.keys?.length ? " Hazırım; yazın, mikrofona dokunun ya da CANLI ile konuşun." : ""));
+      } catch (e) { if (out) out.textContent = "✗ " + (e.message || e); }
+    };
     const paste = w.querySelector("#w-gem-paste");
     if (paste) paste.onclick = async () => { try { const t = (await navigator.clipboard.readText()).trim(); if (t) { $("#w-gem").value = t; $("#w-gem-save").click(); } } catch { $("#w-gem").focus(); } };
     const save = w.querySelector("#w-gem-save");
@@ -347,6 +360,10 @@ export function initUI(app) {
     S.confirm = ev;
     $("#confirm-title").textContent = ev.title || "Bu işlemi yapayım mı?";
     $("#confirm-detail").textContent = ev.detail || "";
+    // yalnızca PC'den onaylanabilen istek (ör. API anahtarı aktarımı): telefonda Evet yok, yalnızca reddet
+    const pcOnly = !!ev.local_only && app.mode !== "host";
+    $("#confirm-yes").classList.toggle("hidden", pcOnly);
+    if (pcOnly) $("#confirm-detail").textContent += "\n\n👉 PC ekranındaki pencereden onaylayın.";
     $("#confirm").classList.remove("hidden");
     blip(660, .12, .05, "triangle"); setTimeout(() => blip(880, .12, .05, "triangle"), 140);
     navigator.vibrate?.(60);
@@ -579,6 +596,12 @@ export function initUI(app) {
         break;
       }
       case "live_transcript": livePartial(ev.role === "user" ? "user" : "assistant", ev.text); break;
+      case "live_drop": {   // yankı/gürültü sanılan söz: ekrandaki yarım balon da kalksın
+        const r = ev.role === "assistant" ? "assistant" : "user", el = S.livePartial[r];
+        S.livePartial[r] = null;
+        if (el?.classList.contains("live-partial")) el.remove();
+        break;
+      }
       case "live_level": {
         core.setLevel(Math.min(1, Math.max(ev.mic || 0, ev.out || 0) / 6000));
         // konuşma kapısı açık: Jarvis sizi duyuyor (ekranda "DUYUYORUM")
@@ -797,7 +820,7 @@ export function initUI(app) {
         const prevOpen = body.querySelector("details[data-k]") ? new Set($$("details[data-k]", body).filter((x) => x.open).map((x) => x.dataset.k)) : null;
         const ts = d.tailscale || {};
         const lan = `http://${d.ips[0]}:${d.port}`;
-        const remote = ts.url && ts.serving ? ts.url : "";
+        const remote = ts.url && (ts.serving || ts.funnel) ? ts.url : "";
         // Kalıcı uygulama adresi (GitHub Pages) → yoksa PC'nin Tailscale HTTPS adresi → yoksa aynı Wi-Fi
         const appBase = d.app_live ? d.app_url : remote ? remote + "/" : "";
         const main = appBase ? pairLink(appBase, remote, d.code) : pairLink(lan + "/", lan, d.code);
@@ -816,13 +839,19 @@ export function initUI(app) {
             </ol>
           </div>
           <p class="muted pair-code">Eşleştirme kodu <b>${esc(d.code)}</b> · ${ttl} sonra yenilenir · QR kendiliğinden güncellenir</p>
-          <details data-k="remote" ${remote ? "" : "open"}><summary>Uzaktan bağlantı ${remote ? "<b class=\"okc\">✓ hazır</b>" : "(bir kez yapılır, ev dışında da çalışır)"}</summary>
+          <details data-k="remote" ${remote ? "" : "open"}><summary>📶 Mobil veriyle / ev dışından bağlan ${ts.funnel ? "<b class=\"okc\">✓ açık</b>" : remote ? "<b class=\"okc\">✓ Tailscale ile</b>" : "(bir kez yapılır)"}</summary>
+            <p class="muted">Telefon Wi-Fi'da da, 4.5G'de de aynı güvenli adresle bu PC'ye bağlanır. Telefona ek uygulama gerekmez; adrese yalnızca eşleştirdiğiniz cihazlar girebilir.</p>
             <ol class="checks">
               ${chk(!!ts.installed, `Bu PC'ye <b>Tailscale</b> kurun (ücretsiz). <a href="https://tailscale.com/download/windows" target="_blank" rel="noopener">İndir ↗</a>`)}
               ${chk(!!ts.running, `Tailscale'de oturum açın: saatin yanındaki Tailscale simgesi → <b>Log in</b> (Google hesabıyla olur).`)}
-              ${chk(null, `Telefona da <b>Tailscale</b> kurup <b>aynı hesapla</b> açın. <a href="https://tailscale.com/download/ios" target="_blank" rel="noopener">App Store ↗</a>`)}
-              ${chk(!!remote, remote ? `Güvenli adres açık: <span class="kv">${esc(remote)}</span>` : `<button class="btn gold" id="ts-on" ${ts.running ? "" : "disabled"}>HTTPS adresini aç</button><div class="muted" id="ts-res">${tsNote}</div>`)}
+              ${chk(!!ts.funnel, ts.funnel ? `Mobil veri bağlantısı açık: <span class="kv">${esc(ts.url)}</span> <button class="mini" id="funnel-off">KAPAT</button>`
+                : `<button class="btn gold" id="funnel-on" ${ts.running ? "" : "disabled"}>Mobil veri bağlantısını aç</button><small>İlk seferde Tailscale bir onay sayfası açabilir: <b>Enable</b> deyip düğmeye tekrar basın.</small><div class="muted" id="ts-res">${tsNote}</div>`)}
+              ${chk(null, remote ? "Telefonda Jarvis → ⇄ → <b>PC'DEKİ QR'I OKUT</b> ile yukarıdaki QR'ı bir kez okutun. Adres değişmez; bir daha gerekmez." : "Açılınca yukarıdaki QR bu adresi içerir; telefonda bir kez okutun.")}
             </ol>
+            <details data-k="ts-private"><summary>Daha gizli seçenek: yalnızca kendi cihazlarım</summary>
+              <p class="muted">Adres internete açılmaz; telefona da <b>Tailscale</b> kurup <b>aynı hesapla</b> açmanız gerekir. <a href="https://tailscale.com/download/ios" target="_blank" rel="noopener">App Store ↗</a></p>
+              ${ts.serving && !ts.funnel ? `<p>✓ Açık: <span class="kv">${esc(ts.url)}</span></p>` : `<button class="btn" id="ts-on" ${ts.running ? "" : "disabled"}>Yalnızca Tailscale ağımda aç</button>`}
+            </details>
           </details>
           <details data-k="lan"><summary>Kurulumsuz hızlı yol (aynı Wi-Fi, tarayıcıda)</summary>
             <div class="phone-setup"><div class="qr-box sm">${qrSvg(pairLink(lan + "/", lan, d.code))}</div>
@@ -832,15 +861,17 @@ export function initUI(app) {
           <div class="row"><button class="btn" id="pair-close">Kapat</button></div>`;
         if (prevOpen) $$("details[data-k]", body).forEach((x) => (x.open = prevOpen.has(x.dataset.k)));
         $("#pair-close").onclick = () => { $("#pair").classList.add("hidden"); clearInterval(pairTimer); };
-        const t = $("#ts-on");
-        if (t) t.onclick = async () => {
-          t.disabled = true; t.textContent = "açılıyor…";
+        const tunnel = (btn, path, body, busy) => btn && (btn.onclick = async () => {
+          btn.disabled = true; btn.textContent = busy;
           try {
-            const r = await app.api("/api/tunnel/tailscale", { method: "POST" });
-            tsNote = r.ok ? "" : esc(r.error || "Açılamadı") + (r.enable_url ? ` <a href="${esc(r.enable_url)}" target="_blank" rel="noopener">Tailscale sayfasını aç ↗</a>` : "");
+            const r = await app.api(path, { method: "POST", body, timeout: 40000 });
+            tsNote = r.ok ? "" : esc(r.error || "Açılamadı") + (r.enable_url ? ` <a href="${esc(r.enable_url)}" target="_blank" rel="noopener">Tailscale onay sayfasını aç ↗</a>` : "");
           } catch (e) { tsNote = esc(e.message); }
           render();
-        };
+        });
+        tunnel($("#ts-on"), "/api/tunnel/tailscale", undefined, "açılıyor…");
+        tunnel($("#funnel-on"), "/api/tunnel/funnel", { on: true }, "açılıyor…");
+        tunnel($("#funnel-off"), "/api/tunnel/funnel", { on: false }, "kapanıyor…");
         const list = await app.api("/api/devices").catch(() => []);
         const dv = $("#devices");
         if (!dv) return;
@@ -861,7 +892,7 @@ export function initUI(app) {
     const s = app.settings;
     const connected = app.pcConnected();
     body.innerHTML = `<h2>PC BAĞLANTISI</h2>
-      ${connected ? `<p>✓ <b>${esc(s.pc.name || "PC")}</b> bağlı · <span class="kv">${esc(s.pc.url)}</span></p>` : s.pc.token ? `<p class="muted">Kayıtlı PC: <span class="kv">${esc(s.pc.url)}</span> — şu an ulaşılamıyor. PC'de Jarvis açık mı?</p>` : '<p class="muted">PC olmadan da çalışırım; bağlanınca PC\'yi buradan yönetirsiniz.</p>'}
+      ${connected ? `<p>✓ <b>${esc(s.pc.name || "PC")}</b> bağlı · <span class="kv">${esc(s.pc.url)}</span></p>` : s.pc.token ? `<p class="muted">Kayıtlı PC: <span class="kv">${esc(s.pc.url)}</span> — şu an ulaşılamıyor. PC'de Jarvis açık mı?${/\.ts\.net/.test(s.pc.url) ? "" : " Ev dışından (mobil veriyle) bağlanmak için PC'de 📱 → <b>📶 Mobil veriyle bağlan</b>'ı açıp QR'ı yeniden okutun."}</p>` : '<p class="muted">PC olmadan da çalışırım; bağlanınca PC\'yi buradan yönetirsiniz.</p>'}
       <button class="btn primary wide" id="pc-scan">📷 PC'DEKİ QR'I OKUT</button>
       <p class="muted" style="font-size:12px">PC'de Jarvis → <b>📱</b> düğmesi QR'ı gösterir.</p>
       <details id="pc-manual" ${prefill?.error ? "open" : ""}><summary>Elle gir</summary>
@@ -887,7 +918,7 @@ export function initUI(app) {
       const l = parsePairLink(text);
       if (!l) { res.textContent = "✗ Bu bir Jarvis QR'ı değil."; return; }
       if (!l.pc || !l.code) { res.innerHTML = "Bu QR yalnızca kurulum içindir. PC'yi telefondan yönetmek için PC'de 📱 → <b>Uzaktan bağlantı</b> adımlarını yapın, sonra yeni QR'ı okutun."; return; }
-      if (location.protocol === "https:" && l.pc.startsWith("http:")) { res.innerHTML = "Bu QR aynı Wi-Fi'daki tarayıcı içindir. Uygulamadan bağlanmak için PC'de 📱 → <b>Uzaktan bağlantı</b> adımlarını yapın (bir kez)."; return; }
+      if (location.protocol === "https:" && l.pc.startsWith("http:")) { res.innerHTML = "Bu QR aynı Wi-Fi'daki tarayıcı içindir. Uygulamadan bağlanmak için PC'de 📱 → <b>📶 Mobil veriyle bağlan</b> → <b>Mobil veri bağlantısını aç</b>'a basın, sonra yeni QR'ı okutun (bir kez)."; return; }
       $("#pc-url").value = l.pc; $("#pc-code").value = l.code;
       go();
     };
@@ -1058,6 +1089,40 @@ export function initUI(app) {
     return out;
   }
 
+  /** Ayarlar → "Verilerimi aktar / yedekle" düğmeleri (telefonda ve PC penceresinde). */
+  function bindTransfer(root) {
+    const out = $("#xfer-out", root);
+    if (!out) return;
+    const opt = () => ({ keys: !!$("#xfer-keys", root)?.checked, projects: !!$("#xfer-proj", root)?.checked });
+    const run = (id, busy, fn) => {
+      const btn = $("#" + id, root);
+      if (!btn) return;
+      btn.onclick = async () => {
+        const btns = $$("#xfer-set button", root);
+        btns.forEach((x) => (x.disabled = true));
+        out.textContent = busy;
+        let msg = "", refresh = false;
+        try { msg = (await fn()) || ""; }
+        catch (e) { msg = "✗ " + (e.message || e); }
+        finally { btns.forEach((x) => (x.disabled = (x.id === "xfer-from-pc" || x.id === "xfer-to-pc") && !app.pcConnected())); }
+        refresh = last?.profile || last?.keys?.length;
+        last = null;
+        // anahtar/kişilik geldiyse form eski değerleri gösteriyor: Kaydet onları ezmesin diye yeniden çiz
+        if (refresh && btn.id !== "xfer-to-pc") { await openSettings(); const o2 = $("#xfer-out"); if (o2) o2.textContent = msg; }
+        else out.textContent = msg;
+      };
+    };
+    let last = null;
+    const told = (r) => { last = r; return r ? "✓ " + xferSummary(r) : ""; };
+    run("xfer-from-pc", "PC'den alınıyor…" + (opt().keys ? " (PC ekranında anahtar onayı bekleniyor)" : ""), async () => told(await app.transfer.fromPC(opt())));
+    run("xfer-to-pc", "PC'ye gönderiliyor…", async () => told(await app.transfer.toPC(opt())));
+    run("xfer-save", "Yedek hazırlanıyor…", async () => {
+      const how = await app.transfer.backup(opt());
+      return how === "cancel" ? "" : how === "share" ? "✓ Yedek paylaşıldı (Dosyalar'a kaydedin)." : "✓ Yedek dosyası indirildi." + (opt().keys ? " ⚠ İçinde API anahtarları var; kimseyle paylaşmayın." : "");
+    });
+    run("xfer-load", "Yedek dosyası seçin…", async () => told(await app.transfer.restore()));
+  }
+
   async function openSettings() {
     const body = $("#settings-body");
     $("#settings").classList.remove("hidden");
@@ -1186,8 +1251,14 @@ export function initUI(app) {
       ${fld("Port", txt("server.port", s.server.port, "number"))}
       ${fld("Tam ekran ATÖLYE ile aç", chk("server.workshop", s.server.workshop ?? false), "PC penceresi resimlerdeki gibi çok pencereli tam ekran arayüzle açılır (Ctrl+Alt+A ile her zaman açılıp kapanır).")}
       <p class="muted">Port/uzaktan erişim değişiklikleri yeniden başlatınca geçerli olur.</p>
+    </fieldset><fieldset id="xfer-set"><legend>Verilerimi aktar / yedekle</legend>
+      <p class="muted">Bu PC'nin sohbetleri, hafızası, kişilik ve ev bilgileri tek dosyada. Yeni PC'ye geçerken ya da telefona taşımak için kullanın (telefonda: Ayarlar → Verilerimi aktar → Yedekten yükle). Eşleşmiş telefon bağlıyken telefondan "PC'den al" da aynı işi yapar.</p>
+      ${fld("API anahtarları da", `<input type="checkbox" id="xfer-keys">`, "Anahtarlı yedek dosyasını kimseyle paylaşmayın.")}
+      <div class="prov-actions"><button id="xfer-save">💾 Yedek dosyası indir</button><button id="xfer-load">📂 Yedekten yükle</button></div>
+      <div class="test-result" id="xfer-out"></div>
     </fieldset>`;
     const b2 = b; b2.innerHTML = html;
+    bindTransfer(b);
     $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
     $("#ui-theme").onchange = (e) => setFilmTheme(e.target.value === "film");
     $("#ui-perf") && ($("#ui-perf").onchange = (e) => setPerfMode(e.target.value));
@@ -1316,6 +1387,16 @@ export function initUI(app) {
     </fieldset><fieldset><legend>Raspberry Pi (Pi Agent)</legend>
       ${fld("Adres", txt("pi.url", s.pi.url, "url", "https://raspberrypi.tail1234.ts.net"))}
       ${fld("Token", txt("pi.token", s.pi.token, "password"))}
+    </fieldset><fieldset id="xfer-set"><legend>Verilerimi aktar / yedekle</legend>
+      <p class="muted">Sohbetler, hafıza, kişilik ve ev bilgileri PC ile bu cihaz arasında taşınır; aynı mesaj iki kez yazılmaz. Yeni telefona geçerken yedek dosyasını kullanın.</p>
+      ${fld("API anahtarları da", `<input type="checkbox" id="xfer-keys">`, "PC'den alırken PC ekranında onay istenir. Anahtarlı yedek dosyasını kimseyle paylaşmayın.")}
+      ${fld("Yedeğe projeler de", `<input type="checkbox" id="xfer-proj">`, "Bu cihazdaki 3D, kod ve devre projeleri (en çok 4 MB)")}
+      <div class="prov-actions">
+        <button id="xfer-from-pc" ${app.pcConnected() ? "" : "disabled"}>⬇ PC'den al</button>
+        <button id="xfer-to-pc" ${app.pcConnected() ? "" : "disabled"}>⬆ PC'ye gönder</button>
+        <button id="xfer-save">💾 Yedek dosyası indir</button>
+        <button id="xfer-load">📂 Yedekten yükle</button>
+      </div><div class="test-result" id="xfer-out">${app.pcConnected() ? "" : "PC'den al/gönder için önce PC'ye bağlanın."}</div>
     </fieldset><fieldset><legend>Veriler</legend>
       <div class="prov-actions"><button id="clr-hist">Sohbet geçmişini sil</button><button id="clr-mem">Hafızayı göster</button></div><div class="test-result" id="mem-out"></div>
     </fieldset><p class="muted" style="text-align:center">J.A.R.V.I.S. web uygulaması · ${location.protocol === "https:" ? "güvenli bağlantı" : "http"}</p>`;
@@ -1326,6 +1407,7 @@ export function initUI(app) {
     bindMapTiles();
     $("#set-pair").onclick = () => { $("#settings").classList.add("hidden"); openPair(); };
     $("#clr-hist").onclick = () => { memory.clearHistory(); messages.innerHTML = ""; sys("Sohbet geçmişi silindi"); };
+    bindTransfer(b);
     $("#clr-mem").onclick = () => {
       const out = $("#mem-out"), f = memory.facts();
       out.innerHTML = f.length ? f.map((x) => `<div>#${x.id} ${esc(x.text)} <button class="mini" data-forget="${x.id}">sil</button></div>`).join("") : "Hafıza boş.";

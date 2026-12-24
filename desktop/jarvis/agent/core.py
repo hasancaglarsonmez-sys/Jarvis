@@ -104,12 +104,9 @@ def classify(text: str) -> tuple[str, set[str]]:
         if re.search(pat, low):
             cats.add(cat)
     heavy = cats & {"code", "arduino", "pi", "circuit", "design", "science"}
-    if heavy or len(text) > 220:
-        tier = "smart"
-    elif FAST_HINT.search(low):
-        tier = "fast"
-    else:
-        tier = "smart"
+    # Sıradan sohbet ve PC işleri hızlı modelle: eskiden varsayılan "smart" (Pro) idi; Pro uzun düşünür
+    # ve ücretsiz kotası çabuk dolar → yanıtlar bazen 20-40 sn sürüyordu. Ağır işler yine "smart".
+    tier = "smart" if heavy or len(text) > 220 else "fast"
     return tier, cats
 
 

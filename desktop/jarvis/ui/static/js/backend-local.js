@@ -1,13 +1,16 @@
 // Yerel arka uç: PC olmadan, tarayıcının içinde çalışan Jarvis ajanı (Gemini / Abacus / FreeLLMAPI).
 import { Router } from "./llm.js";
-import { memory, historyFor } from "./store.js";
+import { memory, historyFor, mergeHistory, pcCache } from "./store.js";
 import { buildTools } from "./tools.js";
 import { personaBlock, personaReminder, homeBlock } from "./persona.js";
 
 const HEAVY = /kod|program|script|python|javascript|html|css|algoritma|arduino|esp32|esp8266|devre|sensör|breadboard|raspberry|gpio|proje|simüle|3 ?d\b|tasarla|tasarım|model|stl|dişli|hologram|analiz|karşılaştır|planla|hesapla|matematik|ödev|açıkla/i;
 
 function systemPrompt(settings, pcOnline) {
-  const facts = memory.facts().slice(-30).map((f) => "- " + f.text).join("\n");
+  // bu cihazın ve PC'nin (telefonda saklanan) bilgileri birlikte
+  const seen = new Set(), all = [];
+  for (const t of [...pcCache.facts().map((f) => f.text), ...memory.facts().map((f) => f.text)]) if (t && !seen.has(t)) { seen.add(t); all.push(t); }
+  const facts = all.slice(-40).map((f) => "- " + f).join("\n");
   const now = new Date();
   const persona = personaBlock({ address: settings.address, wit: settings.wit, note: settings.personaNote });
   const home = homeBlock(settings.home);
@@ -53,7 +56,8 @@ export class LocalBackend {
     this.settings = settings;
     this.router = new Router(settings.providers);
     this.router.onNotice = (t) => this.emit({ type: "llm_notice", text: t });
-    this.tools = buildTools();
+    this.allTools = buildTools();   // Canlı Mod bunların hepsini görür (noLive olanlar hariç)
+    this.tools = this.allTools.filter((t) => !t.liveOnly);   // liveOnly: yalnızca Canlı Mod'un sade araçları
     this.listeners = new Set();
     this.busy = false;
     this.ctrl = null;
@@ -67,7 +71,8 @@ export class LocalBackend {
   providers() { return this.router.providers.map((p) => ({ name: p.name, configured: p.configured, model: p.pool?.used || p.cfg.fast, switch: p.pool?.sw || "" })); }
   emitProviders() { this.emit({ type: "providers", providers: this.providers() }); }
   async connect() {
-    this.emit({ type: "hello", local: true, busy: false, history: memory.history(), providers: this.providers() });
+    // PC kapalıyken de PC'deki konuşmalar (telefonda saklanan kopya) sohbet ekranında görünür
+    this.emit({ type: "hello", local: true, busy: false, history: mergeHistory(memory.history(), pcCache.history(), 400), providers: this.providers() });
     this.emit({ type: "online", backend: "local" });
     return true;
   }
@@ -95,7 +100,8 @@ export class LocalBackend {
     const tier = HEAVY.test(text) || images.length ? "smart" : "fast";
     const msgs = [{ role: "system", text: systemPrompt(this.settings, !!this.pc?.connected) }];
     memory.push("user", text || (images.length ? "[görsel]" : ""));   // görev başında: kapanırsa/iptalde kaybolmasın
-    for (const h of historyFor(memory.history(), 30, text)) msgs.push(h);
+    // PC'de konuşulanlar da bağlamda (PC kapalıyken bile: telefonda saklanır)
+    for (const h of historyFor(mergeHistory(memory.history(), pcCache.history(), 400), 30, text)) msgs.push(h);
     msgs.push({ role: "user", text, images });
     const specs = this.tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
     const ctx = { router: this.router, emit: (e) => this.emit(e), settings: this.settings, pc: this.pc?.connected ? this.pc : null, signal, state: {} };

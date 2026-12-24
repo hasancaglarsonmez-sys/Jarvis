@@ -207,8 +207,9 @@ class GeminiProvider(Provider):
             gen["temperature"] = temperature
         if max_tokens:
             gen["maxOutputTokens"] = max_tokens
-        if thinking:
-            if model.startswith("gemini-2"):
+        mode = self._think_mode(model)
+        if thinking and mode != "none":
+            if mode == "budget":
                 gen["thinkingConfig"] = {"thinkingBudget": {"low": 512, "medium": 4096,
                                                             "high": -1}.get(thinking, -1)}
             else:
@@ -244,8 +245,8 @@ class GeminiProvider(Provider):
         if not self.api_key:
             raise LLMError(f"{self.name}: API anahtarı yok", retryable=True, provider=self.name)
         thinking = self.options.get(f"thinking_{tier}", self.options.get("thinking"))
-        if thinking is None and tier == "game":
-            thinking = "low"  # oyun kararları: hız için az düşünme
+        if thinking is None and tier in ("game", "fast"):
+            thinking = "low"  # hızlı yanıt / oyun kararları: az düşünme (sınırsız düşünme 10-30 sn sürebilir)
         first = model or self.model_for(tier)
         chain = [first]
         expanded = not self.auto_switch  # diğer modeller yalnızca gerekince keşfedilir
@@ -293,10 +294,16 @@ class GeminiProvider(Provider):
             f"En erken {soon_m} {when}'de açılıyor.", status=429, retryable=True,
             provider=self.name, retry_at=soon_t)
 
+    def _think_mode(self, model: str) -> str:
+        """2.x → bütçe, 3.x → düzey. "gemini-flash-latest" gibi takma adın sürümü bilinmez: düzey
+        reddedilirse bütçe, o da reddedilirse ayarsız gönderilir (model başına öğrenilir)."""
+        known = self.__dict__.setdefault("_think_modes", {})
+        return known.get(model) or ("budget" if model.startswith("gemini-2") else "level")
+
     async def _chat_model(self, model, messages, tools, on_text, temperature, max_tokens,
                           thinking) -> LLMResponse:
         attempt_thinking = thinking
-        for attempt in range(3):
+        for attempt in range(4):
             payload, native = self._payload(messages, tools, model, temperature, max_tokens,
                                             attempt_thinking)
             try:
@@ -305,8 +312,11 @@ class GeminiProvider(Provider):
                 return await self._once(model, payload, native)
             except LLMError as e:
                 body = str(e).lower()
-                if e.status == 400 and attempt_thinking and "thinking" in body:
-                    attempt_thinking = None  # model düşünme ayarını desteklemiyor
+                if e.status == 400 and attempt_thinking and "thinking" in body and \
+                        self._think_mode(model) != "none":
+                    # model bu düşünme ayarını desteklemiyor: sıradaki biçimi dene, öğren
+                    nxt = {"level": "budget"}.get(self._think_mode(model), "none")
+                    self.__dict__.setdefault("_think_modes", {})[model] = nxt
                     continue
                 if e.status in (500, 503) and attempt == 0:
                     await asyncio.sleep(1.0)  # bir kez dene, sonra sıradaki modele geç

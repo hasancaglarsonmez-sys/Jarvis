@@ -1,7 +1,7 @@
 // Cihaz üzerinde (PC olmadan) çalışan araçlar.
 import { captureCamera, renderAd, normalizeScript } from "./adstudio.js";
 import * as circuit from "./circuit.js";
-import { fs, memory, outbox, histKey, saveSettings, profileOf } from "./store.js";
+import { fs, memory, outbox, histKey, searchList, pcCache, saveSettings, profileOf } from "./store.js";
 import { HOME_FIELDS, HOME_KEYS, homeBlock, updateHome } from "./persona.js";
 import { simulate, formatSummary, pickSimFile, detectKind } from "./sim/index.js";
 import { findPlaces, placesText, geocode, getLocation, reverseGeocode, haversine } from "./maps.js";
@@ -87,6 +87,46 @@ YALNIZCA şu JSON'u döndür:
 "endcard":{"title":"ürün adı","cta":"kısa çağrı"},"voiceover":"Türkçe seslendirme metni"}
 Kurallar: box ürünün fotoğraftaki konumu (0-1 oranları). 4-6 sahne, toplam ≈ ${seconds - 3} sn (sonra 3 sn son kart). Seslendirme en çok ${Math.floor(seconds * 2.3)} kelime. Ürünü doğru tanımla; teknik özellik uydurma. Metinler Türkçe.`;
 
+/** Tarifi doğrulanmış modeli çizer, Projeler'e kaydeder ve görüntüleyicide açar. */
+async function build3d(spec, warnings, a, ctx) {
+  spec.name = a.name || spec.name || "3D model";
+  if (a.description) spec.description = a.description;
+  const { renderPreview } = await import("./model3d/viewer.js");
+  let r;
+  try { r = await renderPreview(spec, { mode: "solid", stl: false }); } catch (e) { return "HATA: Model çizilemedi: " + e.message; }
+  r.warnings = [...new Set([...(warnings || []), ...r.warnings])];
+  const dir = `3d/${slug3d(spec.name)}`;
+  await fs.write(`${dir}/model.json`, JSON.stringify(r.spec, null, 2));
+  await fs.write(`${dir}/project.json`, JSON.stringify({ name: spec.name, kind: "3d", description: spec.description || "" }, null, 2));
+  ctx.emit({ type: "files_changed" });
+  ctx.emit({ type: "model3d_show", spec: r.spec, name: spec.name, path: dir, warnings: r.warnings, png: r.png, show: a.show !== false });
+  return { text: model3dSummary(spec.name, dir, r), images: [{ data: r.png.split(",")[1], mime: "image/png" }] };
+}
+
+const DESIGN_SYS = `Sen J.A.R.V.I.S.'in 3D tasarım motorusun. İstenen nesnenin parçalı 3D modelini aşağıdaki JSON tarif biçiminde yaz.
+YALNIZCA geçerli JSON döndür: açıklama, markdown ya da kod çiti yok.
+Kurallar: gerçekçi mm ölçüler; 12-40 parça; parçaları parent+pos ile birbirine oturt (havada ya da iç içe parça olmasın); tekrarları array/mirror ile çoğalt; önemli parçalara label koy; name ve kısa description ver.
+Telifli karakter, film zırhı ya da marka tasarımı kopyalama; özgün tasarım yap.`;
+
+/** Metin modeline tarif yazdırır; bozuk çıkarsa hatayı söyleyip bir kez düzeltir. Dönen: {spec, warnings} ya da hata metni. */
+export async function designSpec(request, ctx, tries = 2) {
+  if (!request.trim()) return "HATA: Ne tasarlanacağı belirtilmedi.";
+  if (!ctx.router) return "HATA: Tasarım için yapay zekâ sağlayıcısı yok (Ayarlar → Gemini anahtarı).";
+  const msgs = [{ role: "system", text: DESIGN_SYS + "\n\n" + specHelp() }, { role: "user", text: "Tasarla: " + request }];
+  let last = "";
+  for (let i = 0; i < tries; i++) {
+    let out;
+    try { out = await ctx.router.chat(msgs, { tier: "smart", signal: ctx.signal }); } catch (e) { return "HATA: Tasarım motoru yanıt vermedi: " + (e.message || e); }
+    const text = String(out?.text || "");
+    const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
+    try { return parseSpec(json); } catch (e) {
+      last = e.message || String(e);
+      msgs.push({ role: "assistant", text }, { role: "user", text: `Bu tarif geçersiz: ${last}. Düzeltilmiş tarifi YALNIZCA JSON olarak tekrar yaz.` });
+    }
+  }
+  return "HATA: Tasarım tarifi oluşturulamadı: " + last;
+}
+
 export function buildTools() {
   const T = [];
   const add = (name, description, parameters, run, opts = {}) => T.push({ name, description, parameters, run, ...opts });
@@ -168,12 +208,11 @@ export function buildTools() {
   add("recall", "Hafızada bilgi arar.", S({ query: P("string", "Konu") }), async (a, ctx) => {
     const local = memory.search(a.query).map((f) => `#${f.id}: ${f.text}`);
     const pc = pcOn(ctx);
-    if (pc) {
-      const words = String(a.query || "").toLocaleLowerCase("tr").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2);
-      const seen = new Set(memory.facts().map((f) => f.text));
-      const rows = await pc.api("/api/memory", { timeout: 6000 }).catch(() => []);
-      for (const f of rows || []) if (!seen.has(f.text) && (!words.length || words.some((w) => f.text.toLocaleLowerCase("tr").includes(w)))) local.push(`PC#${f.id}: ${f.text}`);
-    }
+    const words = String(a.query || "").toLocaleLowerCase("tr").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2);
+    const seen = new Set(memory.facts().map((f) => f.text));
+    // PC bağlıysa güncel listesi, değilse telefonda saklanan kopyası
+    const rows = pc ? await pc.api("/api/memory", { timeout: 6000 }).then((r) => (pcCache.setFacts(r), r), () => pcCache.facts()) : pcCache.facts();
+    for (const f of rows || []) if (!seen.has(f.text) && (!words.length || words.some((w) => f.text.toLocaleLowerCase("tr").includes(w)))) local.push(`PC#${f.id}: ${f.text}`);
     return local.slice(0, 25).join("\n") || "Kayıtlı bilgi yok.";
   });
   add("conversation_search", "Eski konuşmalarda (sohbet geçmişi, Canlı Mod, kendini geliştirme ve web ajanı kayıtları; PC bağlıysa PC'deki konuşmalar da) kelimeyle arar. Kullanıcı 'hatırlıyor musun', 'daha önce/geçen sefer', 'kurduğumuz X' dediğinde ya da geçmişte konuşulan bir şeyi bilmediğinde önce bunu kullan.",
@@ -181,11 +220,11 @@ export function buildTools() {
     async (a, ctx) => {
       let rows = memory.searchHistory(a.query, 12);
       const pc = pcOn(ctx);
-      if (pc) {
-        const far = await pc.api(`/api/history/search?q=${encodeURIComponent(a.query || "")}&limit=12`, { timeout: 6000 }).catch(() => []);
-        const keys = new Set(rows.map(histKey));
-        rows = rows.concat((far || []).filter((m) => !keys.has(histKey(m)))).slice(0, 20);
-      }
+      // PC bağlıysa PC'nin tüm geçmişinde, değilse telefonda saklanan PC konuşmalarında arar
+      const far = pc ? await pc.api(`/api/history/search?q=${encodeURIComponent(a.query || "")}&limit=12`, { timeout: 6000 }).catch(() => searchList(pcCache.history(), a.query, 12))
+        : searchList(pcCache.history(), a.query, 12);
+      const keys = new Set(rows.map(histKey));
+      rows = rows.concat((far || []).filter((m) => !keys.has(histKey(m)))).slice(0, 20);
       return rows.map((m) => `[${m.t ? new Date(m.t).toLocaleString("tr-TR") : "?"}] ${m.role === "user" ? "Kullanıcı" : "Jarvis"}: ${String(m.text).slice(0, 400)}`).join("\n") || "Eski konuşmalarda bununla ilgili bir şey bulamadım.";
     });
   add("forget", "Hafızadan bir bilgiyi siler.", S({ id: P("integer", "Bilgi numarası") }, ["id"]), (a) => (memory.remove(a.id) ? "Silindi." : "Bulunamadı."));
@@ -258,19 +297,17 @@ export function buildTools() {
       description: P("string", "Kısa açıklama"), show: P("boolean", "Görüntüleyiciyi kullanıcıya aç (varsayılan true)") }, ["name", "spec"]), async (a, ctx) => {
       let spec, warnings;
       try { ({ spec, warnings } = parseSpec(a.spec)); } catch (e) { return "HATA: " + e.message + "\n" + specHelp(); }
-      spec.name = a.name || spec.name;
-      if (a.description) spec.description = a.description;
-      const { renderPreview } = await import("./model3d/viewer.js");
-      let r;
-      try { r = await renderPreview(spec, { mode: "solid", stl: false }); } catch (e) { return "HATA: Model çizilemedi: " + e.message; }
-      r.warnings = [...new Set([...warnings, ...r.warnings])];
-      const dir = `3d/${slug3d(spec.name)}`;
-      await fs.write(`${dir}/model.json`, JSON.stringify(r.spec, null, 2));
-      await fs.write(`${dir}/project.json`, JSON.stringify({ name: spec.name, kind: "3d", description: spec.description || "" }, null, 2));
-      ctx.emit({ type: "files_changed" });
-      ctx.emit({ type: "model3d_show", spec: r.spec, name: spec.name, path: dir, warnings: r.warnings, png: r.png, show: a.show !== false });
-      return { text: model3dSummary(spec.name, dir, r), images: [{ data: r.png.split(",")[1], mime: "image/png" }] };
-    });
+      return build3d(spec, warnings, a, ctx);
+    }, { noLive: true });   // Canlı Mod'da ses modeli bu büyük tarifi yazamıyor: make_3d_model kullanılır
+
+  // Canlı Mod için: ses modeli yalnızca ne istendiğini söyler, tarifi metin modeli yazar
+  add("make_3d_model", "3D MODEL / TASARIM yapar ve holografik görüntüleyicide açar (uzay mekiği, drone, robot kol, kasa, araç, bina maketi…). Yalnızca ne istendiğini ve varsa ayrıntıları yaz; tarifi Jarvis'in tasarım motoru hazırlar (10-40 sn sürer, bu sırada kısaca 'hazırlıyorum' de).",
+    S({ request: P("string", "Ne tasarlanacak, ayrıntılarıyla (ör. 'kanatlı, üç motorlu uzay mekiği, beyaz gövde, siyah burun')"), name: P("string", "Kısa model adı (ör. 'Uzay mekiği')") }, ["request"]),
+    async (a, ctx) => {
+      const got = await designSpec(String(a.request || a.name || ""), ctx);
+      if (typeof got === "string") return got;
+      return build3d(got.spec, got.warnings, { name: a.name, show: true }, ctx);
+    }, { liveOnly: true });
 
   add("open_3d", "Kayıtlı bir 3D modeli holografik görüntüleyicide açar (3d/<ad>/model.json). Modeli değiştirmek için önce read_file ile model.json'u oku, sonra design_3d'yi aynı adla düzeltilmiş tarifle çağır.",
     S({ name: P("string", "Modelin adı ya da klasörü"), mode: P("string", "Görünüm", { enum: ["holo", "gold", "solid", "spectrum"] }) }, ["name"]), async (a, ctx) => {

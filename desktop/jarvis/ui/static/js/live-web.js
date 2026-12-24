@@ -9,8 +9,10 @@ import { EchoGate, SpokenLog, isEcho, isHallucination } from "./echo.js";
 const COUPLING_KEY = "jarvis.echoCoupling";
 function loadCoupling() { try { const v = Number(globalThis.localStorage?.getItem(COUPLING_KEY)); return v > 0 ? v : null; } catch { return null; } }
 function saveCoupling(v) { try { if (v > 0) globalThis.localStorage?.setItem(COUPLING_KEY, String(Math.round(v * 1000) / 1000)); } catch { /* */ } }
-import { LiveCam, SceneWatch, CAM_NUDGE } from "./livecam.js";
+import { LiveCam, SceneWatch, CAM_NUDGE, sceneDiff } from "./livecam.js";
 
+// Ses modeli araç çağrısını bozunca transkripte "<ctrl46>" gibi iç belirteçler sızar: kullanıcıya gösterme
+export const stripCtrl = (t) => String(t || "").replace(/<(?:ctrl|unused)\d+>/gi, "");
 const WS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 const FALLBACK = ["gemini-2.5-flash-native-audio-preview-12-2025", "gemini-live-2.5-flash-preview"];
 
@@ -42,6 +44,21 @@ export function vadConfig(speechGate = true) {
     : { startOfSpeechSensitivity: "START_SENSITIVITY_LOW", silenceDurationMs: 700, prefixPaddingMs: 300 };
 }
 const MUTE_MAX_MS = 10000;   // gürültüye verilen yanıtın susturulması en çok bu kadar sürer
+// Jarvis'in sözünü kesen sesin yazısı geç gelir: kesintiden bu kadar sonrasına kadar gelen yazı, yankı
+// denetiminde "Jarvis konuşurken duyuldu" sayılır (ör. "Efendim stabilite") — session.py ile aynı
+export const CUT_ECHO_MS = 4000;
+// Hızlı yanıt: ses modelinin yanıttan önceki düşünmesi kapalı; kabul etmeyen model hatırlanır (session.py ile aynı)
+export const LIVE_THINKING = { thinkingBudget: 0 };
+// Kamera karesi: her kare modelin belleğini ~258 belirteç doldurur; saniyede bir kare birkaç dakikada
+// bağlamı şişirip yanıtları yavaşlatıyordu. Konuşurken/iş yaparken saniyede bir, boşta sahne değişince ya da 3 sn'de bir.
+const CAM_IDLE_MS = 3000, CAM_MOVED = 7;
+export function camFrameDue({ now, talking, acting, lastUser = -1e9, sentAt = -1e9, moved, nudge }) {
+  return !!(talking || acting || nudge || moved || now - (lastUser ?? -1e9) < 5000 || now - (sentAt ?? -1e9) >= CAM_IDLE_MS);
+}
+const NO_THINK_KEY = "jarvis.live.nothink";
+export const noThinkLive = () => { try { return JSON.parse(localStorage.getItem(NO_THINK_KEY) || "[]"); } catch { return []; } };
+const markNoThinkLive = (m) => { try { localStorage.setItem(NO_THINK_KEY, JSON.stringify([...new Set([...noThinkLive(), m])].slice(-20))); } catch { /* */ } };
+export const RESUME_CUT = "[sistem notu] Az önce duyduğun söz senin kendi sesinin yankısıydı, kullanıcı bir şey söylemedi; onu yok say. Kesilen cevabını kaldığın yerden kısaca tamamla, baştan başlama.";
 const STALL_MS = 3000;       // bu kadar mikrofon parçası gelmezse ses kesilmiş say (iPhone: arama, Siri, kulaklık…)
 
 const b64 = (buf) => { const u = new Uint8Array(buf); let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
@@ -80,6 +97,9 @@ export class WebLive {
           this.pcSpecs = r.tools || [];
           this.pcSpecs.forEach((s) => this.pcTools.add(s.name));
           if (r.prompt) this.systemPrompt = r.prompt + "\n\n" + (this.extraPrompt || "");
+          // eski PC sürümünde make_3d_model yok: telefonun kendi aracı kullanılır, nasıl çağrılacağı söylenir
+          if (!this.pcTools.has("make_3d_model") && this.tools.some((t) => t.name === "make_3d_model"))
+            this.systemPrompt += "\n\n3D model/tasarım isteğinde make_3d_model'i çağır: yalnızca ne istendiğini ayrıntılarıyla yaz (JSON tarif YAZMA); kısaca \"hazırlıyorum\" de. Hata gelirse olduğu gibi söyle, uydurma.";
         } catch { this.pcSpecs = []; }
       }
       await this.loop();
@@ -101,9 +121,11 @@ export class WebLive {
     const models = [this.model, ...FALLBACK.filter((m) => m !== this.model)];
     let idx = 0, minimal = false, fails = 0;
     while (!this.stopping) {
-      const res = await this.session(models[idx], minimal);
+      const think = !minimal && !noThinkLive().includes(models[idx]);
+      const res = await this.session(models[idx], minimal, think);
       if (this.stopping) break;
       if (res === "rejected") {
+        if (think) { markNoThinkLive(models[idx]); continue; }   // "düşünmeden yanıt" kabul edilmedi: onsuz dene
         if (!minimal) { minimal = true; continue; }
         idx++; minimal = false; this.handle = null;
         if (idx >= models.length) throw new Error("Canlı Mod modeli kabul edilmedi (Ayarlar → Canlı Mod modeli).");
@@ -119,13 +141,14 @@ export class WebLive {
   toolDecls() {
     // web_search yerine yerleşik googleSearch; PC bağlıyken pc_task yerine PC'nin delegate_task'ı kullanılır.
     const skip = new Set(["web_search", "read_url", ...(this.pcTools.size ? ["pc_task"] : [])]);
-    const local = this.tools.filter((t) => !skip.has(t.name) && !this.pcTools.has(t.name));
+    // noLive: ses modeli büyük JSON tarif yazamaz (ör. design_3d); onun yerine sade 'liveOnly' sürümü verilir
+    const local = this.tools.filter((t) => !skip.has(t.name) && !this.pcTools.has(t.name) && !t.noLive);
     const specs = [...(this.pcSpecs || []), ...local.map(({ name, description, parameters }) => ({ name, description, parameters })),
       { name: "end_live", description: "Canlı modu kapatır.", parameters: { type: "object", properties: { reason: { type: "string", description: "Sebep" } } } }];
     return functionDeclarations(specs);
   }
 
-  session(model, minimal) {
+  session(model, minimal, think = false) {
     return new Promise((resolve) => {
       const ws = new WebSocket(`${WS}?key=${encodeURIComponent(this.apiKey)}`);
       this.ws = ws;
@@ -137,6 +160,8 @@ export class WebLive {
           systemInstruction: { parts: [{ text: this.systemPrompt }] },
           tools: minimal ? [{ functionDeclarations: this.toolDecls() }] : [{ googleSearch: {} }, { functionDeclarations: this.toolDecls() }],
         };
+        // yerel ses modeli yanıttan önce varsayılan olarak düşünür: her yanıt 1-3 sn gecikiyordu
+        if (think) setup.generationConfig.thinkingConfig = { ...LIVE_THINKING };
         if (!minimal) Object.assign(setup, {
           inputAudioTranscription: {}, outputAudioTranscription: {}, contextWindowCompression: { slidingWindow: {} },
           sessionResumption: this.handle ? { handle: this.handle } : {},
@@ -309,13 +334,14 @@ export class WebLive {
           const f = this.camera_.grab(768, 0.6);
           if (!f) return;
           data = f.data;
-          this.send({ realtimeInput: { video: { data, mimeType: "image/jpeg" } } });
           // sahne değişti, siz sessizsiniz, Jarvis dinliyor → ara sıra kendiliğinden kısa yorum
-          const idle = this.state === "listening" && !this.sources.length && !this.gate.guarded();
-          if (this.watch.check(f.thumb, { idle, lastUser: this.lastUserAt }) && this.camComment) {
-            this.camNudges++;
-            this.send({ realtimeInput: { text: CAM_NUDGE } });
+          const now = performance.now(), idle = this.state === "listening" && !this.sources.length && !this.gate.guarded();
+          const nudge = this.watch.check(f.thumb, { idle, lastUser: this.lastUserAt }) && this.camComment;
+          if (camFrameDue({ now, talking: this.gate.isOpen(), acting: this.state === "acting", lastUser: this.lastUserAt, sentAt: this.camSentAt, moved: !this.camPrev || sceneDiff(this.camPrev, f.thumb) >= CAM_MOVED, nudge })) {
+            this.send({ realtimeInput: { video: { data, mimeType: "image/jpeg" } } });
+            this.camSentAt = now; this.camPrev = f.thumb;
           }
+          if (nudge) { this.camNudges++; this.send({ realtimeInput: { text: CAM_NUDGE } }); }
           return;
         }
         if (this.pc) {
@@ -336,11 +362,15 @@ export class WebLive {
   // -------------------------------------------------------------- içerik
   onContent(sc) {
     // susturulan (gürültüye verilen) yanıt kesildiyse susturma da biter: gerçek söze verilen yanıt duyulmalı
-    if (sc.interrupted) { this.muteTurn = false; this.hush(); this.flushBot(true); this.setState("listening"); }
-    if (this.muteTurn && performance.now() - this.muteAt > MUTE_MAX_MS) this.muteTurn = false;
-    const it = sc.inputTranscription?.text;
+    if (sc.interrupted) {
+      // sözü kesen ses Jarvis konuşurken geldi: yazısı yankı denetiminde öyle sayılır
+      if (this.sources.length || this.gate.guarded()) { this.cutAt = performance.now(); if (this.userText.trim()) this.userInGuard = true; }
+      this.muteTurn = false; this.hush(); this.flushBot(true); this.setState("listening");
+    }
+    if (this.muteTurn && performance.now() - this.muteAt > MUTE_MAX_MS) this.muteTurn = this.resumeCut = false;
+    const it = stripCtrl(sc.inputTranscription?.text);
     if (it) {
-      if (this.sources.length || this.gate.guarded()) this.userInGuard = true;
+      if (this.sources.length || this.gate.guarded() || performance.now() - (this.cutAt || -1e9) < CUT_ECHO_MS) this.userInGuard = true;
       this.lastUserAt = performance.now();
       this.userText += it; this.emit({ type: "live_transcript", role: "user", text: it });
     }
@@ -349,14 +379,17 @@ export class WebLive {
       for (const p of sc.modelTurn.parts || []) {
         if (this.muteTurn) continue;   // gürültüden uydurulmuş söze verilen yanıt seslendirilmez
         if (p.inlineData && String(p.inlineData.mimeType).startsWith("audio/")) { this.play(unb64(p.inlineData.data)); if (this.state !== "acting") this.setState("speaking"); }
-        else if (p.text && !p.thought) { this.botText += p.text; this.emit({ type: "live_transcript", role: "assistant", text: p.text }); }
+        else if (stripCtrl(p.text) && !p.thought) { const t = stripCtrl(p.text); this.botText += t; this.emit({ type: "live_transcript", role: "assistant", text: t }); }
       }
     }
-    const ot = sc.outputTranscription?.text;
+    const ot = stripCtrl(sc.outputTranscription?.text);
     if (ot && !this.muteTurn) { this.botText += ot; this.emit({ type: "live_transcript", role: "assistant", text: ot }); }
     if (sc.turnComplete) {
       if (this.userText.trim()) this.flushUser();
-      if (this.muteTurn) { this.muteTurn = false; this.botText = ""; this.setState("listening"); } else this.flushBot();
+      if (this.muteTurn) {
+        this.muteTurn = false; this.botText = ""; this.setState("listening");
+        if (this.resumeCut) { this.resumeCut = false; this.send({ realtimeInput: { text: RESUME_CUT } }); }   // yankı sözünü kesmişti: tamamlasın
+      } else this.flushBot();
     }
   }
   flushUser() {
@@ -365,11 +398,13 @@ export class WebLive {
     if (t && isEcho(t, [...this.botLog.recent(), this.botText], guard)) {
       // ses zaten Gemini'ye gitti: kendi sözüne vereceği yanıt seslendirilmez, kapı sıkılaşır
       console.info("Canlı Mod: kendi sesim yok sayıldı:", t);
+      this.emit({ type: "live_drop", role: "user", text: t });
       this.gate.penalize(); saveCoupling(this.gate.coupling);
       this.muteTurn = true; this.muteAt = performance.now();
+      this.resumeCut = performance.now() - (this.cutAt || -1e9) < CUT_ECHO_MS + 2000;
       return;
     }
-    if (t && isHallucination(t)) { console.info("Canlı Mod: gürültüden uydurulmuş söz yok sayıldı:", t); this.muteTurn = true; this.muteAt = performance.now(); this.hush(); return; }
+    if (t && isHallucination(t)) { console.info("Canlı Mod: gürültüden uydurulmuş söz yok sayıldı:", t); this.emit({ type: "live_drop", role: "user", text: t }); this.muteTurn = true; this.muteAt = performance.now(); this.hush(); return; }
     if (t) { this.muteTurn = false; this.emit({ type: "user_message", text: t, source: "live" }); }
   }
   flushBot(cut = false) { const t = this.botText.replace(/\s+/g, " ").trim(); this.botText = ""; if (t) this.botLog.add(t); if (t) this.emit({ type: "assistant_message", text: t + (cut ? " …" : ""), final: true, provider: "gemini-live", model: this.usedModel }); }

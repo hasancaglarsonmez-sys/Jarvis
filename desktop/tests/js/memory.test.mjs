@@ -133,3 +133,26 @@ test("telefon araçları: hafıza ve konuşma araması PC'yi de kapsar", async (
   await T.remember.run({ fact: "Sabah 7'de uyandır" }, { pc: null });
   assert.deepEqual(outbox.list().map((i) => [i.role, i.text]), [["fact", "Sabah 7'de uyandır"]]);
 });
+
+test("pcCache: PC konuşmaları telefonda saklanır, PC kapalıyken de aranır ve bağlamda olur", async () => {
+  const { pcCache, mergeHistory } = await import("../../jarvis/ui/static/js/store.js");
+  const { buildTools } = await import("../../jarvis/ui/static/js/tools.js");
+  pcCache.clear(); memory.clearHistory();
+  const T0 = Date.now() - 3600000;
+  // ilk bağlantı: PC son 2 mesajı gönderdi
+  pcCache.mergeHistory([{ role: "user", text: "PC'de: alarm modülünü kur", t: T0 }, { role: "assistant", text: "Alarm modülü kuruldu.", t: T0 + 1000 }]);
+  // sonraki bağlantıda PC yalnızca daha yeni mesajları gönderse bile eskiler kaybolmaz, tekrar edenler çoğalmaz
+  pcCache.mergeHistory([{ role: "assistant", text: "Alarm modülü kuruldu.", t: T0 + 1000 }, { role: "user", text: "PC'de: Spotify aç", t: T0 + 60000 }]);
+  pcCache.append("assistant", "Açtım.", T0 + 61000);
+  assert.deepEqual(pcCache.history().map((h) => h.text), ["PC'de: alarm modülünü kur", "Alarm modülü kuruldu.", "PC'de: Spotify aç", "Açtım."]);
+  pcCache.setFacts([{ id: 4, text: "Garajda Arduino Mega var" }]);
+  // PC bağlı değil: araçlar telefondaki kopyayı kullanır
+  const Tl = Object.fromEntries(buildTools().map((t) => [t.name, t]));
+  assert.match(await Tl.conversation_search.run({ query: "alarm modülü" }, { pc: null }), /PC'de: alarm modülünü kur/);
+  assert.match(await Tl.recall.run({ query: "arduino" }, { pc: null }), /PC#4: Garajda Arduino Mega var/);
+  // telefondaki sohbet + PC konuşmaları zaman sırasıyla tek akış
+  memory.push("user", "telefonda yeni soru", { sync: false });
+  const merged = mergeHistory(memory.history(), pcCache.history(), 400);
+  assert.equal(merged.at(-1).text, "telefonda yeni soru");
+  assert.equal(merged[0].text, "PC'de: alarm modülünü kur");
+});

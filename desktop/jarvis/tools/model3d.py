@@ -11,7 +11,7 @@ import re
 import unicodedata
 from typing import Any, Literal
 
-from ..llm.types import ImagePart
+from ..llm.types import ImagePart, Message
 from . import files
 from .registry import ToolResult, tool
 
@@ -186,6 +186,49 @@ async def design_3d(name: str, spec: str, description: str = "", show: bool = Tr
     if note and not res:
         text += f"\n({note})"
     return ToolResult(text=text, images=images, data={"path": rel})
+
+
+DESIGN_SYS = """Sen J.A.R.V.I.S.'in 3D tasarım motorusun. İstenen nesnenin parçalı 3D modelini aşağıdaki JSON tarif biçiminde yaz.
+YALNIZCA geçerli JSON döndür: açıklama, markdown ya da kod çiti yok.
+Kurallar: gerçekçi mm ölçüler; 12-40 parça; parçaları parent+pos ile birbirine oturt (havada ya da iç içe parça olmasın); tekrarları array/mirror ile çoğalt; önemli parçalara label koy; name ve kısa description ver.
+Telifli karakter, film zırhı ya da marka tasarımı kopyalama; özgün tasarım yap."""
+
+
+async def design_spec(router, request: str, tries: int = 2) -> tuple[str | None, str]:
+    """Metin modeline tarif yazdırır; bozuk çıkarsa hatayı söyleyip bir kez düzeltir. (json, hata)."""
+    msgs = [Message.system(DESIGN_SYS + "\n\n" + SPEC_HELP), Message.user("Tasarla: " + request)]
+    last = ""
+    for _ in range(tries):
+        resp = await router.chat(msgs, tier="smart", max_tokens=8000)
+        text = resp.text or ""
+        raw = text[text.find("{"):text.rfind("}") + 1]
+        try:
+            parse_spec(raw)
+            return raw, ""
+        except ValueError as e:
+            last = str(e)
+            msgs += [Message(role="assistant", content=text),
+                     Message.user(f"Bu tarif geçersiz: {last}. Düzeltilmiş tarifi YALNIZCA JSON olarak tekrar yaz.")]
+    return None, last
+
+
+@tool("""3D MODEL / TASARIM yapar ve holografik görüntüleyicide açar (uzay mekiği, drone, robot kol, kasa, araç,
+bina maketi…). Canlı Mod için: yalnızca ne istendiğini ve ayrıntılarını yaz, tarifi Jarvis'in tasarım motoru
+hazırlar (10-40 sn sürer; bu sırada kısaca "hazırlıyorum" de). JSON tarif YAZMA.""", category="live3d", thread="loop")
+async def make_3d_model(request: str, name: str = "", ctx=None) -> ToolResult:
+    request = (request or name or "").strip()
+    if not request:
+        return ToolResult.error("Ne tasarlanacağı belirtilmedi.")
+    router = getattr(getattr(ctx, "agent", None), "router", None)
+    if router is None:
+        return ToolResult.error("Tasarım için yapay zekâ sağlayıcısı yok (Ayarlar → Gemini anahtarı).")
+    try:
+        spec, err = await design_spec(router, request)
+    except Exception as e:
+        return ToolResult.error(f"Tasarım motoru yanıt vermedi: {e}")
+    if spec is None:
+        return ToolResult.error(f"Tasarım tarifi oluşturulamadı: {err}")
+    return await design_3d(name=name or json.loads(spec).get("name") or "3D model", spec=spec, ctx=ctx)
 
 
 @tool("""Kayıtlı bir 3D modeli holografik görüntüleyicide açar (Projeler/3d altında). "Drone modelini göster",

@@ -88,14 +88,47 @@ export function mergeHistory(local = [], pc = [], max = 100) {
   const timed = B.length && B.every((h) => h.t > 0);
   // eski PC sürümü zaman vermezse sıra bilinmez: önce cihazdakiler, sonra PC'dekiler
   const all = timed ? [...A, ...B].sort((x, y) => (x.t || 0) - (y.t || 0) || x._s - y._s || x._i - y._i) : [...A, ...B];
-  const out = [];
+  const out = [], seen = new Map();   // anahtar → [{kaynak, zaman}] (uzun geçmişte de hızlı)
   for (const h of all) {
-    const k = histKey(h);
-    if (out.some((o) => o._s !== h._s && histKey(o) === k && Math.abs((o.t || 0) - (h.t || 0)) < 120000)) continue;
+    const k = histKey(h), prev = seen.get(k), t = h.t || 0;
+    if (prev?.some((o) => o.s !== h._s && Math.abs(o.t - t) < 120000)) continue;
+    if (prev) prev.push({ s: h._s, t }); else seen.set(k, [{ s: h._s, t }]);
     out.push(h);
   }
   return out.slice(-max).map(({ _s, _i, ...h }) => h);
 }
+
+/** Bir mesaj listesinde kelime araması (Türkçe büyük/küçük harf duyarsız): en çok eşleşen, eşitse en yeni. */
+export function searchList(list, q, limit = 12) {
+  const norm = (x) => String(x || "").replace(/İ/g, "i").replace(/I/g, "ı").toLocaleLowerCase("tr");
+  const words = norm(q).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2);
+  if (!words.length) return [];
+  return (list || []).map((m, i) => [m, i, words.filter((w) => norm(m.text).includes(w)).length])
+    .filter((a) => a[2]).sort((a, b) => b[2] - a[2] || b[1] - a[1]).slice(0, limit).map((a) => a[0]);
+}
+
+// ------------------------------------------------- PC'deki konuşmalar (telefonda saklanır)
+/** PC'deki sohbet ve bilgiler: bağlıyken alınır ve bu cihazda saklanır. PC kapalıyken ya da ev dışındayken
+ *  de sohbette görünür ve telefondaki Jarvis bunları hatırlar. */
+const PC_HIST = "jarvis.pc.history", PC_FACTS = "jarvis.pc.facts", PC_KEEP = 1000;   // kota dolarsa saveList yarıya indirir
+const saveList = (key, list, keep) => {
+  for (let n = keep; n >= 25; n = Math.floor(n / 2)) {
+    try { localStorage.setItem(key, JSON.stringify(list.slice(-n))); return; } catch { /* kota doldu: daha az tut */ }
+  }
+};
+const readList = (key) => { try { const v = JSON.parse(localStorage.getItem(key) || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
+export const pcCache = {
+  history: () => readList(PC_HIST),
+  /** PC'den gelen geçmişi öncekiyle birleştirir (PC yalnızca son mesajları gönderir; eskiler kaybolmasın). */
+  mergeHistory(list) { const m = mergeHistory(pcCache.history(), list || [], PC_KEEP); saveList(PC_HIST, m, PC_KEEP); return m; },
+  append(role, text, t = Date.now()) {
+    if (!String(text || "").trim()) return;
+    const h = pcCache.history(); h.push({ role, text: String(text).slice(0, 3000), t }); saveList(PC_HIST, h, PC_KEEP);
+  },
+  facts: () => readList(PC_FACTS),
+  setFacts(list) { saveList(PC_FACTS, (list || []).filter((f) => f && f.text).map((f) => ({ id: f.id, text: String(f.text) })), 600); },
+  clear() { localStorage.removeItem(PC_HIST); localStorage.removeItem(PC_FACTS); },
+};
 
 /** Yeniden bağlanınca ekranı silmeden ne ekleneceği: ekrandaki son mesajı geçmişte bul, sonrasını ekle.
  *  { full: true } yalnızca ekran boşsa ya da bambaşka bir konuşma geldiyse. */
@@ -148,14 +181,18 @@ export const memory = {
     }
   },
   /** Eski konuşmalarda kelime araması (Türkçe büyük/küçük harf duyarsız), en yeni önce. */
-  searchHistory(q, limit = 12) {
-    const norm = (x) => String(x || "").replace(/İ/g, "i").replace(/I/g, "ı").toLocaleLowerCase("tr");
-    const words = norm(q).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2);
-    if (!words.length) return [];
-    return memory.history().map((m, i) => [m, i, words.filter((w) => norm(m.text).includes(w)).length])
-      .filter((a) => a[2]).sort((a, b) => b[2] - a[2] || b[1] - a[1]).slice(0, limit).map((a) => a[0]);
-  },
+  searchHistory(q, limit = 12) { return searchList(memory.history(), q, limit); },
   clearHistory() { localStorage.removeItem("jarvis.history"); },
+  /** Dışarıdan gelen mesajları (yedek/aktarım) zaman sırasıyla katar; aynı mesaj iki kez yazılmaz. Eklenen sayısı döner. */
+  importHistory(items) {
+    const have = memory.history(), before = have.length;
+    const all = mergeHistory(have, items.map((h) => ({ role: h.role, text: String(h.text).slice(0, 3000), t: h.t || 0 })), 100000);
+    const added = all.length - before;
+    if (added > 0) for (let keep = HIST_KEEP; keep >= 50; keep = Math.floor(keep / 2)) {
+      try { localStorage.setItem("jarvis.history", JSON.stringify(all.slice(-keep))); break; } catch { /* kota */ }
+    }
+    return Math.max(0, added);
+  },
 };
 
 /** Bu cihazda geçen konuşmalar (Canlı Mod, PC'siz sohbet): PC bağlı değilken birikir, bağlanınca PC'nin

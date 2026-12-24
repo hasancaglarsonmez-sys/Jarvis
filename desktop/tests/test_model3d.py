@@ -105,3 +105,31 @@ def test_keywords_route_to_design_tools():
         tier, cats = classify(text)
         assert "design" in cats and tier == "smart", text
     assert "design" not in classify("hangi model daha iyi")[1]
+
+
+async def test_make_3d_model_for_live_writes_spec_itself(ws):
+    """Canlı Mod'da ses modeli büyük JSON yazamıyor ("<ctrl46>" çöpü): make_3d_model yalnızca isteği alır,
+    tarifi metin modeli yazar (bozuksa hatayı söyleyip düzelttirir) ve model kaydedilir/gösterilir."""
+    from jarvis.live.session import LIVE_CATEGORIES
+    calls = []
+    answers = ["Elbette efendim: {bozuk", "```json\n" + DRONE + "\n```"]
+
+    class Router:
+        async def chat(self, messages, tools=None, tier="fast", max_tokens=None, **kw):
+            calls.append((tier, messages[-1].content))
+            return SimpleNamespace(text=answers.pop(0))
+    hub = FakeHub({"spec": json.loads(DRONE), "png": PNG, "warnings": []})
+    c = SimpleNamespace(agent=SimpleNamespace(media=hub, router=Router()), source="ios", bus=EventBus())
+    res = await model3d.make_3d_model("dört pervaneli keşif dronu", "Keşif dronu", ctx=c)
+    assert res.ok, res.text
+    assert (ws / "3d" / "kesif_dronu" / "model.json").exists()
+    assert [t for t, _ in calls] == ["smart", "smart"] and "geçersiz" in calls[1][1]
+    assert hub.calls and hub.calls[0][1]["prefer"] == "remote"
+    from jarvis.tools.registry import registry
+    live_specs = {s.name: s for s in registry.specs(LIVE_CATEGORIES)}
+    assert live_specs["make_3d_model"].parameters["required"] == ["request"]
+    assert "design_3d" not in live_specs, "büyük tarifli araç ses modeline verilmez"
+    bad = SimpleNamespace(agent=SimpleNamespace(media=hub, router=SimpleNamespace(chat=Router().chat)), source="ui", bus=EventBus())
+    answers[:] = ["yok", "yine yok"]
+    r2 = await model3d.make_3d_model("x", ctx=bad)
+    assert not r2.ok and "oluşturulamadı" in r2.text

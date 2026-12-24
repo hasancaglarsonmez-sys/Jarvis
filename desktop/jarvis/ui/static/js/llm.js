@@ -94,6 +94,16 @@ export function functionDeclarations(tools) {
   });
 }
 
+/** Hızlı katmanda düşünme payı (PC: llm/gemini.py ile aynı): 2.x → bütçe, 3.x → düzey. "gemini-flash-latest"
+ *  gibi takma adın hangi sürüm olduğu bilinmez: düzey reddedilirse bütçe, o da reddedilirse ayarsız (öğrenilir). */
+const THINK_MODE = new Map();   // model → "level" | "budget" | "none"
+const THINK_NEXT = { level: "budget", budget: "none" };
+export const thinkMode = (model) => THINK_MODE.get(model) || (/^gemini-2\./.test(model) ? "budget" : "level");
+export function thinkingFor(model, tier, mode = thinkMode(model)) {
+  if ((tier !== "fast" && tier !== "game") || mode === "none") return null;
+  return mode === "budget" ? { thinkingBudget: 512 } : { thinkingLevel: "low" };
+}
+
 export class GeminiProvider {
   constructor(cfg) { this.cfg = cfg; this.name = cfg.name; this.promptTools = false; }
   get configured() { return !!this.cfg.apiKey; }
@@ -185,7 +195,7 @@ export class GeminiProvider {
     return this.rotate(tier, tier === "smart" ? this.cfg.smart : this.cfg.fast, (m) => this.chatModel(m, messages, opts));
   }
 
-  async chatModel(model, messages, { tools = [], onText, signal } = {}) {
+  async chatModel(model, messages, { tools = [], onText, signal, tier = "fast" } = {}) {
     const gemma = isGemma(model);  // Gemma: sistem talimatı ve native araç çağrısı yok
     const native = tools.length > 0 && !this.promptTools && !gemma;
     let [contents, system] = this.contents(messages, native, model);
@@ -196,9 +206,22 @@ export class GeminiProvider {
       if (contents[0]?.role === "user") contents[0].parts.unshift(head); else contents.unshift({ role: "user", parts: [head] });
     } else if (system) body.systemInstruction = { parts: [{ text: system }] };
     if (native) body.tools = [{ functionDeclarations: functionDeclarations(tools) }];
+    // hızlı yanıt: az düşünme (sınırsız düşünme bazen 10-30 sn sürüyordu); desteklemeyen model bir kez öğrenilir
+    const think = gemma ? null : thinkingFor(model, tier);
+    if (think) body.generationConfig = { thinkingConfig: think };
     const stream = !!onText;
     const url = `${this.base}/models/${model}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}`;
-    const resp = await fetch(url, { method: "POST", signal, headers: { "Content-Type": "application/json", "x-goog-api-key": this.cfg.apiKey }, body: JSON.stringify(body) });
+    const post = () => fetch(url, { method: "POST", signal, headers: { "Content-Type": "application/json", "x-goog-api-key": this.cfg.apiKey }, body: JSON.stringify(body) });
+    let resp = await post();
+    while (!resp.ok && resp.status === 400 && body.generationConfig) {
+      const t = await resp.text();
+      if (!/thinking/i.test(t)) throw new LLMError(`${this.name} HTTP 400: ${t.slice(0, 400)}`, { status: 400, provider: this.name });
+      const next = THINK_NEXT[thinkMode(model)] || "none";
+      THINK_MODE.set(model, next);
+      const th = thinkingFor(model, tier, next);
+      if (th) body.generationConfig = { thinkingConfig: th }; else delete body.generationConfig;
+      resp = await post();
+    }
     if (!resp.ok) {
       const t = await resp.text();
       throw new LLMError(`${this.name} HTTP ${resp.status}: ${t.slice(0, 400)}`, { status: resp.status, provider: this.name });

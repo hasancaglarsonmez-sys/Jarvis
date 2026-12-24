@@ -34,6 +34,8 @@ class Pairing:
         self._code = f"{secrets.randbelow(10 ** 6):06d}"
         self._expires = time.time() + self.TTL
 
+    PROXY_FAIL_LIMIT = 20   # internetten (tünel) gelen hatalı denemeler: 10 dakikada en çok
+
     def verify(self, code: str, client: str) -> bool:
         with self._lock:
             now = time.time()
@@ -41,10 +43,18 @@ class Pairing:
             self._fails[client] = fails
             if len(fails) >= 5:
                 return False
+            # tünel üzerinden gelenlerin toplamı da sınırlı: adresini değiştiren saldırgan kod deneyemesin
+            proxied = client.startswith("proxy:")
+            if proxied:
+                recent = [t for k, v in self._fails.items() if k.startswith("proxy:") for t in v if now - t < 600]
+                if len(recent) >= self.PROXY_FAIL_LIMIT:
+                    return False
             if now < self._expires and secrets.compare_digest(code.strip(), self._code):
                 self._rotate()
                 return True
             fails.append(now)
+            if len(self._fails) > 500:   # bellek şişmesin
+                self._fails = {k: v for k, v in self._fails.items() if v and now - v[-1] < 600}
             return False
 
 
@@ -141,37 +151,74 @@ def tailscale_info(port: int, refresh: bool = False) -> dict | None:
             dns = ((st.get("Self") or {}).get("DNSName") or "").rstrip(".")
             serve = _run([exe, "serve", "status", "--json"]).stdout.decode("utf-8", "replace")
             info = {"installed": True, "running": st.get("BackendState") == "Running",
-                     "state": st.get("BackendState", ""),
+                    "state": st.get("BackendState", ""),
                     "dns": dns, "url": f"https://{dns}" if dns else "",
-                    "serving": f":{port}" in serve or f"127.0.0.1:{port}" in serve}
+                    "serving": f":{port}" in serve or f"127.0.0.1:{port}" in serve,
+                    "funnel": _funnel_on(serve)}
         except Exception as e:
             info = {"installed": True, "running": False, "error": str(e)}
     _TS_CACHE.update(t=time.time(), v=info)
     return info
 
 
-def tailscale_serve(port: int) -> dict:
-    import subprocess
-    exe = _tailscale_exe()
-    if not exe:
-        return {"ok": False, "error": "Tailscale kurulu değil (https://tailscale.com/download)"}
+def _funnel_on(serve_json: str) -> bool:
+    """`tailscale serve status --json` çıktısında internete açık (Funnel) bir adres var mı?"""
     try:
-        r = _run([exe, "serve", "--bg", str(port)], timeout=20)
-        ok, out = r.returncode == 0, (r.stdout or b"") + (r.stderr or b"")
-    except subprocess.TimeoutExpired as e:
-        # HTTPS ağda kapalıysa Tailscale bir etkinleştirme bağlantısı yazıp bekler
-        ok, out = False, (e.stdout or b"") + (e.stderr or b"")
-    text = out.decode("utf-8", "replace") if isinstance(out, bytes) else str(out)
+        data = json.loads(serve_json or "{}")
+    except ValueError:
+        return False
+    return any(bool(v) for v in (data.get("AllowFunnel") or {}).values())
+
+
+def _enable_result(ok: bool, text: str, port: int, what: str) -> dict:
     info = tailscale_info(port, refresh=True) or {}
-    res = {"ok": ok, "url": info.get("url", ""), "output": text[-800:]}
+    res = {"ok": ok, "url": info.get("url", ""), "funnel": bool(info.get("funnel")),
+           "output": text[-800:]}
     link = re.search(r"https://login\.tailscale\.com/\S+", text)
     if not ok and link:
         res["enable_url"] = link.group(0).rstrip(".,)")
-        res["error"] = ("Tailscale'de HTTPS kapalı. Açılan sayfada 'Enable' deyin, "
-                        "sonra 'HTTPS adresini aç'a tekrar basın.")
+        res["error"] = (f"Tailscale'de {what} kapalı. Açılan sayfada 'Enable' deyin, "
+                        "sonra düğmeye tekrar basın.")
     elif not ok:
         res["error"] = text.strip()[-300:] or "Tailscale yanıt vermedi"
     return res
+
+
+def _run_text(args: list[str], timeout: float) -> tuple[bool, str]:
+    import subprocess
+    try:
+        r = _run(args, timeout=timeout)
+        ok, out = r.returncode == 0, (r.stdout or b"") + (r.stderr or b"")
+    except subprocess.TimeoutExpired as e:
+        # özellik ağda kapalıysa Tailscale bir etkinleştirme bağlantısı yazıp bekler
+        ok, out = False, (e.stdout or b"") + (e.stderr or b"")
+    return ok, out.decode("utf-8", "replace") if isinstance(out, bytes) else str(out)
+
+
+def tailscale_funnel(port: int, on: bool = True) -> dict:
+    """Mobil veriyle (ev dışından) bağlantı: Tailscale Funnel bu PC'ye kalıcı, herkese açık bir
+    https://<ad>.ts.net adresi verir; telefona Tailscale kurmak gerekmez. Adrese yalnızca
+    eşleştirilmiş cihazlar (token) erişebilir."""
+    exe = _tailscale_exe()
+    if not exe:
+        return {"ok": False, "error": "Tailscale kurulu değil (https://tailscale.com/download)"}
+    if on:
+        ok, text = _run_text([exe, "funnel", "--bg", str(port)], timeout=20)
+        return _enable_result(ok, text, port, "Funnel (internete açık adres)")
+    ok, text = _run_text([exe, "funnel", "--https=443", "off"], timeout=15)
+    if not ok:
+        ok, text = _run_text([exe, "funnel", "reset"], timeout=15)
+    res = _enable_result(ok, text, port, "Funnel")
+    res.pop("enable_url", None)
+    return res
+
+
+def tailscale_serve(port: int) -> dict:
+    exe = _tailscale_exe()
+    if not exe:
+        return {"ok": False, "error": "Tailscale kurulu değil (https://tailscale.com/download)"}
+    ok, text = _run_text([exe, "serve", "--bg", str(port)], timeout=20)
+    return _enable_result(ok, text, port, "HTTPS")
 
 
 # ------------------------------------------------------------- telefon uygulaması adresi

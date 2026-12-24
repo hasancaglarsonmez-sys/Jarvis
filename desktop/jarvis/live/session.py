@@ -37,8 +37,17 @@ WS_URL = ("wss://generativelanguage.googleapis.com/ws/"
           "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
 IN_RATE, OUT_RATE = 16000, 24000
 CHUNK = 1600  # 100 ms
+# Ses modeli araç çağrısını bozunca transkripte "<ctrl46>" gibi iç belirteçler sızar: kullanıcıya gösterme
+CTRL_TOKENS = re.compile(r"<(?:ctrl|unused)\d+>", re.I)
+
+
+def strip_ctrl(text: str | None) -> str:
+    return CTRL_TOKENS.sub("", text or "")
+
+
+# live3d: Canlı Mod'un sade 3D aracı (make_3d_model). Büyük JSON tarifli design_3d ses modeline verilmez
 LIVE_CATEGORIES = {"computer", "apps", "system", "web", "files", "memory", "browser", "meta",
-                   "game", "science"}
+                   "game", "science", "live3d"}
 YES = re.compile(r"\b(evet|onaylıyorum|onayla|tamam|olur|yap|devam|yes|okay|ok)\b", re.I)
 NO = re.compile(r"\b(hayır|iptal|vazgeç|yapma|dur|no|cancel)\b", re.I)
 
@@ -168,7 +177,17 @@ def vad_config(speech_gate: bool, silence_ms: float) -> dict:
 
 
 MUTE_MAX_S = 10.0   # gürültüye verilen yanıtın susturulması en çok bu kadar sürer
+# Hızlı yanıt: yerel ses modelinin yanıttan önceki düşünmesi kapalı. Kabul etmeyen model öğrenilir
+# (bu oturum boyunca bir daha denenmez). live-web.js ile aynı.
+LIVE_THINKING = {"thinkingBudget": 0}
+NO_THINK_LIVE: set[str] = set()
+# Jarvis'in sözünü kesen sesin yazısı geç gelir: kesintiden bu kadar sonrasına kadar gelen yazı,
+# yankı denetiminde "Jarvis konuşurken duyuldu" sayılır (ör. "Efendim stabilite")
+CUT_ECHO_S = 4.0
+RESUME_CUT = ("[sistem notu] Az önce duyduğun söz senin kendi sesinin yankısıydı, kullanıcı bir şey "
+              "söylemedi; onu yok say. Kesilen cevabını kaldığın yerden kısaca tamamla, baştan başlama.")
 CAM_HOLD_S = 3.0      # kamera karesi gelirken ekran gönderimi bu kadar durur
+CAM_IDLE_S = 3.0      # boştayken kamera karesi en çok bu sıklıkla (bağlam şişip yanıt yavaşlamasın)
 CAM_COMMENT_GAP_S = 25.0   # kendiliğinden kamera yorumları arası en az süre
 CAM_QUIET_S = 6.0     # kullanıcı bu kadar süredir konuşmuyorsa yorum yapılabilir
 CAM_NUDGE = ("[kamera] (sistem notu — kullanıcı bunu söylemedi) Kamerada yeni bir şey oldu. "
@@ -195,6 +214,9 @@ class LiveSession:
         self._gate = EchoGate(min_barge=core.cfg.live.barge_in_level)
         self._mute_turn = False
         self._mute_at = 0.0
+        self._cut_at = 0.0          # Jarvis konuşurken sözü kesildi (yankı olabilir)
+        self._cam_sent_at = 0.0     # son kamera karesi
+        self._resume_cut = False    # yankıyla kesilen cevap tamamlatılacak
         self._cam_until = 0.0
         self._cam_comment_at = 0.0
         self._user_at = 0.0
@@ -269,7 +291,11 @@ class LiveSession:
             return False
         now = time.time()
         self._cam_until = now + CAM_HOLD_S
-        await self._send_frame(jpeg)
+        # her kare modelin belleğini doldurur: boştayken (kimse konuşmuyor, sahne aynı) 3 sn'de bir yeter
+        busy = self._gate.is_open() or self.state == "acting" or now - self._user_at < 5
+        if busy or comment or now - self._cam_sent_at >= CAM_IDLE_S:
+            await self._send_frame(jpeg)
+            self._cam_sent_at = now
         if comment and self.state == "listening" and now - self._cam_comment_at > CAM_COMMENT_GAP_S \
                 and now - self._user_at > CAM_QUIET_S and now - self._session_at > 8 \
                 and not (self.speaker and self.speaker.playing):
@@ -306,13 +332,17 @@ class LiveSession:
             models = [cfg.model] + [m for m in cfg.fallback_models if m and m != cfg.model]
             idx, minimal, failures = 0, False, 0
             while not self._stopping:
+                think = models[idx] not in NO_THINK_LIVE and not minimal
                 try:
                     self.model = models[idx]
-                    await self._session(models[idx], minimal)
+                    await self._session(models[idx], minimal, think)
                     failures = 0
                 except SetupRejected as e:
-                    log.warning("Live kurulumu reddedildi (%s, sade=%s): %s",
-                                models[idx], minimal, e)
+                    log.warning("Live kurulumu reddedildi (%s, sade=%s, hızlı=%s): %s",
+                                models[idx], minimal, think, e)
+                    if think:   # model "düşünmeden yanıt" ayarını kabul etmedi: onsuz dene, öğren
+                        NO_THINK_LIVE.add(models[idx])
+                        continue
                     if not minimal:
                         minimal = True
                         continue
@@ -401,7 +431,7 @@ class LiveSession:
             user_name=core.cfg.agent.user_name, facts=facts, source="voice", extra=extra,
             workspace=str(core.cfg.workspace_dir), base=prompts.LIVE, agent_cfg=core.cfg.agent)
 
-    def _setup(self, model: str, minimal: bool) -> dict:
+    def _setup(self, model: str, minimal: bool, think: bool = False) -> dict:
         cfg = self.core.cfg.live
         gen: dict[str, Any] = {
             "responseModalities": ["AUDIO"],
@@ -413,6 +443,9 @@ class LiveSession:
             "systemInstruction": {"parts": [{"text": self._system_prompt()}]},
             "tools": [{"functionDeclarations": function_declarations(self._tool_specs())}],
         }
+        if think:
+            # Yerel ses modeli yanıttan önce varsayılan olarak düşünür: her yanıt 1-3 sn gecikiyordu
+            gen["thinkingConfig"] = dict(LIVE_THINKING)
         if not minimal:
             setup["inputAudioTranscription"] = {}
             setup["outputAudioTranscription"] = {}
@@ -426,7 +459,7 @@ class LiveSession:
                 gen["mediaResolution"] = cfg.media_resolution
         return {"setup": setup}
 
-    async def _session(self, model: str, minimal: bool):
+    async def _session(self, model: str, minimal: bool, think: bool = False):
         import websockets  # type: ignore
         url = f"{WS_URL}?key={self.api_key()}"
         try:
@@ -436,7 +469,7 @@ class LiveSession:
             raise ConnectionError(f"bağlanılamadı: {type(e).__name__}") from None
         self._ws = ws
         try:
-            await ws.send(json.dumps(self._setup(model, minimal)))
+            await ws.send(json.dumps(self._setup(model, minimal, think)))
             try:
                 first = json.loads(await asyncio.wait_for(ws.recv(), 20))
             except websockets.ConnectionClosed as e:
@@ -589,6 +622,11 @@ class LiveSession:
     async def _on_content(self, sc: dict):
         bus = self.core.bus
         if sc.get("interrupted"):
+            # sözü kesen ses Jarvis konuşurken geldi: yazısı yankı denetiminde öyle sayılır
+            if self.speaker and (self.speaker.playing or self._gate.guarded()):
+                self._cut_at = time.time()
+                if self._user_text.strip():
+                    self._user_in_guard = True
             if self.speaker:
                 self.speaker.clear()
             # susturulan (gürültüye verilen) yanıt kesildiyse susturma da biter: kullanıcının
@@ -597,10 +635,11 @@ class LiveSession:
             await self._flush_bot(interrupted=True)
             await self._set_state("listening")
         if self._mute_turn and time.time() - self._mute_at > MUTE_MAX_S:
-            self._mute_turn = False
-        it = (sc.get("inputTranscription") or {}).get("text")
+            self._mute_turn = self._resume_cut = False
+        it = strip_ctrl((sc.get("inputTranscription") or {}).get("text"))
         if it:
-            if self.speaker and (self.speaker.playing or self._gate.guarded()):
+            if self.speaker and (self.speaker.playing or self._gate.guarded() or
+                                 time.time() - self._cut_at < CUT_ECHO_S):
                 self._user_in_guard = True
             self._user_text += it
             self._user_at = time.time()
@@ -618,10 +657,10 @@ class LiveSession:
                     self.speaker.feed(base64.b64decode(inline.get("data", "")))
                     if self.state != "acting":
                         await self._set_state("speaking")
-                elif part.get("text") and not part.get("thought"):
-                    self._bot_text += part["text"]
-                    await bus.emit("live_transcript", role="assistant", text=part["text"])
-        ot = (sc.get("outputTranscription") or {}).get("text")
+                elif strip_ctrl(part.get("text")) and not part.get("thought"):
+                    self._bot_text += strip_ctrl(part["text"])
+                    await bus.emit("live_transcript", role="assistant", text=strip_ctrl(part["text"]))
+        ot = strip_ctrl((sc.get("outputTranscription") or {}).get("text"))
         if ot and not self._mute_turn:
             self._bot_text += ot
             await bus.emit("live_transcript", role="assistant", text=ot)
@@ -631,6 +670,9 @@ class LiveSession:
             if self._mute_turn:
                 self._mute_turn, self._bot_text = False, ""
                 await self._set_state("listening")
+                if self._resume_cut:   # yankı Jarvis'in sözünü kesmişti: cevabını tamamlasın
+                    self._resume_cut = False
+                    await self._send({"realtimeInput": {"text": RESUME_CUT}})
             else:
                 await self._flush_bot()
             if self.state == "speaking":
@@ -650,11 +692,14 @@ class LiveSession:
                 text, self._bot_log.recent() + [self._bot_text], during_playback=guarded):
             # Ses zaten modele gitti: kendi sözüne vereceği yanıt seslendirilmez, kapı da sıkılaşır
             log.info("Canlı Mod: kendi sesim kullanıcı sözü sanılmadı: %s", text)
+            await self.core.bus.emit("live_drop", role="user", text=text)   # ekrandaki yarım balon kalksın
             self._gate.penalize()
             self._mute_turn, self._mute_at = True, time.time()
+            self._resume_cut = time.time() - self._cut_at < CUT_ECHO_S + 2
             return
         if text and is_hallucination(text):
             log.info("Canlı Mod: gürültüden uydurulmuş söz yok sayıldı: %s", text)
+            await self.core.bus.emit("live_drop", role="user", text=text)
             self._mute_turn, self._mute_at = True, time.time()
             if self.speaker:
                 self.speaker.clear()

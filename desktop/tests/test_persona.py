@@ -145,3 +145,79 @@ def test_phone_conversations_sync_to_pc_memory(core):
     r = remote.post("/api/memory", headers=h, json={"text": "Kedinin adı Pamuk"})
     assert r.status_code == 200 and any(f["text"] == "Kedinin adı Pamuk" for f in remote.get("/api/memory", headers=h).json())
     assert remote.post("/api/memory", headers=h, json={"text": " "}).status_code == 400
+
+
+def test_export_import_between_devices(core, tmp_path, monkeypatch):
+    """Kurulumda aktarım: PC'nin sohbeti/hafızası/ev bilgileri dışa aktarılır; telefondan gelen paket
+    PC'ye katılır (çoğalmaz), ev bilgisi PC'de boşsa alınır, anahtar yalnızca boşsa yazılır."""
+    from jarvis.server.api import create_app
+    app = create_app(core)
+    local = TestClient(app, base_url="http://127.0.0.1:8765")
+    remote = TestClient(app, client=("192.168.1.50", 5000))
+    code = local.get("/api/pair/code").json()["code"]
+    h = {"Authorization": "Bearer " + remote.post("/api/pair", json={"code": code, "device_name": "iPhone"}).json()["token"]}
+    assert remote.get("/api/export").status_code == 401
+    core.memory.add_message("default", "user", "PC'de alarm modülü kurduk")
+    core.memory.add_fact("Masaüstünde RTX 4070 var")
+    gem = next(p for p in core.cfg.llm.providers if p.name == "gemini")
+    gem.api_key = "PC-ANAHTAR"
+    out = remote.get("/api/export", headers=h).json()
+    assert out["kind"] == "jarvis-backup" and out["from"] == "pc"
+    assert [m["text"] for m in out["history"]] == ["PC'de alarm modülü kurduk"]
+    assert "Masaüstünde RTX 4070 var" in [f["text"] for f in out["facts"]]
+    assert "keys" not in out, "anahtarlar yalnızca istenirse"
+    # anahtarlar telefona yalnızca PC ekranında onaylanınca verilir
+    asked = []
+
+    def pc_says(answer):
+        async def fake(title, detail="", timeout=90.0, local_only=False):
+            asked.append(local_only)
+            return answer
+        return fake
+    monkeypatch.setattr(core.bus, "request_confirm", pc_says(False))
+    assert remote.get("/api/export?keys=true", headers=h).status_code == 403
+    monkeypatch.setattr(core.bus, "request_confirm", pc_says(True))
+    assert remote.get("/api/export?keys=true", headers=h).json()["keys"][0] == {"name": "gemini", "api_key": "PC-ANAHTAR", "base_url": gem.base_url}
+    assert asked == [True, True], "onay yalnızca PC'den verilebilir olmalı"
+    assert "keys" in local.get("/api/export?keys=true").json(), "PC penceresinin kendisi onaysız alır"
+
+    import time as _t
+    t0 = int((_t.time() - 3600) * 1000)
+    phone = {"kind": "jarvis-backup", "version": 1, "from": "phone",
+             "history": [{"role": "user", "text": "telefonda: kedimiz Pamuk", "t": t0}, {"role": "assistant", "text": "Not ettim, efendim.", "t": t0 + 900}],
+             "facts": [{"text": "Kedinin adı Pamuk"}, {"text": "Masaüstünde RTX 4070 var"}],
+             "profile": {"address": "patron", "wit": "çok", "home": {"people": "ben ve Pamuk", "bogus": "x"}},
+             "keys": [{"name": "gemini", "api_key": "TELEFON-ANAHTAR"}, {"name": "abacus", "api_key": "AB-KEY"}]}
+    r = remote.post("/api/import", headers=h, json=phone).json()
+    assert r == {"history": 2, "facts": 1, "profile": True, "keys": ["abacus"]}
+    assert gem.api_key == "PC-ANAHTAR", "PC'deki anahtar ezilmez"
+    assert next(p for p in core.cfg.llm.providers if p.name == "abacus").api_key == "AB-KEY"
+    assert core.cfg.agent.address == "patron" and core.cfg.agent.home.people == "ben ve Pamuk"
+    again = remote.post("/api/import", headers=h, json=phone).json()
+    assert again["history"] == 0 and again["facts"] == 0 and again["profile"] is False   # çoğalmaz; dolu profil ezilmez
+    assert remote.post("/api/import", headers=h, json={"kind": "başka"}).status_code == 400
+    hist = [m["text"] for m in core.memory.history_rows("default", 10)]
+    assert hist[:2] == ["telefonda: kedimiz Pamuk", "Not ettim, efendim."]   # zaman sırasıyla
+
+
+def test_local_only_confirm_cannot_be_approved_from_phone():
+    """API anahtarı gibi onaylar yalnızca PC'den verilir: telefondan gelen 'evet' sayılmaz, 'hayır' sayılır."""
+    import asyncio
+    from jarvis.agent.events import EventBus
+
+    async def run():
+        bus = EventBus()
+        seen = []
+        bus.subscribe(lambda ev: seen.append(ev))
+        task = asyncio.create_task(bus.request_confirm("Anahtar?", timeout=2, local_only=True))
+        await asyncio.sleep(0.01)
+        cid = bus.pending_confirms()[0]["id"]
+        assert bus.pending_confirms()[0]["local_only"] is True
+        assert bus.resolve_confirm(cid, True, local=False) is False   # telefon onaylayamaz
+        assert bus.resolve_confirm(cid, True, local=True) is True     # PC onaylar
+        assert await task is True
+        t2 = asyncio.create_task(bus.request_confirm("Anahtar?", timeout=2, local_only=True))
+        await asyncio.sleep(0.01)
+        assert bus.resolve_confirm(bus.pending_confirms()[0]["id"], False, local=False) is True   # reddedebilir
+        assert await t2 is False
+    asyncio.run(run())

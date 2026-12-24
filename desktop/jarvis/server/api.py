@@ -26,7 +26,7 @@ from pydantic import BaseModel
 
 from .. import __version__
 from ..llm.types import ImagePart
-from .pairing import app_url, lan_ips, tailscale_info, tailscale_serve, url_live
+from .pairing import app_url, lan_ips, tailscale_funnel, tailscale_info, tailscale_serve, url_live
 
 if TYPE_CHECKING:
     from ..app import JarvisCore
@@ -35,7 +35,19 @@ log = logging.getLogger("jarvis.api")
 STATIC = Path(__file__).resolve().parent.parent / "ui" / "static"
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
 PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip",
-                 "tailscale-user-login", "x-forwarded-host")
+                 "tailscale-user-login", "x-forwarded-host", "x-forwarded-proto",
+                 "tailscale-funnel-request")
+
+
+def client_id(conn) -> str:
+    """Deneme sınırı için istemci: tünelden (Tailscale Funnel/serve, cloudflared) gelenlerin hepsi
+    127.0.0.1 görünür; gerçek adres yönlendirme başlığındadır. 'proxy:' öneki tünel trafiğini ayırır."""
+    host = conn.client.host if conn.client else "?"
+    h = conn.headers
+    fwd = h.get("cf-connecting-ip") or h.get("x-real-ip") or (h.get("x-forwarded-for") or "").split(",")[0].strip()
+    if host in LOCAL_HOSTS and (fwd or any(k in h for k in PROXY_HEADERS)):
+        return "proxy:" + (fwd or "?")
+    return host
 
 
 def is_trusted_local(conn) -> bool:
@@ -184,9 +196,17 @@ def create_app(core: "JarvisCore") -> FastAPI:
     async def tunnel_tailscale():
         return await asyncio.to_thread(tailscale_serve, core.cfg.server.port)
 
+    @app.post("/api/tunnel/funnel", dependencies=[Depends(local_only)])
+    async def tunnel_funnel(body: dict[str, Any] | None = None):
+        """Mobil veriyle bağlantı (Tailscale Funnel): aç/kapat. Yalnızca bu bilgisayardan."""
+        on = bool((body or {}).get("on", True))
+        if on and not core.cfg.server.remote_enabled:
+            raise HTTPException(400, "Önce Ayarlar'da uzaktan erişimi açın")
+        return await asyncio.to_thread(tailscale_funnel, core.cfg.server.port, on)
+
     @app.post("/api/pair")
     async def pair(body: PairIn, request: Request):
-        client = request.client.host if request.client else "?"
+        client = client_id(request)
         if not core.cfg.server.remote_enabled:
             raise HTTPException(403, "Uzaktan erişim kapalı")
         if not core.pairing.verify(body.code, client):
@@ -231,8 +251,8 @@ def create_app(core: "JarvisCore") -> FastAPI:
         return {"stopped": core.agent.cancel()}
 
     @app.post("/api/confirm", dependencies=[Depends(auth)])
-    async def confirm(body: ConfirmIn):
-        return {"ok": core.bus.resolve_confirm(body.id, body.approved)}
+    async def confirm(body: ConfirmIn, request: Request):
+        return {"ok": core.bus.resolve_confirm(body.id, body.approved, local=is_trusted_local(request))}
 
     @app.get("/api/state", dependencies=[Depends(auth)])
     async def state():
@@ -258,6 +278,36 @@ def create_app(core: "JarvisCore") -> FastAPI:
             if core.memory.add_message_once("default", role, text, t):
                 added += 1
         return {"ok": True, "added": added}
+
+    # ------------------------------------------------- veri aktarımı (telefon ⇄ PC, yedek)
+    @app.get("/api/export")
+    async def export_data(request: Request, keys: bool = False, who: str = Depends(auth)):
+        """Sohbet, hafıza, kişilik/ev bilgileri; keys=true ise API anahtarları da. Anahtarlar
+        telefona yalnızca PC ekranında onaylanınca verilir (ayarlar zaten yalnızca bu PC'den okunur)."""
+        from ..agent.transfer import export_bundle
+        if keys and who != "local":
+            ok = await core.bus.request_confirm(
+                "API anahtarları telefona aktarılsın mı?",
+                "Eşleşmiş bir telefon/iPad bu PC'deki yapay zekâ API anahtarlarını istiyor. "
+                "Yalnızca bu PC'den onaylanabilir.",
+                timeout=120, local_only=True)
+            if not ok:
+                raise HTTPException(403, "API anahtarı aktarımı PC'de onaylanmadı")
+        return export_bundle(core, include_keys=keys)
+
+    @app.post("/api/import", dependencies=[Depends(auth)])
+    async def import_data(body: dict[str, Any], replace_profile: bool = False):
+        from ..agent.transfer import import_bundle
+        try:
+            res = import_bundle(core, body, replace_profile=replace_profile)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        if res["keys"]:
+            await core.reload()   # yeni anahtarla sağlayıcılar hemen çalışsın
+        if res["profile"]:
+            from ..agent.core import profile_dict
+            await core.bus.emit("profile_changed", profile=profile_dict(core.cfg))
+        return res
 
     @app.get("/api/history/search", dependencies=[Depends(auth)])
     async def history_search(q: str, limit: int = 12):
@@ -574,6 +624,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
                 not (core.cfg.server.remote_enabled and _token_ok(token)):
             await websocket.close(code=4401)
             return
+        ws_local = is_trusted_local(websocket)
         await websocket.accept()
         send_lock = asyncio.Lock()
         screen_task: Optional[asyncio.Task] = None
@@ -628,7 +679,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
                     if core.live.speaker:
                         core.live.speaker.clear()
                 elif kind == "confirm":
-                    core.bus.resolve_confirm(msg.get("id"), bool(msg.get("approved")))
+                    core.bus.resolve_confirm(msg.get("id"), bool(msg.get("approved")), local=ws_local)
                 elif kind == "screen_subscribe":
                     if screen_task:
                         screen_task.cancel()
