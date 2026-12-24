@@ -33,7 +33,7 @@ async function probeSameOrigin() {
   } catch { return null; }
 }
 
-export const UI_VERSION = "1.6.2";
+export const UI_VERSION = "1.6.3";
 
 async function start() {
   backgroundFx(document.getElementById("fx"));

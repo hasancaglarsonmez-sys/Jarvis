@@ -1,6 +1,6 @@
 // Jarvis PWA servis çalışanı: arayüz dosyalarını önbelleğe alır, internet yokken de açılır.
 // Ağ öncelikli: çevrimiçiyken her zaman en yeni sürüm gelir.
-const CACHE = "jarvis-ui-v16";
+const CACHE = "jarvis-ui-v17";
 const SHELL = [
   "./", "index.html", "manifest.webmanifest", "css/hud.css",
   "js/main.js", "js/ui.js", "js/hud.js", "js/store.js", "js/llm.js", "js/tools.js", "js/circuit.js", "js/zip.js",

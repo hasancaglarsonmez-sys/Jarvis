@@ -39,19 +39,59 @@ export async function getLocation({ home = "", timeout = 9000, allowGps = true }
 }
 
 let lastGeo = 0;
-/** Adres/yer adı → koordinat (OpenStreetMap Nominatim, saniyede en fazla 1 istek). */
-export async function geocode(q, { near } = {}) {
-  const ll = parseLatLng(q);
-  if (ll) return { ...ll, label: q };
+async function nominatim(q, { limit = 1, near = null, d = 0.6, bounded = false } = {}) {
   const wait = 1100 - (Date.now() - lastGeo);
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   lastGeo = Date.now();
   const u = new URL(NOMINATIM + "/search");
-  u.searchParams.set("format", "jsonv2"); u.searchParams.set("limit", "1"); u.searchParams.set("accept-language", "tr"); u.searchParams.set("q", q);
-  if (near) { const d = 0.6; u.searchParams.set("viewbox", `${near.lng - d},${near.lat + d},${near.lng + d},${near.lat - d}`); }
+  u.searchParams.set("format", "jsonv2"); u.searchParams.set("limit", String(limit)); u.searchParams.set("accept-language", "tr"); u.searchParams.set("q", q);
+  if (near) u.searchParams.set("viewbox", `${near.lng - d},${near.lat + d},${near.lng + d},${near.lat - d}`);
+  if (near && bounded) u.searchParams.set("bounded", "1");
   const j = await (await fetch(u)).json();
-  const r = j?.[0];
-  return r ? { lat: +r.lat, lng: +r.lon, label: r.display_name } : null;
+  return Array.isArray(j) ? j : [];
+}
+
+// "en yakın Burger King", "yakındaki eczane" → yakınlık isteği; "Burger King'e" → "Burger King"
+const NEAR_RX = /(^|\s)(en\s+yakın(daki|ı)?|yakın(ım)?daki|yakınımda|yakında(ki)?|bana\s+yakın|civar(ım)?daki|etraftaki|nearest|nearby|closest)(?=\s|$|[,.!?])/giu;
+export function nearIntent(q) {
+  const raw = String(q || "");
+  const nearest = new RegExp(NEAR_RX.source, "iu").test(raw);
+  const clean = raw.replace(NEAR_RX, " ").replace(/['’][a-zçğıöşü]{1,4}(?=\s|$|[,.!?])/giu, "").replace(/\s+/g, " ").trim();
+  return { nearest, q: clean || raw.trim() };
+}
+// tür sözcükleri dışında bir ad var mı? ("burger king" → ad; "5 yıldızlı restoran" → yalnız tür)
+const STOP = /^(en|bir|bana|beni|bize|bul|göster|götür|açık|iyi|güzel|ucuz|uygun|popüler|meşhur|ünlü|şube|şubesi|nerede|var|mı|mi|yer|yeri|yerler|nöbetçi|\d+|yıldızlı|puanlı|saat|the|a)$/u;
+export function placeName(q) {
+  const words = nearIntent(q).q.toLocaleLowerCase("tr").split(/[\s,.;:!?]+/).filter(Boolean).filter((w) => !STOP.test(w));
+  const named = words.some((w) => !OSM_TAGS.some(([re]) => re.test(w)));
+  return named && words.length ? words.join(" ") : "";
+}
+const dKm = (a, r) => haversine(a, { lat: +r.lat, lng: +r.lon });
+const fmtGeo = (r) => ({ lat: +r.lat, lng: +r.lon, label: r.display_name });
+// yakında aynı adlı sokak/semt/köy çıksa da bu türler "yer adı" sayılır: genel aramaya bırakılır
+const AREA = new Set(["highway", "place", "boundary", "landuse", "natural", "waterway", "railway"]);
+
+/**
+ * Adres/yer adı → koordinat (OpenStreetMap Nominatim, saniyede en fazla 1 istek).
+ * near verilince Google Haritalar gibi davranır: işletme/mekân adları (ör. "Burger King") önce çevrede aranır ve
+ * EN YAKINI seçilir; şehir/semt/sokak adları ("İstanbul", "Kadıköy") genel aramayla bulunur.
+ * "en yakın …" isteğinde (ör. "en yakın eczane") OpenStreetMap'te tür/marka araması yapılır.
+ */
+export async function geocode(q, { near, quick = false } = {}) {
+  const ll = parseLatLng(q);
+  if (ll) return { ...ll, label: q };
+  if (!near) { const r = (await nominatim(q))[0]; return r ? fmtGeo(r) : null; }
+  const { nearest, q: name } = nearIntent(q);
+  if (nearest) {
+    const p = (await osmPlaces(name, near, 1).catch(() => []))[0];
+    if (p) return { lat: p.lat, lng: p.lng, label: [p.name, p.address].filter(Boolean).join(", ") || name };
+  }
+  for (const d of quick ? [0.5] : [0.3, 1.5]) {
+    const list = (await nominatim(name, { limit: 10, near, d, bounded: true })).filter((r) => nearest || !AREA.has(r.category));
+    if (list.length) return fmtGeo(list.sort((a, b) => dKm(near, a) - dKm(near, b))[0]);
+  }
+  const r = (await nominatim(name, { near }))[0];
+  return r ? fmtGeo(r) : null;
 }
 
 /** Koordinat → adres (OpenStreetMap Nominatim). */
@@ -91,26 +131,45 @@ const OSM_TAGS = [
   [/kütüphane|library/i, '["amenity"="library"]'],
   [/şarj|charging/i, '["amenity"="charging_station"]'],
 ];
-async function osmPlaces(query, center, count, radius = 3000) {
+async function overpass(q) {
+  const resp = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+  if (!resp.ok) throw new Error("OpenStreetMap yanıt vermedi (" + resp.status + ")");
+  return resp.json();
+}
+const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\"]/g, "\\$&");
+/** Yakındaki yerler (OpenStreetMap). Ad/marka varsa ("Burger King") önce adla, yoksa türle ("eczane") arar; en yakın önce. */
+export async function osmPlaces(query, center, count, radius = 3000) {
+  const name = placeName(query);
+  if (name) {
+    // marka/ad: name ya da brand etiketinde geçen yerler, giderek genişleyen çevrede
+    const re = reEsc(name).replace(/\s+/g, "[ -]?");
+    for (const r of [5000, 25000, 80000]) {
+      const q = `[out:json][timeout:25];(nwr(around:${r},${center.lat},${center.lng})["name"~"${re}",i];nwr(around:${r},${center.lat},${center.lng})["brand"~"${re}",i];);out center 60;`;
+      const items = osmItems(await overpass(q));
+      if (items.length) return sortNear(items, center);
+    }
+  }
   const tag = OSM_TAGS.find(([re]) => re.test(query))?.[1];
   if (!tag) {
-    const g = await geocode(query, { near: center });
+    if (name) return [];
+    const g = await geocode(query, { near: center, quick: true });
     return g ? [{ name: g.label.split(",")[0], address: g.label, lat: g.lat, lng: g.lng }] : [];
   }
   for (const r of [radius, radius * 3, radius * 8]) {
     const q = `[out:json][timeout:20];nwr(around:${r},${center.lat},${center.lng})${tag}["name"];out center 60;`;
-    const resp = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded" } });
-    if (!resp.ok) throw new Error("OpenStreetMap yanıt vermedi (" + resp.status + ")");
-    const j = await resp.json();
-    const items = (j.elements || []).map((e) => {
+    const items = osmItems(await overpass(q));
+    if (items.length >= Math.min(count, 3) || r === radius * 8) return sortNear(items, center);
+  }
+  return [];
+}
+const sortNear = (items, c) => items.map((p) => ({ ...p, distance_km: +haversine(c, p).toFixed(2) })).sort((a, b) => a.distance_km - b.distance_km);
+function osmItems(j) {
+    return (j.elements || []).map((e) => {
       const t = e.tags || {};
       const lat = e.lat ?? e.center?.lat, lng = e.lon ?? e.center?.lon;
       const addr = [t["addr:street"] && `${t["addr:street"]} ${t["addr:housenumber"] || ""}`.trim(), t["addr:district"] || t["addr:suburb"], t["addr:city"]].filter(Boolean).join(", ");
       return { name: t.name, address: addr, lat, lng, cuisine: t.cuisine, phone: t.phone || t["contact:phone"], website: t.website || t["contact:website"], hours: t.opening_hours };
-    }).filter((p) => p.lat != null);
-    if (items.length >= Math.min(count, 3) || r === radius * 8) return items;
-  }
-  return [];
+    }).filter((p) => p.lat != null && p.name);
 }
 
 // ------------------------------------------------------------ Gemini + Google Haritalar
@@ -168,14 +227,20 @@ export async function findPlaces({ query, near = "", count = 5, minRating = 0, g
   // koordinatı olmayanları adresten bul
   for (const p of places) {
     if (p.lat == null || p.lng == null) {
-      const g = await geocode(`${p.name}${p.address ? ", " + p.address : ""}`, { near: center }).catch(() => null);
+      const g = await geocode(`${p.name}${p.address ? ", " + p.address : ""}`, { near: center, quick: true }).catch(() => null);
       if (g) { p.lat = g.lat; p.lng = g.lng; }
     }
     if (p.lat != null) p.distance_km = +haversine(center, p).toFixed(2);
   }
   places = places.filter((p) => p.lat != null);
   if (minRating && source === "google") places = places.filter((p) => p.rating == null || p.rating >= minRating);
-  if (source === "osm") places.sort((a, b) => a.distance_km - b.distance_km);
+  const { nearest } = nearIntent(query);
+  if (source === "osm" || nearest) places.sort((a, b) => a.distance_km - b.distance_km);
+  // "en yakın" istendi ama gelenler uzak: OpenStreetMap daha yakınını biliyor olabilir
+  if (nearest && source === "google" && (!places.length || places[0].distance_km > 25)) {
+    const o = await osmPlaces(query, center, count).catch(() => []);
+    if (o.length && (!places.length || o[0].distance_km < places[0].distance_km / 2)) { places = o; source = "osm"; note = "Google sonuçları uzaktı; OpenStreetMap'teki en yakın yerler gösterildi."; }
+  }
   places = places.slice(0, count);
   return { center, places, source, note, model };
 }

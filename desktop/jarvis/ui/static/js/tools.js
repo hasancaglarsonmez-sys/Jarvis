@@ -412,20 +412,21 @@ export function buildTools() {
   };
   add("get_directions", "Yol tarifi ve mesafe/süre (Google Haritalar gibi): \"İstanbul'a kaç km\", \"Kadıköy'e nasıl giderim\", \"eve ne kadar sürer\", \"yürüyerek kaç dakika\". Konumu cihazdan kendisi alır (kullanıcıya konum SORMA). Araç/yürüyüş/bisiklet rotası, Türkçe adım adım tarif, kuş uçuşu mesafe döndürür; rotayı navigasyon ekranında gösterir. Toplu taşıma için Google/Apple Haritalar bağlantısı verir.",
     S({ destination: P("string", "Hedef: yer adı, adres, 'enlem,boylam', 'eve' ya da 'işe'"), origin: P("string", "Başlangıç (boşsa kullanıcının konumu)"),
-      mode: P("string", "driving (araç, varsayılan) | walking (yürüyüş) | cycling (bisiklet) | transit (toplu taşıma)"), show: P("boolean", "Rotayı ekranda göster (varsayılan true)") }, ["destination"]), async (a, ctx) => {
+      mode: P("string", "driving (araç, varsayılan) | walking (YALNIZCA kullanıcı yürüyerek derse) | cycling (bisiklet) | transit (toplu taşıma)"), show: P("boolean", "Rotayı ekranda göster (varsayılan true)") }, ["destination"]), async (a, ctx) => {
       const from = a.origin ? await place(a.origin, ctx) : await getLocation({ home: ctx.settings.homeLocation || "" });
       const to = await place(a.destination, ctx, from);
       const mode = normMode(a.mode), straight = haversine(from, to) * 1000;
       if (a.show !== false) ctx.emit({ type: "nav_show", to, from, mode });
       if (mode === "transit") return `${to.label}: kuş uçuşu ${fmtDist(straight)}. Toplu taşıma rotası (hat/saat) için Google Haritalar: ${externalLinks(from, to, "transit").google}`;
-      const [r, ...alts] = await getRoutes(from, to, mode, { signal: ctx.signal });
-      let txt = routeSummary(r, { toLabel: to.label, straight });
+      const routes = await getRoutes(from, to, mode, { signal: ctx.signal });
+      const [r, ...alts] = routes;
+      let txt = (routes.switchedFrom ? `Yürüyerek ${fmtDist(routes.walkDistance)}, çok uzak: araç rotası verildi.\n` : "") + routeSummary(r, { toLabel: to.label, straight });
       if (alts.length) txt += `\nAlternatif: ${alts.map((x) => `${fmtDist(x.distance)} / ${Math.round(x.duration / 60)} dk`).join("; ")}`;
       if (from.source === "ip") txt += "\n(Not: konum IP'den yaklaşık alındı; kesin değil.)";
       return txt + (a.show !== false ? "\nRota navigasyon ekranında gösterildi; kullanıcı BAŞLAT'a basabilir." : "");
     });
-  add("start_navigation", "Adım adım sesli NAVİGASYONU başlatır (\"beni Galata Kulesi'ne götür\", \"eve navigasyon başlat\", \"yürüyerek en yakın eczaneye götür\" → önce find_places, sonra enlem,boylamla bu araç). GPS ile canlı takip, sesli yönlendirme, rotadan çıkınca yeniden hesaplar.",
-    S({ destination: P("string", "Hedef: yer adı, adres, 'enlem,boylam', 'eve' ya da 'işe'"), mode: P("string", "driving | walking | cycling | transit") }, ["destination"]), async (a, ctx) => {
+  add("start_navigation", "Adım adım sesli NAVİGASYONU başlatır (\"beni Galata Kulesi'ne götür\", \"eve navigasyon başlat\", \"en yakın Burger King'e götür\"). \"En yakın …\" isteğinde destination'a isteği olduğu gibi yaz (ör. \"en yakın Burger King\"): araç kullanıcının çevresindeki EN YAKIN şubeyi seçer. GPS ile canlı takip, sesli yönlendirme, rotadan çıkınca yeniden hesaplar.",
+    S({ destination: P("string", "Hedef: yer adı, adres, 'en yakın …', 'enlem,boylam', 'eve' ya da 'işe'"), mode: P("string", "driving (varsayılan) | walking (YALNIZCA kullanıcı yürüyerek derse) | cycling | transit") }, ["destination"]), async (a, ctx) => {
       const from = await getLocation({ home: ctx.settings.homeLocation || "" }).catch(() => null);
       const to = await place(a.destination, ctx, from);
       const mode = normMode(a.mode);

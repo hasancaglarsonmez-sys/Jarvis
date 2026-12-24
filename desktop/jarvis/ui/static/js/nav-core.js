@@ -170,16 +170,29 @@ export function parseOsrm(j, mode) {
   return j.routes.map((r) => parseRoute(r, mode));
 }
 
-/** Rota hesapla (ağ). fetchFn testte değiştirilebilir. */
-export async function getRoutes(from, to, mode = "driving", { fetchFn = fetch, signal } = {}) {
+/** Yürüyüş rotası bundan uzunsa araç rotasına geçilir (851 km'ye "7 gün yürüyüş" gösterilmesin). */
+export const WALK_MAX = 25000;
+
+/**
+ * Rota hesapla (ağ). fetchFn testte değiştirilebilir.
+ * Yürüyüş rotası WALK_MAX'tan uzunsa araç rotası döner (routes.switchedFrom = "walking"); exact: kullanıcı
+ * yürüyüşü kendisi seçtiyse geçilmez.
+ */
+export async function getRoutes(from, to, mode = "driving", { fetchFn = fetch, signal, exact = false } = {}) {
   if (mode === "transit") throw new Error("Toplu taşıma rotası için Google/Apple Haritalar açılır.");
   let last;
   for (const u of routeUrls(from, to, mode)) {
+    let routes;
     try {
       const res = await fetchFn(u, { signal });
       if (!res.ok && res.status !== 400) throw new Error(`Rota sunucusu ${res.status}`);
-      return parseOsrm(await res.json(), mode);
-    } catch (e) { last = e; if (signal?.aborted) throw e; }
+      routes = parseOsrm(await res.json(), mode);
+    } catch (e) { last = e; if (signal?.aborted) throw e; continue; }
+    if (mode === "walking" && !exact && routes[0].distance > WALK_MAX) {
+      const car = await getRoutes(from, to, "driving", { fetchFn, signal }).catch(() => null);
+      if (car) { car.switchedFrom = "walking"; car.walkDistance = routes[0].distance; return car; }
+    }
+    return routes;
   }
   throw last || new Error("Rota hesaplanamadı.");
 }

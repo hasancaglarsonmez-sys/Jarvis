@@ -91,25 +91,85 @@ def parse_json_list(text: str) -> list[dict]:
     return [x for x in j if isinstance(x, dict)] if isinstance(j, list) else []
 
 
-def geocode(q: str, near: dict | None = None) -> dict | None:
-    ll = parse_latlng(q)
-    if ll:
-        return {**ll, "label": q}
+def _nominatim(q: str, limit: int = 1, near: dict | None = None, d: float = 0.6,
+               bounded: bool = False) -> list[dict]:
     wait = 1.1 - (time.time() - _last_geo[0])
     if wait > 0:
         time.sleep(wait)
     _last_geo[0] = time.time()
-    params = {"format": "jsonv2", "limit": "1", "accept-language": "tr", "q": q}
+    params = {"format": "jsonv2", "limit": str(limit), "accept-language": "tr", "q": q}
     if near:
-        d = 0.6
         params["viewbox"] = f"{near['lng'] - d},{near['lat'] + d},{near['lng'] + d},{near['lat'] - d}"
+        if bounded:
+            params["bounded"] = "1"
     r = httpx.get("https://nominatim.openstreetmap.org/search", params=params,
                   headers={"User-Agent": UA}, timeout=15)
     r.raise_for_status()
     j = r.json()
-    if not j:
-        return None
-    return {"lat": float(j[0]["lat"]), "lng": float(j[0]["lon"]), "label": j[0].get("display_name", q)}
+    return j if isinstance(j, list) else []
+
+
+# "en yakın Burger King", "yakındaki eczane" → yakınlık isteği; "Burger King'e" → "Burger King" (maps.js ile aynı)
+_NEAR = re.compile(r"(^|\s)(en\s+yakın(daki|ı)?|yakın(ım)?daki|yakınımda|yakında(ki)?|bana\s+yakın|"
+                   r"civar(ım)?daki|etraftaki|nearest|nearby|closest)(?=\s|$|[,.!?])", re.I)
+_STOP = re.compile(r"^(en|bir|bana|beni|bize|bul|göster|götür|açık|iyi|güzel|ucuz|uygun|popüler|meşhur|"
+                   r"ünlü|şube|şubesi|nerede|var|mı|mi|yer|yeri|yerler|nöbetçi|\d+|yıldızlı|puanlı|saat|"
+                   r"the|a)$")
+# yakında aynı adlı sokak/semt/köy çıksa da bunlar "yer adı": genel aramaya bırakılır
+_AREA = {"highway", "place", "boundary", "landuse", "natural", "waterway", "railway"}
+
+
+def _tr_lower(s: str) -> str:
+    return str(s or "").replace("İ", "i").replace("I", "ı").lower()
+
+
+def near_intent(q: str) -> tuple[bool, str]:
+    raw = str(q or "")
+    nearest = bool(_NEAR.search(raw))
+    clean = _NEAR.sub(" ", raw)
+    clean = re.sub(r"['’][a-zçğıöşü]{1,4}(?=\s|$|[,.!?])", "", clean, flags=re.I)
+    clean = re.sub(r"\s+", " ", clean).strip()
+    return nearest, clean or raw.strip()
+
+
+def place_name(q: str) -> str:
+    """Tür sözcükleri dışında bir ad var mı? "burger king" → ad; "5 yıldızlı restoran" → "" (yalnız tür)."""
+    words = [w for w in re.split(r"[\s,.;:!?]+", _tr_lower(near_intent(q)[1])) if w and not _STOP.match(w)]
+    named = any(not any(re.search(rx, w, re.I) for rx, _ in OSM_TAGS) for w in words)
+    return " ".join(words) if named and words else ""
+
+
+def _geo(r: dict) -> dict:
+    return {"lat": float(r["lat"]), "lng": float(r["lon"]), "label": r.get("display_name", "")}
+
+
+def geocode(q: str, near: dict | None = None, quick: bool = False) -> dict | None:
+    """Adres/yer adı → koordinat. near verilince Google Haritalar gibi: işletme/mekân adları (ör. "Burger
+    King") önce çevrede aranır ve EN YAKINI seçilir; şehir/semt/sokak adları genel aramayla bulunur.
+    "en yakın …" isteğinde OpenStreetMap'te tür/marka araması yapılır."""
+    ll = parse_latlng(q)
+    if ll:
+        return {**ll, "label": q}
+    if not near:
+        j = _nominatim(q)
+        return _geo(j[0]) if j else None
+    nearest, name = near_intent(q)
+    if nearest:
+        try:
+            p = (osm_places(name, near, 1) or [None])[0]
+        except httpx.HTTPError:
+            p = None
+        if p:
+            return {"lat": p["lat"], "lng": p["lng"],
+                    "label": ", ".join(x for x in (p.get("name"), p.get("address")) if x) or name}
+    for d in ((0.5,) if quick else (0.3, 1.5)):
+        found = [r for r in _nominatim(name, 10, near, d, bounded=True)
+                 if nearest or r.get("category") not in _AREA]
+        if found:
+            found.sort(key=lambda r: haversine(near, {"lat": float(r["lat"]), "lng": float(r["lon"])}))
+            return _geo(found[0])
+    j = _nominatim(name, 1, near)
+    return _geo(j[0]) if j else None
 
 
 def ip_location() -> dict | None:
@@ -124,34 +184,62 @@ def ip_location() -> dict | None:
     return None
 
 
+def _overpass(q: str) -> dict:
+    r = httpx.post("https://overpass-api.de/api/interpreter", data={"data": q},
+                   headers={"User-Agent": UA}, timeout=30)
+    r.raise_for_status()
+    return r.json()
+
+
+def _sort_near(items: list[dict], center: dict) -> list[dict]:
+    for p in items:
+        p["distance_km"] = round(haversine(center, p), 2)
+    return sorted(items, key=lambda p: p["distance_km"])
+
+
 def osm_places(query: str, center: dict, count: int, radius: int = 3000) -> list[dict]:
-    tag = next((t for rx, t in OSM_TAGS if re.search(rx, query, re.I)), None)
+    """Yakındaki yerler (OpenStreetMap). Ad/marka varsa ("Burger King") önce adla, yoksa türle ("eczane")
+    arar; en yakın önce."""
+    name = place_name(query)
+    if name:
+        rx = "[ -]?".join(re.escape(w).replace('"', '\\"') for w in name.split())
+        for rad in (5000, 25000, 80000):
+            around = f'around:{rad},{center["lat"]},{center["lng"]}'
+            items = _osm_items(_overpass(f'[out:json][timeout:25];(nwr({around})["name"~"{rx}",i];'
+                                         f'nwr({around})["brand"~"{rx}",i];);out center 60;'))
+            if items:
+                return _sort_near(items, center)
+    tag = next((t for rx_, t in OSM_TAGS if re.search(rx_, query, re.I)), None)
     if not tag:
-        g = geocode(query, near=center)
+        if name:
+            return []
+        g = geocode(query, near=center, quick=True)
         return [{"name": g["label"].split(",")[0], "address": g["label"], "lat": g["lat"],
                  "lng": g["lng"]}] if g else []
     items: list[dict] = []
     for rad in (radius, radius * 3, radius * 8):
         q = (f'[out:json][timeout:20];nwr(around:{rad},{center["lat"]},{center["lng"]}){tag}["name"];'
              f"out center 60;")
-        r = httpx.post("https://overpass-api.de/api/interpreter", data={"data": q},
-                       headers={"User-Agent": UA}, timeout=30)
-        r.raise_for_status()
-        items = []
-        for e in r.json().get("elements", []):
-            t = e.get("tags", {})
-            lat = e.get("lat", (e.get("center") or {}).get("lat"))
-            lng = e.get("lon", (e.get("center") or {}).get("lon"))
-            if lat is None:
-                continue
-            street = f'{t.get("addr:street", "")} {t.get("addr:housenumber", "")}'.strip()
-            addr = ", ".join(x for x in (street, t.get("addr:district") or t.get("addr:suburb"),
-                                         t.get("addr:city")) if x)
-            items.append({"name": t.get("name"), "address": addr, "lat": lat, "lng": lng,
-                          "cuisine": t.get("cuisine"), "phone": t.get("phone") or t.get("contact:phone"),
-                          "hours": t.get("opening_hours")})
+        items = _osm_items(_overpass(q))
         if len(items) >= min(count, 3):
             break
+    return _sort_near(items, center)
+
+
+def _osm_items(j: dict) -> list[dict]:
+    items = []
+    for e in j.get("elements", []):
+        t = e.get("tags", {})
+        lat = e.get("lat", (e.get("center") or {}).get("lat"))
+        lng = e.get("lon", (e.get("center") or {}).get("lon"))
+        if lat is None or not t.get("name"):
+            continue
+        street = f'{t.get("addr:street", "")} {t.get("addr:housenumber", "")}'.strip()
+        addr = ", ".join(x for x in (street, t.get("addr:district") or t.get("addr:suburb"),
+                                     t.get("addr:city")) if x)
+        items.append({"name": t.get("name"), "address": addr, "lat": lat, "lng": lng,
+                      "cuisine": t.get("cuisine"), "phone": t.get("phone") or t.get("contact:phone"),
+                      "hours": t.get("opening_hours")})
     return items
 
 
@@ -222,7 +310,7 @@ def search(query: str, center: dict, count: int = 5, min_rating: float = 0,
     for p in places:
         if p.get("lat") is None or p.get("lng") is None:
             try:
-                g = geocode(f'{p["name"]}, {p.get("address", "")}'.strip(", "), near=center)
+                g = geocode(f'{p["name"]}, {p.get("address", "")}'.strip(", "), near=center, quick=True)
             except Exception:
                 g = None
             if g:
@@ -232,8 +320,18 @@ def search(query: str, center: dict, count: int = 5, min_rating: float = 0,
     places = [p for p in places if p.get("lat") is not None]
     if min_rating and source == "google":
         places = [p for p in places if p.get("rating") is None or p["rating"] >= min_rating]
-    if source == "osm":
+    nearest = near_intent(query)[0]
+    if source == "osm" or nearest:
         places.sort(key=lambda p: p.get("distance_km", 1e9))
+    # "en yakın" istendi ama gelenler uzak: OpenStreetMap daha yakınını biliyor olabilir
+    if nearest and source == "google" and (not places or places[0]["distance_km"] > 25):
+        try:
+            o = osm_places(query, center, count)
+        except httpx.HTTPError:
+            o = []
+        if o and (not places or o[0]["distance_km"] < places[0]["distance_km"] / 2):
+            places, source = o, "osm"
+            note = "Google sonuçları uzaktı; OpenStreetMap'teki en yakın yerler gösterildi."
     return {"center": center, "places": places[:count], "source": source, "note": note}
 
 
@@ -493,7 +591,12 @@ def parse_osrm(j: dict, mode: str = "driving") -> list[dict]:
     return out
 
 
-def get_routes(a: dict, b: dict, mode: str = "driving") -> list[dict]:
+WALK_MAX = 25000   # yürüyüş rotası bundan uzunsa araç rotası verilir (nav-core.js ile aynı)
+
+
+def get_routes(a: dict, b: dict, mode: str = "driving", exact: bool = False) -> list[dict]:
+    """Rotalar (ilk en iyi). Yürüyüş rotası WALK_MAX'tan uzunsa araç rotası döner; ilk rotada
+    switched_from="walking" ve walk_distance olur. exact: kullanıcı yürüyüşü açıkça istedi."""
     if mode == "transit":
         raise RuntimeError("Toplu taşıma rotası için Google Haritalar bağlantısı kullanılır.")
     last: Exception | None = None
@@ -502,11 +605,20 @@ def get_routes(a: dict, b: dict, mode: str = "driving") -> list[dict]:
             r = httpx.get(u, headers={"User-Agent": UA}, timeout=20)
             if r.status_code >= 500:
                 raise RuntimeError(f"Rota sunucusu {r.status_code}")
-            return parse_osrm(r.json(), mode)
+            routes = parse_osrm(r.json(), mode)
         except (httpx.HTTPError, RuntimeError, ValueError) as e:
             last = e
             if isinstance(e, RuntimeError) and "bulunamadı" in str(e):
                 raise
+            continue
+        if mode == "walking" and not exact and routes[0]["distance"] > WALK_MAX:
+            try:
+                car = get_routes(a, b, "driving")
+                car[0]["switched_from"], car[0]["walk_distance"] = "walking", routes[0]["distance"]
+                return car
+            except RuntimeError:
+                pass
+        return routes
     raise RuntimeError(f"Rota hesaplanamadı: {last}")
 
 
@@ -574,8 +686,8 @@ async def _nav_show(ctx, **ev) -> None:
 
 @tool("""Yol tarifi ve mesafe/süre (Google Haritalar gibi): "İstanbul'a kaç km", "Kadıköy'e nasıl
 giderim", "eve ne kadar sürer", "yürüyerek kaç dakika". Konumu kendisi alır (kullanıcıya konum SORMA).
-destination: yer adı, adres, "enlem,boylam", "eve" ya da "işe". mode: driving (varsayılan) | walking |
-cycling | transit. Mesafe, süre, kuş uçuşu ve Türkçe adım adım tarif döndürür; rotayı navigasyon
+destination: yer adı, adres, "en yakın …", "enlem,boylam", "eve" ya da "işe". mode: driving (varsayılan) |
+walking (YALNIZCA kullanıcı yürüyerek derse) | cycling | transit. Mesafe, süre, kuş uçuşu ve Türkçe adım adım tarif döndürür; rotayı navigasyon
 penceresinde gösterir.""", category=CAT, thread="loop")
 async def get_directions(destination: str, origin: str = "", mode: str = "driving", show: bool = True,
                          ctx=None) -> ToolResult:
@@ -594,6 +706,9 @@ async def get_directions(destination: str, origin: str = "", mode: str = "drivin
         return ToolResult.error(f"Yol tarifi alınamadı: {e}")
     best, alts = routes[0], routes[1:]
     text = route_summary(best, to["label"], straight)
+    if best.get("switched_from"):
+        mode = "driving"
+        text = f"Yürüyerek {fmt_dist(best['walk_distance'])}, çok uzak: araç rotası verildi.\n" + text
     if alts:
         text += "\nAlternatif: " + "; ".join(f"{fmt_dist(r['distance'])} / {fmt_dur(r['duration'])}"
                                              for r in alts)
@@ -606,8 +721,10 @@ async def get_directions(destination: str, origin: str = "", mode: str = "drivin
 
 
 @tool("""Adım adım sesli NAVİGASYONU başlatır ("beni Galata Kulesi'ne götür", "eve navigasyon başlat",
-"yürüyerek en yakın eczaneye götür" → önce find_places, sonra enlem,boylamla bu araç). Telefondan
-istendiyse telefonda açılır (GPS ile canlı takip, sesli yönlendirme, rotadan çıkınca yeniden hesaplar).""",
+"en yakın Burger King'e götür"). "En yakın …" isteğinde destination'a isteği olduğu gibi yaz (ör. "en yakın
+Burger King"): araç kullanıcının çevresindeki EN YAKIN şubeyi seçer. mode: driving (varsayılan); walking
+YALNIZCA kullanıcı yürüyerek derse. Telefondan istendiyse telefonda açılır (GPS ile canlı takip, sesli
+yönlendirme, rotadan çıkınca yeniden hesaplar).""",
       category=CAT, thread="loop")
 async def start_navigation(destination: str, mode: str = "driving", ctx=None) -> ToolResult:
     mode = norm_mode(mode)

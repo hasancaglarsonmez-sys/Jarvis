@@ -154,10 +154,15 @@ export async function openNav(o = {}) {
       return;
     }
     try {
-      st.routes = o.routes && !st._usedGiven ? o.routes : await getRoutes(st.from, st.to, st.mode);
+      st.routes = o.routes && !st._usedGiven ? o.routes : await getRoutes(st.from, st.to, st.mode, { exact: st.userMode === "walking" });
       st._usedGiven = true;
       st.sel = 0;
       msg("");
+      if (st.routes.switchedFrom === "walking") {
+        st.mode = "driving";
+        root.querySelectorAll(".nav-mode").forEach((b) => b.classList.toggle("on", b.dataset.mode === st.mode));
+        msg(`Yürüyerek çok uzak (${fmtDist(st.routes.walkDistance)}); araç rotası gösteriliyor. Yine de yürümek için 🚶 YÜRÜYÜŞ'e basın.`);
+      }
     } catch (e) { msg(e.message, true); renderInfo(); return; }
     drawRoutes(); renderInfo();
     if (!keepView) map.fitBounds(st.routes[0].geom, { padding: [40, 40] });
@@ -252,7 +257,7 @@ export async function openNav(o = {}) {
   $("#nav-stop").onclick = () => { stopNav(); say("Navigasyon bitti."); };
   root.querySelectorAll(".nav-mode").forEach((b) => (b.onclick = async () => {
     if (st.nav || b.dataset.mode === st.mode) return;
-    st.mode = b.dataset.mode; await plan({ keepView: true });
+    st.mode = st.userMode = b.dataset.mode; await plan({ keepView: true });
   }));
 
   async function setDestination(q) {
