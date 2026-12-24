@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as _dt
 import platform
 
-from .persona import home_block, persona_block
+from .persona import home_block, persona_block, persona_reminder
 
 CORE = """## Görevin
 Kullanıcı hangi dilde yazarsa/konuşursa O DİLDE cevap ver (varsayılan: Türkçe).
@@ -205,4 +205,5 @@ def build_system_prompt(*, user_name: str = "", facts: list[str] | None = None,
         lines.extend(f"- {f}" for f in facts)
     if extra:
         lines.append("\n" + extra)
+    lines.append("\n" + persona_reminder(getattr(agent_cfg, "address", "efendim")))
     return "\n".join(l for l in lines if l is not None and l != "")

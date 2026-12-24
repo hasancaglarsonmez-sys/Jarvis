@@ -88,7 +88,14 @@ export class WebLive {
       this.cleanup();
     }
   }
-  async stop() { this.stopping = true; try { this.ws?.close(); } catch { /* */ } this.cleanup(); }
+  /** Yarım kalan söz/yanıtı sohbete yaz: Canlı Mod kapatılınca ya da uygulama arka plana atılınca kaybolmasın. */
+  flushPending() {
+    try {
+      if (this.userText.trim()) this.flushUser();
+      if (this.botText.trim()) this.flushBot(true);
+    } catch { /* */ }
+  }
+  async stop() { this.stopping = true; this.flushPending(); try { this.ws?.close(); } catch { /* */ } this.cleanup(); }
 
   async loop() {
     const models = [this.model, ...FALLBACK.filter((m) => m !== this.model)];
@@ -210,7 +217,11 @@ export class WebLive {
   watchAudio() {
     const kick = () => { if (this.ctx && this.ctx.state !== "running" && this.ctx.state !== "closed") this.ctx.resume().catch(() => {}); };
     this.ctx.onstatechange = () => { if (!this.stopping && this.state !== "off") setTimeout(kick, 300); };
-    this.onVisible = () => { if (document.visibilityState === "visible" && this.state !== "off") { kick(); setTimeout(() => this.checkAudio(), 800); } };
+    // iPhone uygulamayı kapatırken önce "hidden" olur: o an yarım kalan konuşmayı kaydet
+    this.onVisible = () => {
+      if (document.visibilityState === "hidden") { this.flushPending(); return; }
+      if (this.state !== "off") { kick(); setTimeout(() => this.checkAudio(), 800); }
+    };
     document.addEventListener("visibilitychange", this.onVisible);
     this.audioTimer = setInterval(() => this.checkAudio(), 1500);
   }

@@ -35,12 +35,18 @@ def test_prompt_is_jarvis_not_generic_assistant():
     cfg.agent.home.devices = "salon ışığı (Tuya)"
     p = prompts.build_system_prompt(agent_cfg=cfg.agent, facts=["Arduino Uno'su var"])
     assert p.startswith("## Kimliğin: J.A.R.V.I.S.")
-    assert 'kullanıcıya "patron" de' in p and "Mizah dozu: çok az" in p
+    assert 'kullanıcıya "patron" de (her yanıtta en az bir kez)' in p and "Mizah dozu: az" in p
+    assert '"Hemen, patron. Ses yüzde kırkta' in p and "{HITAP}" not in p
+    # kişilik hatırlatması istemin EN SONUNDA (uzun araç talimatlarından ve geçmişten sonra)
+    tail = p[p.rindex("## Son hatırlatma"):]
+    assert 'HER yanıtta en az bir kez "patron"' in tail and "## Kullanıcı hakkında" not in tail
     assert "Google tarafından eğitilmiş" in p   # yasak cümle olarak geçer
     assert "- Evde yaşayanlar: ben / eşim Ayşe / kedimiz Pamuk" in p
     assert p.index("## Ev bilgileri") < p.index("## Kullanıcı hakkında hatırladıkların")
     live = prompts.build_system_prompt(agent_cfg=cfg.agent, base=prompts.LIVE, source="voice")
     assert "## Kimliğin: J.A.R.V.I.S." in live and "CANLI MODDASIN" in live and "Pamuk" in live
+    assert live.rstrip().endswith("Önceki yanıtların bu üsluba uymadıysa bu yanıtta uy.")
+    assert "İyi dostum, toplantınıza" in persona.persona_block("iyi dostum")
     # eski tek satırlık genel tarif kalmadı
     assert "Zeki, hızlı, sakin ve hafif esprili bir İngiliz uşak" not in prompts.CORE
     assert persona.home_block({}) == ""
@@ -110,3 +116,32 @@ def test_profile_api_and_timed_history(core):
     hist = remote.get("/api/history?limit=10", headers=h).json()
     assert [x["text"] for x in hist] == ["alarm modülü kuralım", "Kurdum."]
     assert all(x["t"] > 1_600_000_000_000 for x in hist)
+
+
+def test_phone_conversations_sync_to_pc_memory(core):
+    """Telefonda (Canlı Mod / PC'siz) geçen konuşma PC'nin hafızasına yazılır; tekrar gönderilirse çoğalmaz."""
+    from jarvis.server.api import create_app
+    app = create_app(core)
+    local = TestClient(app, base_url="http://127.0.0.1:8765")
+    remote = TestClient(app, client=("192.168.1.50", 5000))
+    code = local.get("/api/pair/code").json()["code"]
+    h = {"Authorization": "Bearer " + remote.post("/api/pair", json={"code": code, "device_name": "iPhone"}).json()["token"]}
+    assert remote.post("/api/history", json={"items": []}).status_code == 401
+    core.memory.add_message("default", "user", "PC'de yazdığım söz")
+    import time as _t
+    t0 = int((_t.time() - 600) * 1000)   # telefonda 10 dk önce konuşulmuş
+    items = [{"role": "user", "text": "Canlı modda: kedimizin adı Pamuk", "t": t0},
+             {"role": "assistant", "text": "Not ettim, efendim.", "t": t0 + 1500},
+             {"role": "system", "text": "yok sayılır"}, {"role": "user", "text": "  "}]
+    assert remote.post("/api/history", headers=h, json={"items": items}).json()["added"] == 2
+    assert remote.post("/api/history", headers=h, json={"items": items}).json()["added"] == 0   # çoğalmaz
+    hist = remote.get("/api/history?limit=10", headers=h).json()
+    assert [x["text"] for x in hist] == ["Canlı modda: kedimizin adı Pamuk", "Not ettim, efendim.", "PC'de yazdığım söz"]
+    assert abs(hist[0]["t"] - t0) < 5
+    # PC'deki ajan da görür (zaman sırasıyla)
+    assert core.memory.history("default", 3)[0] == ("user", "Canlı modda: kedimizin adı Pamuk")
+    found = remote.get("/api/history/search", params={"q": "pamuk"}, headers=h).json()
+    assert found and found[0]["text"].startswith("Canlı modda")
+    r = remote.post("/api/memory", headers=h, json={"text": "Kedinin adı Pamuk"})
+    assert r.status_code == 200 and any(f["text"] == "Kedinin adı Pamuk" for f in remote.get("/api/memory", headers=h).json())
+    assert remote.post("/api/memory", headers=h, json={"text": " "}).status_code == 400

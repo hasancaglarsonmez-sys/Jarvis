@@ -1,7 +1,7 @@
 // Cihaz üzerinde (PC olmadan) çalışan araçlar.
 import { captureCamera, renderAd, normalizeScript } from "./adstudio.js";
 import * as circuit from "./circuit.js";
-import { fs, memory, saveSettings, profileOf } from "./store.js";
+import { fs, memory, outbox, histKey, saveSettings, profileOf } from "./store.js";
 import { HOME_FIELDS, HOME_KEYS, homeBlock, updateHome } from "./persona.js";
 import { simulate, formatSummary, pickSimFile, detectKind } from "./sim/index.js";
 import { findPlaces, placesText, geocode, getLocation, reverseGeocode, haversine } from "./maps.js";
@@ -153,12 +153,41 @@ export function buildTools() {
   add("run_javascript", "JavaScript kodunu cihazda güvenli bir sanal alanda çalıştırır (hesaplama, algoritma, veri dönüştürme, kod testi). console.log çıktısı ve son ifadenin değeri döner. DOM ve ağ erişimi yok.",
     S({ code: P("string", "Çalıştırılacak JavaScript kodu") }, ["code"]), (a) => runJavaScript(a.code));
 
+  // Hafıza telefon ile PC arasında ortak: PC bağlıysa bilgi ikisine de yazılır, arama ikisinde de yapılır.
+  const pcOn = (ctx) => (ctx?.pc?.connected ? ctx.pc : null);
   add("remember", "Kullanıcı hakkında kalıcı bir bilgiyi hafızaya kaydeder.", S({ fact: P("string", "Hatırlanacak bilgi (tek cümle)") }, ["fact"]),
-    (a) => `Kaydedildi (#${memory.add(a.fact)}).`);
-  add("recall", "Hafızada bilgi arar.", S({ query: P("string", "Konu") }), (a) => memory.search(a.query).map((f) => `#${f.id}: ${f.text}`).join("\n") || "Kayıtlı bilgi yok.");
-  add("conversation_search", "Eski konuşmalarda (sohbet geçmişi, Canlı Mod, kendini geliştirme ve web ajanı kayıtları) kelimeyle arar. Kullanıcı 'hatırlıyor musun', 'daha önce/geçen sefer', 'kurduğumuz X' dediğinde ya da geçmişte konuşulan bir şeyi bilmediğinde önce bunu kullan.",
+    async (a, ctx) => {
+      const fact = String(a.fact || "").trim();
+      if (!fact) return "HATA: boş bilgi";
+      const id = memory.add(fact), pc = pcOn(ctx);
+      let onPC = false;
+      if (pc) onPC = await pc.api("/api/memory", { method: "POST", body: { text: fact }, timeout: 6000 }).then(() => true, () => false);
+      if (!onPC) outbox.add({ role: "fact", text: fact, t: Date.now() });   // PC'ye bağlanınca gönderilir
+      return `Kaydedildi (#${id}).`;
+    });
+  add("recall", "Hafızada bilgi arar.", S({ query: P("string", "Konu") }), async (a, ctx) => {
+    const local = memory.search(a.query).map((f) => `#${f.id}: ${f.text}`);
+    const pc = pcOn(ctx);
+    if (pc) {
+      const words = String(a.query || "").toLocaleLowerCase("tr").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2);
+      const seen = new Set(memory.facts().map((f) => f.text));
+      const rows = await pc.api("/api/memory", { timeout: 6000 }).catch(() => []);
+      for (const f of rows || []) if (!seen.has(f.text) && (!words.length || words.some((w) => f.text.toLocaleLowerCase("tr").includes(w)))) local.push(`PC#${f.id}: ${f.text}`);
+    }
+    return local.slice(0, 25).join("\n") || "Kayıtlı bilgi yok.";
+  });
+  add("conversation_search", "Eski konuşmalarda (sohbet geçmişi, Canlı Mod, kendini geliştirme ve web ajanı kayıtları; PC bağlıysa PC'deki konuşmalar da) kelimeyle arar. Kullanıcı 'hatırlıyor musun', 'daha önce/geçen sefer', 'kurduğumuz X' dediğinde ya da geçmişte konuşulan bir şeyi bilmediğinde önce bunu kullan.",
     S({ query: P("string", "Aranacak kelimeler") }, ["query"]),
-    (a) => memory.searchHistory(a.query, 12).map((m) => `[${m.t ? new Date(m.t).toLocaleString("tr-TR") : "?"}] ${m.role === "user" ? "Kullanıcı" : "Jarvis"}: ${String(m.text).slice(0, 400)}`).join("\n") || "Eski konuşmalarda bununla ilgili bir şey bulamadım.");
+    async (a, ctx) => {
+      let rows = memory.searchHistory(a.query, 12);
+      const pc = pcOn(ctx);
+      if (pc) {
+        const far = await pc.api(`/api/history/search?q=${encodeURIComponent(a.query || "")}&limit=12`, { timeout: 6000 }).catch(() => []);
+        const keys = new Set(rows.map(histKey));
+        rows = rows.concat((far || []).filter((m) => !keys.has(histKey(m)))).slice(0, 20);
+      }
+      return rows.map((m) => `[${m.t ? new Date(m.t).toLocaleString("tr-TR") : "?"}] ${m.role === "user" ? "Kullanıcı" : "Jarvis"}: ${String(m.text).slice(0, 400)}`).join("\n") || "Eski konuşmalarda bununla ilgili bir şey bulamadım.";
+    });
   add("forget", "Hafızadan bir bilgiyi siler.", S({ id: P("integer", "Bilgi numarası") }, ["id"]), (a) => (memory.remove(a.id) ? "Silindi." : "Bulunamadı."));
 
   add("save_file", "Projeler klasörüne metin dosyası yazar (kod, not, rapor). Kullanıcı Projeler ekranından görüp indirebilir.",

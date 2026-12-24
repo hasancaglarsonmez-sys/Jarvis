@@ -256,8 +256,9 @@ class LiveSession:
 
     async def send_text(self, text: str):
         """Canlı oturuma yazılı mesaj (HUD'dan veya iPhone'dan)."""
-        if self._ws is not None:
+        if self._ws is not None and text.strip():
             await self._send({"realtimeInput": {"text": text}})
+            self.core.memory.add_message("default", "user", text.strip())   # yazılan da sohbete/hafızaya girer
             await self.core.bus.emit("user_message", text=text, source="live", session="live")
 
     async def camera_frame(self, jpeg: bytes, comment: bool = False) -> bool:
@@ -337,6 +338,14 @@ class LiveSession:
             log.warning("Canlı Mod hatası: %s", e)
             await core.bus.emit("error", message=f"Canlı Mod: {e}")
         finally:
+            # Kapatılırken yarım kalan söz ve yanıt da sohbete/hafızaya yazılsın (eskiden kayboluyordu)
+            try:
+                if self._user_text.strip():
+                    await self._flush_user()
+                if self._bot_text.strip():
+                    await self._flush_bot(interrupted=True)
+            except Exception as e:   # kayıt hatası kapanışı engellemesin
+                log.debug("Canlı Mod kapanış kaydı: %s", e)
             for t in self._tool_tasks.values():
                 t.cancel()
             self._tool_tasks.clear()
@@ -382,11 +391,12 @@ class LiveSession:
     def _system_prompt(self) -> str:
         core = self.core
         facts = [t for _, t in core.memory.facts(30)]
-        recent = core.memory.history("default", 14)
+        recent = core.memory.history("default", 30)
         extra = ""
         if recent:
-            extra = "## Son konuşma (normal moddan)\n" + "\n".join(
-                f"- {'Kullanıcı' if r == 'user' else 'Jarvis'}: {t[:260]}" for r, t in recent)
+            lines = [("Kullanıcı" if r == "user" else "Jarvis", " ".join(t.split())[:360]) for r, t in recent]
+            extra = ("## Son konuşma (yazılı sohbet ve önceki Canlı Mod oturumları; daha eskisi için "
+                     "conversation_search)\n" + "\n".join(f"- {who}: {t}" for who, t in lines))
         return prompts.build_system_prompt(
             user_name=core.cfg.agent.user_name, facts=facts, source="voice", extra=extra,
             workspace=str(core.cfg.workspace_dir), base=prompts.LIVE, agent_cfg=core.cfg.agent)

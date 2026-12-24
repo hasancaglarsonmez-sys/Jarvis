@@ -242,6 +242,28 @@ def create_app(core: "JarvisCore") -> FastAPI:
     async def history(session: str = "default", limit: int = 50):
         return core.memory.history_rows(session, max(1, min(400, limit)))
 
+    @app.post("/api/history", dependencies=[Depends(auth)])
+    async def history_append(body: dict[str, Any]):
+        """Telefonun kendi yaptığı konuşmalar (Canlı Mod, PC'siz sohbet) PC'nin hafızasına da yazılır.
+        body: {"items": [{"role", "text", "t" (ms)}]} ya da tek {"role", "text", "t"}."""
+        items = body.get("items") if isinstance(body.get("items"), list) else [body]
+        added = 0
+        for it in items[:200]:
+            role = it.get("role") if isinstance(it, dict) else None
+            text = str((it or {}).get("text") or "").strip()[:3000]
+            if role not in ("user", "assistant") or not text:
+                continue
+            t = (it.get("t") or 0) / 1000
+            t = t if 1_000_000_000 < t < time.time() + 300 else None
+            if core.memory.add_message_once("default", role, text, t):
+                added += 1
+        return {"ok": True, "added": added}
+
+    @app.get("/api/history/search", dependencies=[Depends(auth)])
+    async def history_search(q: str, limit: int = 12):
+        rows = core.memory.search_messages(q, max(1, min(30, limit)))
+        return [{"role": r, "text": t, "t": int(c * 1000)} for c, r, t in rows]
+
     @app.delete("/api/history", dependencies=[Depends(auth)])
     async def clear_history(session: str = "default"):
         core.memory.clear_history(session)
@@ -250,6 +272,13 @@ def create_app(core: "JarvisCore") -> FastAPI:
     @app.get("/api/memory", dependencies=[Depends(auth)])
     async def memory_list():
         return [{"id": i, "text": t} for i, t in core.memory.facts(200)]
+
+    @app.post("/api/memory", dependencies=[Depends(auth)])
+    async def memory_add(body: dict[str, Any]):
+        text = str(body.get("text") or "").strip()[:500]
+        if not text:
+            raise HTTPException(400, "boş bilgi")
+        return {"id": core.memory.add_fact(text)}
 
     @app.delete("/api/memory/{fid}", dependencies=[Depends(auth)])
     async def memory_delete(fid: int):

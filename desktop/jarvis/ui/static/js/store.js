@@ -137,10 +137,12 @@ export const memory = {
   },
   history() { try { return JSON.parse(localStorage.getItem("jarvis.history") || "[]"); } catch { return []; } },
   /** Sohbet geçmişine ekler. Eskiden yalnız son 40 mesaj tutuluyordu: uzun sohbetin başı kayboluyordu. */
-  push(role, text) {
+  push(role, text, { sync = true } = {}) {
     if (!text || !String(text).trim()) return;
     const h = memory.history();
-    h.push({ role, text: String(text).slice(0, 3000), t: Date.now() });
+    const item = { role, text: String(text).slice(0, 3000), t: Date.now() };
+    h.push(item);
+    if (sync) outbox.add(item);   // PC'ye bağlanınca onun hafızasına da yazılır
     for (let keep = HIST_KEEP; keep >= 50; keep = Math.floor(keep / 2)) {
       try { localStorage.setItem("jarvis.history", JSON.stringify(h.slice(-keep))); return; } catch { /* kota doldu: daha az tut */ }
     }
@@ -155,6 +157,43 @@ export const memory = {
   },
   clearHistory() { localStorage.removeItem("jarvis.history"); },
 };
+
+/** Bu cihazda geçen konuşmalar (Canlı Mod, PC'siz sohbet): PC bağlı değilken birikir, bağlanınca PC'nin
+ *  hafızasına gönderilir. Böylece PC'deki Jarvis de telefonda konuşulanları hatırlar. */
+const OUTBOX = "jarvis.outbox", OUTBOX_MAX = 400;
+export const outbox = {
+  /** İlk kez: bu cihazdaki eski konuşmalar da bir kez PC'ye gönderilecekler listesine girer. */
+  seed() {
+    if (localStorage.getItem(OUTBOX + ".seeded")) return;
+    try {
+      const old = memory.history().slice(-OUTBOX_MAX), facts = memory.facts().map((f) => ({ role: "fact", text: f.text, t: f.t || 0 }));
+      localStorage.setItem(OUTBOX, JSON.stringify([...facts, ...old, ...outbox.list()].slice(-OUTBOX_MAX * 2)));
+      localStorage.setItem(OUTBOX + ".seeded", "1");
+    } catch { /* kota */ }
+  },
+  list() { try { return JSON.parse(localStorage.getItem(OUTBOX) || "[]"); } catch { return []; } },
+  add(item) {
+    const o = outbox.list(); o.push(item);
+    try { localStorage.setItem(OUTBOX, JSON.stringify(o.slice(-OUTBOX_MAX))); } catch { /* kota */ }
+  },
+  /** Gönderilen ilk n kaydı siler (gönderim sırasında eklenenler kalır). */
+  drop(n) { try { localStorage.setItem(OUTBOX, JSON.stringify(outbox.list().slice(n))); } catch { /* kota */ } },
+  clear() { localStorage.removeItem(OUTBOX); },
+};
+
+/** Gönderilmeyi bekleyen kayıtları PC'ye yollar. api: (path, opts) => Promise (backend-pc api). */
+export async function flushOutbox(api, batch = 100) {
+  let sent = 0;
+  for (let guard = 0; guard < 10; guard++) {
+    const items = outbox.list().slice(0, batch);
+    if (!items.length) break;
+    const msgs = items.filter((i) => i.role !== "fact");
+    if (msgs.length) await api("/api/history", { method: "POST", body: { items: msgs }, timeout: 15000 });
+    for (const f of items.filter((i) => i.role === "fact")) await api("/api/memory", { method: "POST", body: { text: f.text }, timeout: 8000 });
+    outbox.drop(items.length); sent += items.length;
+  }
+  return sent;
+}
 
 // ------------------------------------------------------ sanal dosya sistemi
 let dbp = null;

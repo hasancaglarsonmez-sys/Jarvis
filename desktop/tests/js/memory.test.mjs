@@ -79,3 +79,57 @@ test("yeniden bağlanınca ekran silinmez: yalnızca eksik son mesajlar eklenir"
   // PC'nin eklediği "[Kendini geliştirme] " öneki eşleşmeyi bozmaz
   assert.equal(histKey({ role: "assistant", text: "[Kendini geliştirme] Kuruldu" }), histKey({ role: "assistant", text: "Kuruldu" }));
 });
+
+test("outbox: PC yokken biriken konuşmalar bağlanınca PC'ye gider, hata olursa kaybolmaz", async () => {
+  const { outbox, flushOutbox } = await import("../../jarvis/ui/static/js/store.js");
+  memory.clearHistory(); outbox.clear();
+  memory.push("user", "Canlı modda alarm modülü kurduk");
+  memory.push("assistant", "Kuruldu, efendim.");
+  memory.push("assistant", "yalnız bu cihazda", { sync: false });
+  outbox.add({ role: "fact", text: "Kedinin adı Pamuk", t: 1 });
+  assert.equal(outbox.list().length, 3);
+  // PC'ye ulaşılamıyor: kayıtlar silinmez
+  await assert.rejects(flushOutbox(async () => { throw new Error("ağ yok"); }));
+  assert.equal(outbox.list().length, 3);
+  const calls = [];
+  const sent = await flushOutbox(async (path, o) => { calls.push([path, o.body]); return { ok: true }; });
+  assert.equal(sent, 3);
+  assert.equal(outbox.list().length, 0);
+  assert.deepEqual(calls.map((c) => c[0]), ["/api/history", "/api/memory"]);
+  assert.deepEqual(calls[0][1].items.map((i) => i.text), ["Canlı modda alarm modülü kurduk", "Kuruldu, efendim."]);
+  assert.equal(calls[1][1].text, "Kedinin adı Pamuk");
+});
+
+test("outbox.seed: eski telefon konuşmaları bir kez gönderilecekler listesine girer", async () => {
+  const { outbox } = await import("../../jarvis/ui/static/js/store.js");
+  localStorage.removeItem("jarvis.outbox.seeded"); outbox.clear(); memory.clearHistory();
+  memory.push("user", "eski söz", { sync: false });
+  outbox.seed();
+  assert.deepEqual(outbox.list().map((i) => i.text).filter((t) => t === "eski söz"), ["eski söz"]);
+  outbox.clear(); outbox.seed();
+  assert.equal(outbox.list().length, 0, "ikinci kez eklenmemeli");
+});
+
+test("telefon araçları: hafıza ve konuşma araması PC'yi de kapsar", async () => {
+  const { outbox } = await import("../../jarvis/ui/static/js/store.js");
+  const { buildTools } = await import("../../jarvis/ui/static/js/tools.js");
+  const T = Object.fromEntries(buildTools().map((t) => [t.name, t]));
+  memory.clearHistory(); outbox.clear();
+  memory.push("user", "telefonda konuştuk: garaj sensörü", { sync: false });
+  const posted = [];
+  const pc = { connected: true, api: async (path, o = {}) => {
+    if (path === "/api/memory" && o.method === "POST") { posted.push(o.body.text); return { id: 9 }; }
+    if (path === "/api/memory") return [{ id: 3, text: "PC'de kayıtlı: garaj kapısı kodu yok" }];
+    if (path.startsWith("/api/history/search")) return [{ role: "assistant", text: "PC'de konuştuk: garaj alarmı kuruldu", t: 5 }];
+    throw new Error("beklenmeyen " + path);
+  } };
+  assert.match(await T.remember.run({ fact: "Garaj alarmı gece açık" }, { pc }), /Kaydedildi/);
+  assert.deepEqual(posted, ["Garaj alarmı gece açık"]);
+  assert.equal(outbox.list().length, 0, "PC'ye yazıldıysa bekleyen kalmaz");
+  assert.match(await T.recall.run({ query: "garaj" }, { pc }), /PC#3: PC'de kayıtlı/);
+  const found = await T.conversation_search.run({ query: "garaj" }, { pc });
+  assert.match(found, /telefonda konuştuk/); assert.match(found, /PC'de konuştuk: garaj alarmı/);
+  // PC yokken: yerelde kalır, PC'ye gönderilecekler listesine girer
+  await T.remember.run({ fact: "Sabah 7'de uyandır" }, { pc: null });
+  assert.deepEqual(outbox.list().map((i) => [i.role, i.text]), [["fact", "Sabah 7'de uyandır"]]);
+});

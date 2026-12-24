@@ -31,6 +31,7 @@ class Memory:
                 created REAL NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session, id);
+            CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(session, created);
         """)
         self._db.commit()
 
@@ -71,15 +72,26 @@ class Memory:
             return cur.rowcount > 0
 
     # --------------------------------------------------------------- messages
-    def add_message(self, session: str, role: str, content: str) -> int | None:
+    def add_message(self, session: str, role: str, content: str,
+                    created: float | None = None) -> int | None:
         if not content:
             return None
         with self._lock:
             cur = self._db.execute(
                 "INSERT INTO messages(session, role, content, created) VALUES (?, ?, ?, ?)",
-                (session, role, content, time.time()))
+                (session, role, content, created if created else time.time()))
             self._db.commit()
             return cur.lastrowid
+
+    def add_message_once(self, session: str, role: str, content: str,
+                         created: float | None = None, window: float = 120.0) -> int | None:
+        """Başka cihazdan gelen kayıt: aynı söz ±window saniye içinde zaten varsa tekrar yazmaz."""
+        when = created if created else time.time()
+        with self._lock:
+            row = self._db.execute(
+                "SELECT id FROM messages WHERE session = ? AND role = ? AND content = ? "
+                "AND ABS(created - ?) < ? LIMIT 1", (session, role, content, when, window)).fetchone()
+        return None if row else self.add_message(session, role, content, when)
 
     def search_messages(self, query: str, limit: int = 12, scan: int = 6000
                         ) -> list[tuple[float, str, str]]:
@@ -105,7 +117,7 @@ class Memory:
     def history(self, session: str, limit: int = 16) -> list[tuple[str, str]]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT role, content FROM messages WHERE session = ? ORDER BY id DESC LIMIT ?",
+                "SELECT role, content FROM messages WHERE session = ? ORDER BY created DESC, id DESC LIMIT ?",
                 (session, limit)).fetchall()
         return list(reversed(rows))
 
@@ -113,7 +125,7 @@ class Memory:
         """Arayüz için: [{"role", "text", "t" (ms)}], eskiden yeniye."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT role, content, created FROM messages WHERE session = ? ORDER BY id DESC LIMIT ?",
+                "SELECT role, content, created FROM messages WHERE session = ? ORDER BY created DESC, id DESC LIMIT ?",
                 (session, limit)).fetchall()
         return [{"role": r, "text": c, "t": int((t or 0) * 1000)} for r, c, t in reversed(rows)]
 

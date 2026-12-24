@@ -306,3 +306,60 @@ def test_live_frame_over_websocket(tmp_path, monkeypatch):
                     break
                 __import__("time").sleep(0.05)
     assert got == [(b"\xff\xd8", True)]
+
+
+async def test_live_is_linked_to_chat_and_memory(tmp_path, monkeypatch):
+    """Canlı Mod yazılı sohbetin devamıdır: önceki konuşma istemde, yazılan mesaj da sohbete kaydedilir."""
+    got, done = {}, asyncio.Event()
+
+    async def handler(ws):
+        got["setup"] = json.loads(await ws.recv())["setup"]
+        await ws.send(json.dumps({"setupComplete": {}}))
+        msg = await _recv_until(ws, lambda m: "text" in (m.get("realtimeInput") or {}), limit=200)
+        got["text"] = msg["realtimeInput"]["text"]
+        done.set()
+        await ws.wait_closed()
+
+    async with websockets.serve(handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        core, events = make_core(tmp_path, monkeypatch, port)
+        core.memory.add_message("default", "user", "Garaj kapısı için alarm modülü kuralım")
+        core.memory.add_message("default", "assistant", "Kurdum: kapı açılınca bildirim gelecek.")
+        await core.live.start()
+        for _ in range(100):
+            if core.live._ws is not None:
+                break
+            await asyncio.sleep(0.05)
+        await core.live.send_text("alarmı gece de açık bırak")
+        await asyncio.wait_for(done.wait(), 5)
+        await core.live.stop()
+
+    sys_text = got["setup"]["systemInstruction"]["parts"][0]["text"]
+    assert "alarm modülü" in sys_text and "Kurdum: kapı açılınca" in sys_text
+    assert got["text"] == "alarmı gece de açık bırak"
+    assert core.memory.history("default", 3)[-1] == ("user", "alarmı gece de açık bırak")
+
+
+async def test_live_stop_keeps_half_finished_turn(tmp_path, monkeypatch):
+    """Canlı Mod yanıt ortasında kapatılırsa söz ve yarım yanıt yine sohbete/hafızaya yazılır."""
+    sent = asyncio.Event()
+
+    async def handler(ws):
+        await ws.recv()
+        await ws.send(json.dumps({"setupComplete": {}}))
+        await ws.send(json.dumps({"serverContent": {"inputTranscription": {"text": "garaj alarmını kur"}}}))
+        await ws.send(json.dumps({"serverContent": {"outputTranscription": {"text": "Kuruyorum, efendim; sensör"}}}))
+        sent.set()
+        await ws.wait_closed()
+
+    async with websockets.serve(handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        core, events = make_core(tmp_path, monkeypatch, port)
+        await core.live.start()
+        await asyncio.wait_for(sent.wait(), 5)
+        await asyncio.sleep(0.3)
+        await core.live.stop()
+
+    hist = core.memory.history("default", 5)
+    assert ("user", "garaj alarmını kur") in hist
+    assert any(r == "assistant" and t.startswith("Kuruyorum, efendim; sensör") for r, t in hist)
