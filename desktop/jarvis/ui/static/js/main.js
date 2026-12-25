@@ -124,6 +124,14 @@ async function start() {
       st.live?.setCamComment(v);
     },
     liveCamOn: () => (st.mode === "host" ? !!st.hostCam?.cam.on : !!st.live?.camOn),
+    // Canlı Mod (cihazda) ses çıkışının frekans verisi: Jarvis OS'ta kürenin çevresindeki ses tayfı
+    liveSpectrum: () => {
+      const m = st.live?.active && st.live.outMeter;
+      if (!m) return null;
+      if (!st.specBuf || st.specBuf.length !== m.frequencyBinCount) st.specBuf = new Uint8Array(m.frequencyBinCount);
+      m.getByteFrequencyData(st.specBuf);
+      return st.specBuf;
+    },
     async toggleLive() {
       if (st.mode === "host") { st.pc.liveToggle(); return; }
       if (st.live?.active) { await st.live.stop(); return; }

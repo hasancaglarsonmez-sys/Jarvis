@@ -1,4 +1,5 @@
 import { animate } from "./perf.js";
+import { audio, out, sfx, play } from "./sfx.js";
 // Holografik HUD görselleri: çekirdek (reaktör), açılış sekansı, arka plan, arayüz sesleri.
 const NS = "http://www.w3.org/2000/svg";
 const C = 200;
@@ -122,7 +123,7 @@ export async function bootSequence(lines) {
   let skip = false;
   boot.onclick = () => (skip = true);
   const sleep = (ms) => new Promise((r) => setTimeout(r, skip ? 0 : ms));
-  blip(520, 0.05);
+  play("boot", { force: true });
   for (let i = 0; i < lines.length; i++) {
     const [text, ok] = typeof lines[i] === "string" ? [lines[i], false] : lines[i];
     const d = document.createElement("div");
@@ -130,9 +131,10 @@ export async function bootSequence(lines) {
     log.appendChild(d);
     bar.style.width = `${((i + 1) / lines.length) * 100}%`;
     core.setLevel(.6);
+    play("tick");
     await sleep(260 + Math.random() * 160);
   }
-  blip(880, 0.08); setTimeout(() => blip(1320, 0.1), 90);
+  play("ready", { force: true });
   await sleep(380);
   sessionStorage.setItem("jarvis.booted", "1");
   boot.classList.add("done");
@@ -166,23 +168,25 @@ export function backgroundFx(canvas) {
 }
 
 // ------------------------------------------------------------ arayüz sesleri
-let actx = null;
+// Ortak ses bağlamı ve ana ses seviyesi sfx.js'te; mikrofon açıkken (Canlı Mod/dinleme) susar.
 export let soundsOn = localStorage.getItem("jarvis.uiSounds") !== "0";
 export function setSounds(v) { soundsOn = v; localStorage.setItem("jarvis.uiSounds", v ? "1" : "0"); }
-export function blip(freq = 880, dur = 0.06, vol = 0.04, type = "sine") {
-  if (!soundsOn) return;
+export function blip(freq = 880, dur = 0.06, vol = 0.04, type = "sine", force = false) {
+  if (!soundsOn || (!force && (sfx.hot?.() || 0) >= 2)) return;
   try {
-    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const actx = audio(), dst = out();
+    if (!actx || !dst) return;
     const o = actx.createOscillator(), g = actx.createGain();
     o.type = type; o.frequency.value = freq;
     g.gain.setValueAtTime(vol, actx.currentTime);
     g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
-    o.connect(g).connect(actx.destination);
+    o.connect(g).connect(dst);
     o.start(); o.stop(actx.currentTime + dur + 0.02);
   } catch { /* ses yok */ }
 }
+/** Canlı Mod açılış/kapanış sesi: mikrofon açılırken de çalar (kısa, konuşmaya benzemez). */
 export function sweepSound(up = true) {
-  blip(up ? 440 : 990, .09, .035, "triangle");
-  setTimeout(() => blip(up ? 660 : 660, .09, .035, "triangle"), 80);
-  setTimeout(() => blip(up ? 990 : 440, .12, .035, "triangle"), 160);
+  blip(up ? 440 : 990, .09, .035, "triangle", true);
+  setTimeout(() => blip(up ? 660 : 660, .09, .035, "triangle", true), 80);
+  setTimeout(() => blip(up ? 990 : 440, .12, .035, "triangle", true), 160);
 }

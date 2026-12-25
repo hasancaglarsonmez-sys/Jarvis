@@ -453,8 +453,9 @@ export function buildTools() {
       position: P("string", "yerleşim tercihi", { enum: ["auto", "left", "right", "center", "full"] }),
       subtitle: P("string", "alt başlık"), note: P("string", "alt not"), lang: P("string", "kod dili"), unit: P("string", "birim"),
       id: P("string", "güncellemek/kapatmak için panel kimliği (boşsa başlıktan)"),
+      screen: P("string", "auto: varsayılan; second: 2. monitörde aç (açıksa); main: hep ana ekranda", { enum: ["auto", "main", "second"] }),
     }, ["kind", "title"]), (a, ctx) => {
-      const raw = { ...a, id: panelId(a.id || a.title) || "panel-" + Date.now().toString(36).slice(-4) };
+      const raw = { ...a, id: panelId(a.id || a.title) || "panel-" + Date.now().toString(36).slice(-4), screen: { main: 1, second: 2 }[a.screen] || 0 };
       const p = normalizePanel(raw);
       if (p.kind === "table" && !p.rows.length) return "HATA: table için rows gerekli ('a | b | c' satırları).";
       if (p.kind === "chart" && !p.series.length) return "HATA: chart için series gerekli: [{name, values: [sayılar]}].";
@@ -468,6 +469,34 @@ export function buildTools() {
       const id = !a.id || a.id === "all" ? "all" : panelId(a.id);
       ctx.emit({ type: "panel_close", id });
       return id === "all" ? "Tüm paneller kapatıldı." : `Panel kapatıldı: ${id}.`;
+    });
+
+  add("show_media", "Ekranda RESİM ya da VİDEO paneli açar (Jarvis OS'ta pencere; 2. monitör açıksa orada, telefonda kart). Görmek anlatmaktan iyiyse KENDİLİĞİNDEN kullan: bir nesneyi, cihazı, elektronik parçayı, hayvanı, bitkiyi, yeri, yapıyı, gök cismini, bilim olayını ya da projeyi anlatırken query ile resim aç (ör. \"Arduino Uno\", \"Galata Tower\", \"mitochondria\"); bir işin nasıl olduğu (süreç, deney, montaj, hareket) için media=\"video\". Elinde bağlantı varsa urls ver (resim, mp4/webm ya da YouTube). Arama Wikimedia Commons'ta (özgür lisanslı görseller) yapılır; özel adlar ve İngilizce terimler daha iyi sonuç verir. Sesli yanıtta görseli uzun uzun tarif etme; \"ekranda gösteriyorum\" de.",
+    S({ query: P("string", "aranacak şey: kısa, özel ad ya da İngilizce terim (ör. 'Raspberry Pi 5')"), media: P("string", "image (resim) ya da video", { enum: ["image", "video"] }),
+      urls: P("array", "doğrudan gösterilecek http(s) bağlantıları (en çok 12)", { items: { type: "string" } }), title: P("string", "panel başlığı (boşsa query)"),
+      note: P("string", "kısa açıklama"), screen: P("string", "auto: 2. monitör açıksa orada; main: ana ekran; second: 2. monitör", { enum: ["auto", "main", "second"] }), id: P("string", "panel kimliği") }),
+    (a, ctx) => {
+      const q = String(a.query || "").trim().slice(0, 120);
+      const urls = (Array.isArray(a.urls) ? a.urls : []).map((u) => String(u).trim()).filter((u) => /^https?:\/\/\S+$/.test(u)).slice(0, 12);
+      if (!q && !urls.length) return "HATA: query (aranacak şey) ya da http(s) urls gerekli.";
+      const raw = { kind: "media", media: a.media === "video" ? "video" : "image", title: String(a.title || q || "MEDYA").slice(0, 70), query: q, urls, note: a.note || "",
+        id: panelId(a.id || "medya-" + (q || a.title || "")) || "medya-" + Date.now().toString(36).slice(-4), screen: { main: 1, second: 2 }[a.screen] || 0 };
+      ctx.emit({ type: "panel_show", panel: raw });
+      return `Medya paneli açıldı: id=${raw.id} · ${raw.media === "video" ? "video" : "resim"} · ${urls.length ? urls.length + " bağlantı" : `"${q}" aranıyor (Wikimedia Commons)`}. Kullanıcıya kısaca "ekranda gösteriyorum" de; sonuç bulunamazsa panel bunu yazar.`;
+    });
+
+  const OS_ACTIONS = ["open_app", "close_window", "minimize_window", "focus_window", "maximize_window", "minimize_all", "arrange", "switch_desktop", "move_to_desktop", "notify", "fullscreen", "reset_layout", "second_screen"];
+  add("os_control", "Jarvis OS ekranını YÖNETİR: uygulama aç (open_app), pencere kapat/küçült/öne al/büyüt, hepsini küçült (minimize_all), pencereleri düzenle (arrange; mode: collage film gibi dağınık/üst üste, tile ızgara, focus odaktaki büyük, reset varsayılan), 2. monitör ekranını aç (second_screen), sanal masaüstü değiştir (switch_desktop n=1-4), pencereyi masaüstüne taşı (move_to_desktop), bildirim göster (notify: title, text), tam ekran, düzeni sıfırla. Örnek: \"haritayı aç\" → open_app target=harita; \"pencereleri diz\" → arrange; \"2. masaüstüne geç\" → switch_desktop n=2. Uygulamalar: sohbet, canlı mod, harita, navigasyon, 3d, kimya, fizik, simülatör, web ajanı, projeler, ekran, eşleştir, ayarlar.",
+    S({ action: P("string", "yapılacak iş", { enum: OS_ACTIONS }), target: P("string", "uygulama ya da pencere adı; boşsa odaktaki pencere"), n: P("integer", "masaüstü numarası (1-4)"),
+      mode: P("string", "arrange biçimi", { enum: ["collage", "tile", "focus", "reset"] }), title: P("string", "bildirim başlığı"), text: P("string", "bildirim metni") }, ["action"]),
+    (a, ctx) => {
+      if (!OS_ACTIONS.includes(a.action)) throw new Error("Bilinmeyen eylem: " + a.action);
+      const n = Math.round(+a.n || 0), target = String(a.target || "").trim().slice(0, 80);
+      if (["switch_desktop", "move_to_desktop"].includes(a.action) && !(n >= 1 && n <= 4)) throw new Error("n 1-4 arası masaüstü numarası olmalı.");
+      if (["open_app", "move_to_desktop"].includes(a.action) && !target) throw new Error(a.action + " için target (uygulama/pencere adı) gerekli.");
+      if (a.action === "notify" && !String(a.title || a.text || "").trim()) throw new Error("notify için title ya da text gerekli.");
+      ctx.emit({ type: "os_control", action: a.action, target, n, mode: ["collage", "tile", "focus", "reset"].includes(a.mode) ? a.mode : "collage", title: String(a.title || "").slice(0, 60), text: String(a.text || "").slice(0, 240) });
+      return { open_app: `Ekranda açıldı: ${target}.`, arrange: "Pencereler düzenlendi.", switch_desktop: `Masaüstü ${n} açıldı.`, move_to_desktop: `${target} → masaüstü ${n}.`, notify: "Bildirim gösterildi.", minimize_all: "Pencereler küçültüldü.", second_screen: "2. monitör ekranı açılıyor (resim, video ve kod panelleri orada açılır)." }[a.action] || "Tamam.";
     });
 
   // ------------------------------------------------------- kendini geliştirme (PC'siz)

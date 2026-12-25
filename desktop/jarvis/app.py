@@ -429,24 +429,68 @@ def main(argv: list[str] | None = None):
 
     def quit_():
         stop.set()
-        w = window_ref.get("w")
-        if w is not None:
-            try:
-                w.destroy()
-            except Exception:
-                pass
+        for key in ("w2", "w"):
+            w = window_ref.get(key)
+            if w is not None:
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
 
     core.bus.subscribe(lambda ev: show() if ev["type"] == "show_window" else None)
 
+    def open_screen2():
+        """2. monitör: ikinci pencere (resim/video/kod ekranı). İkinci ekran varsa orada tam ekran açılır;
+        tek ekranda normal pencere olur (2. monitöre sürüklenip F11). Açıksa öne getirilir."""
+        import webview  # type: ignore
+        w2 = window_ref.get("w2")
+        if w2 is not None:
+            try:
+                w2.show()
+                w2.restore()
+                return
+            except Exception:
+                window_ref.pop("w2", None)
+        try:
+            screens = list(webview.screens)
+        except Exception:
+            screens = []
+        other = screens[1] if len(screens) > 1 else None
+        title, page = "J.A.R.V.I.S. · Monitör 2", url + "/screen2.html"
+        opts = dict(width=1280, height=800, background_color="#0b2f86", text_select=True)
+        try:  # pywebview 5+: pencereyi seçilen ekranda aç
+            w2 = webview.create_window(title, page, screen=other, fullscreen=other is not None, **opts)
+        except TypeError:  # eski pywebview: ekran seçimi yok, konumla
+            pos = {"x": int(other.x), "y": int(other.y)} if other is not None and hasattr(other, "x") else {}
+            w2 = webview.create_window(title, page, **opts, **pos)
+        window_ref["w2"] = w2
+        try:
+            w2.events.closed += lambda: window_ref.pop("w2", None)
+        except Exception:  # pragma: no cover
+            pass
+
     def window_control(ev):
-        # Jarvis OS görev çubuğu: ⛶ gerçek tam ekran, büyüt/küçült
+        # Jarvis OS görev çubuğu: ⛶ gerçek tam ekran, büyüt/küçült; ⧉ 2. monitör penceresi
         if ev["type"] != "window_control":
+            return
+        action = ev.get("action")
+        try:
+            if action == "screen2":
+                open_screen2()
+                return
+            if action == "fullscreen2":
+                w2 = window_ref.get("w2")
+                if w2 is not None:
+                    w2.toggle_fullscreen()
+                return
+        except Exception as e:  # pragma: no cover
+            log.info("2. monitör penceresi açılamadı: %s", e)
             return
         w = window_ref.get("w")
         if w is None:
             return
         fn = {"fullscreen": "toggle_fullscreen", "maximize": "maximize", "minimize": "minimize",
-              "restore": "restore"}.get(ev.get("action"))
+              "restore": "restore"}.get(action)
         try:
             if fn:
                 getattr(w, fn)()
@@ -466,6 +510,13 @@ def main(argv: list[str] | None = None):
     use_window = cfg.server.open_window and not args.no_window
     if use_window:
         try:
+            if sys.platform == "win32":
+                # Jarvis OS açılış/arayüz sesleri ilk tıklamayı beklemeden çalabilsin (WebView2)
+                extra = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
+                if "autoplay-policy" not in extra:
+                    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = " ".join(
+                        x for x in (extra, "--disable-features=ElasticOverscroll",
+                                    "--autoplay-policy=no-user-gesture-required") if x)
             import webview  # type: ignore
             full = cfg.server.workshop or args.atolye
             opts = dict(width=1180, height=800, min_size=(760, 520), background_color="#05080f",

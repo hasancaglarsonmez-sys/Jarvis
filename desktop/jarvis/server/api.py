@@ -179,8 +179,8 @@ def create_app(core: "JarvisCore") -> FastAPI:
     @app.post("/api/app/window", dependencies=[Depends(local_only)])
     async def app_window(body: dict[str, Any] | None = None):
         action = str((body or {}).get("action", ""))
-        if action not in ("fullscreen", "maximize", "minimize", "restore"):
-            raise HTTPException(400, "action: fullscreen | maximize | minimize | restore")
+        if action not in ("fullscreen", "maximize", "minimize", "restore", "screen2", "fullscreen2"):
+            raise HTTPException(400, "action: fullscreen | maximize | minimize | restore | screen2 | fullscreen2")
         await core.bus.emit("window_control", action=action)
         return {"ok": True}
 

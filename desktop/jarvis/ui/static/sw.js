@@ -1,6 +1,6 @@
 // Jarvis PWA servis çalışanı: arayüz dosyalarını önbelleğe alır, internet yokken de açılır.
 // Ağ öncelikli: çevrimiçiyken her zaman en yeni sürüm gelir.
-const CACHE = "jarvis-ui-v18";
+const CACHE = "jarvis-ui-v20";
 const SHELL = [
   "./", "index.html", "manifest.webmanifest", "css/hud.css",
   "js/main.js", "js/ui.js", "js/hud.js", "js/store.js", "js/llm.js", "js/tools.js", "js/circuit.js", "js/zip.js",
@@ -8,7 +8,7 @@ const SHELL = [
   "js/maps.js", "js/nav.js", "js/nav-core.js", "css/nav.css", "js/upgrade-local.js", "js/webagent-ui.js", "js/webagent-local.js", "js/livecam.js", "css/webagent.css", "css/sim.css", "js/sim/index.js", "js/sim/panel.js", "js/sim/worker.js", "js/sim/arduino.js", "js/sim/runtime.js", "js/sim/state.js", "js/sim/pi.js",
   "js/vendor/leaflet/leaflet.js", "js/vendor/leaflet/leaflet.css",
   "css/model3d.css", "js/model3d/spec.js", "js/model3d/build.js", "js/model3d/templates.json", "js/model3d/viewer.js", "js/vendor/three/three.bundle.min.js",
-  "js/perf.js", "js/panels.js", "js/panel-spec.js", "css/panels.css", "js/persona.js", "js/transfer.js", "js/attach.js", "css/science.css", "js/science/chem.js", "js/science/molview.js", "js/science/physics.js", "js/science/physview.js",
+  "js/perf.js", "js/panels.js", "js/panel-spec.js", "js/os-layout.js", "js/sfx.js", "js/os-ambient.js", "js/os-holo.js", "js/os-code.js", "js/os-screen2.js", "screen2.html", "css/panels.css", "js/persona.js", "js/transfer.js", "js/attach.js", "css/science.css", "js/science/chem.js", "js/science/molview.js", "js/science/physics.js", "js/science/physview.js",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/icon.svg",
 ];
 

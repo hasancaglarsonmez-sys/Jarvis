@@ -8,7 +8,7 @@ import { normalizeSpec } from "./model3d/spec.js";
 
 export const KINDS = {
   text: "METİN", list: "LİSTE", table: "TABLO", chart: "GRAFİK", stats: "GÖSTERGE",
-  timeline: "ZAMAN ÇİZELGESİ", graph: "AKIŞ ŞEMASI", code: "KOD", blueprint: "ŞEMA", sphere: "KÜRE",
+  timeline: "ZAMAN ÇİZELGESİ", graph: "AKIŞ ŞEMASI", code: "KOD", blueprint: "ŞEMA", sphere: "KÜRE", media: "MEDYA",
 };
 export const SHAPES = ["auto", "model", "core", "drone", "rocket", "rover", "arm", "gear", "chip"];
 export const POSITIONS = ["auto", "left", "right", "center", "full"];
@@ -26,6 +26,8 @@ const ALIAS = {
   terminal: "code", kod: "code", script: "code",
   şema: "blueprint", sema: "blueprint", schematic: "blueprint", wireframe: "blueprint", model: "blueprint", çizim: "blueprint", teknik: "blueprint",
   globe: "sphere", küre: "sphere", kure: "sphere", orb: "sphere",
+  image: "media", images: "media", img: "media", resim: "media", görsel: "media", gorsel: "media", foto: "media", fotoğraf: "media", photo: "media",
+  galeri: "media", gallery: "media", video: "media", videos: "media", videolar: "media", youtube: "media", film: "media",
 };
 const STATUS = [
   ["done", /^(done|ok|tamam(landı)?|bitti|tamamlandı|yapıldı|hazır|evet|✓|✔|\[x\])$/i],
@@ -144,6 +146,7 @@ export function normalizePanel(raw0 = {}) {
     subtitle: one(raw.subtitle, 90),
     note: one(raw.note ?? raw.footer, 200),
     position: POSITIONS.includes(raw.position) ? raw.position : "auto",
+    screen: [1, 2].includes(+raw.screen) ? +raw.screen : 0,   // 0: otomatik (2. monitör açıksa medya oraya)
   };
   switch (kind) {
     case "text": {
@@ -254,8 +257,43 @@ export function normalizePanel(raw0 = {}) {
       p.text = one(raw.text, 200);
       break;
     }
+    case "media": {
+      const m = String(raw.media || "").toLowerCase();
+      p.media = m === "video" || m === "image" ? m : /video|youtube|film/.test(kindRaw) ? "video" : "image";
+      p.items = mediaItems(raw.items ?? raw.urls ?? raw.images ?? raw.videos ?? raw.url);
+      p.query = one(raw.query ?? raw.search ?? raw.q ?? "", 120);
+      p.text = one(raw.text ?? raw.caption ?? "", 300);
+      if (!p.query && !p.items.length) p.query = p.title === KINDS.media ? "" : p.title;
+      if (p.items.some((i) => i.type !== "image")) p.media = "video";
+      break;
+    }
   }
   return p;
+}
+
+/** YouTube bağlantısından (watch, youtu.be, shorts, embed, live) 11 karakterlik video kimliği. */
+export function youtubeId(u) {
+  const m = String(u || "").match(/(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/|v\/)|youtu\.be\/)([\w-]{11})/i);
+  return m ? m[1] : "";
+}
+const VIDEO_EXT = /\.(mp4|webm|ogv|ogg|mov|m4v)(\?|#|$)/i;
+
+/** Medya öğeleri: dize (adres) ya da {url, caption, thumb, credit, page, type}; yalnızca https/http, en çok 12. */
+export function mediaItems(v) {
+  const out = [];
+  for (const it of arr(v)) {
+    const o = typeof it === "string" ? { url: it } : it && typeof it === "object" ? it : null;
+    if (!o) continue;
+    const url = one(o.url ?? o.src ?? o.href ?? "", 600);
+    if (!/^https?:\/\//i.test(url)) continue;
+    const yt = youtubeId(url);
+    const type = yt ? "youtube" : o.type === "video" || VIDEO_EXT.test(url) ? "video" : "image";
+    const thumb = one(o.thumb ?? o.thumbnail ?? "", 600);
+    out.push({ type, url, id: yt || undefined, thumb: /^https?:\/\//i.test(thumb) ? thumb : yt ? `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` : "",
+      caption: one(o.caption ?? o.title ?? "", 120), credit: one(o.credit ?? "", 120), page: /^https?:\/\//i.test(String(o.page || "")) ? one(o.page, 600) : "" });
+    if (out.length >= 12) break;
+  }
+  return out;
 }
 
 /** Başlıktan uygun hazır şema biçimi. */
@@ -283,6 +321,7 @@ export function panelSize(p) {
     case "stats": { const n = p.items?.length || 3; return [clamp(8 + Math.min(n, 4) * 8, 22, 42), clamp(8 + Math.ceil(n / 4) * 11, 18, 50)]; }
     case "timeline": return [38, clamp(18 + (p.items?.length || 4) * 4.2, 26, 64)];
     case "list": return [28, clamp(14 + (p.items?.length || 4) * 4.6, 24, 64)];
+    case "media": return p.items?.length === 1 && p.media === "image" ? [28, 42] : [36, 50];
     default: return [clamp(20 + String((p.lines || []).join(" ")).length / 30, 26, 40), clamp(18 + (p.lines?.length || 1) * 4, 22, 46)];
   }
 }

@@ -403,6 +403,94 @@ R.sphere = (root, p) => {
 };
 
 /** Paneli bir kutuya çizer. Dönen: { destroy() }. */
+
+// ------------------------------------------------------------------ medya: resim / video
+const COMMONS = "https://commons.wikimedia.org/w/api.php";
+const untag = (h) => String(h || "").replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim();
+
+/** Anahtarsız özgür lisanslı medya araması (Wikimedia Commons, CORS: origin=*). */
+export async function searchMedia(query, media = "image", { limit = 8, fetchFn = (...a) => fetch(...a) } = {}) {
+  const ft = media === "video" ? "filetype:video" : "filetype:bitmap";
+  const u = `${COMMONS}?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=${limit}` +
+    `&gsrsearch=${encodeURIComponent(`${query} ${ft}`)}&prop=imageinfo&iiprop=url|mime|extmetadata&iiurlwidth=960` +
+    `&iiextmetadatafilter=ObjectName|Artist|LicenseShortName`;
+  const r = await fetchFn(u);
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const j = await r.json();
+  const pages = Object.values(j?.query?.pages || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
+  const out = [];
+  for (const pg of pages) {
+    const ii = pg.imageinfo?.[0];
+    if (!ii?.url) continue;
+    const md = ii.extmetadata || {}, vid = /^video\/|\/ogg$/.test(ii.mime || "");
+    if (media === "video" && !vid) continue;
+    const url = vid ? ii.url : ii.thumburl || ii.url;
+    if (!/^https:\/\//.test(url)) continue;
+    out.push({ type: vid ? "video" : "image", url, thumb: ii.thumburl || "", page: ii.descriptionurl || "",
+      caption: untag(md.ObjectName?.value || String(pg.title || "").replace(/^File:/, "").replace(/\.[a-z0-9]+$/i, "")).slice(0, 120),
+      credit: [untag(md.Artist?.value), untag(md.LicenseShortName?.value)].filter(Boolean).join(" · ").slice(0, 120) });
+  }
+  return out;
+}
+
+R.media = (root, p) => {
+  root.innerHTML = `<div class="md-stage"><div class="md-main"></div><i class="md-scan" aria-hidden="true"></i><i class="md-cross" aria-hidden="true"></i>
+    <div class="md-hud"><span class="md-q"></span><span class="md-n"></span></div></div><div class="md-strip"></div><div class="md-cap"></div>`;
+  const main = root.querySelector(".md-main"), strip = root.querySelector(".md-strip"), cap = root.querySelector(".md-cap"), nEl = root.querySelector(".md-n");
+  root.querySelector(".md-q").textContent = "◎ " + (p.query || p.title || "MEDYA").toLocaleUpperCase("tr");
+  let alive = true, cur = -1, timer = 0, items = [];
+  const wait = (t) => { main.innerHTML = `<div class="md-wait">${esc(t)}</div>`; };
+  const show = (i) => {
+    if (!items.length) return;
+    cur = (i + items.length) % items.length;
+    const m = items[cur];
+    main.innerHTML = "";
+    if (m.type === "youtube") {
+      const b = document.createElement("button");
+      b.className = "md-yt"; b.title = "Oynat";
+      b.innerHTML = `<img alt="" referrerpolicy="no-referrer" src="${esc(m.thumb)}"><b>▶</b>`;
+      b.onclick = () => { main.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${esc(m.id)}?autoplay=1&rel=0&playsinline=1" title="Video" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`; stopCycle(); };
+      main.appendChild(b);
+    } else if (m.type === "video") {
+      const v = document.createElement("video");
+      Object.assign(v, { src: m.url, controls: true, muted: true, loop: true, playsInline: true, preload: "metadata" });
+      if (m.thumb) v.poster = m.thumb;
+      v.onplay = () => stopCycle();
+      main.appendChild(v);
+    } else {
+      const im = new Image();
+      im.alt = m.caption || ""; im.decoding = "async"; im.referrerPolicy = "no-referrer"; im.src = m.url;
+      im.onerror = () => { if (items.length > 1) { items.splice(cur, 1); thumbs(); show(cur); } else wait("RESİM YÜKLENEMEDİ"); };
+      main.appendChild(im);
+    }
+    cap.innerHTML = `${esc(m.caption || p.text || "")}${m.credit ? `<i>${esc(m.credit)}</i>` : ""}${m.page ? ` <a href="${esc(m.page)}" target="_blank" rel="noopener">kaynak ↗</a>` : ""}`;
+    nEl.textContent = `${cur + 1}/${items.length}`;
+    strip.querySelectorAll(".md-th").forEach((b, k) => b.classList.toggle("on", k === cur));
+  };
+  const thumbs = () => {
+    strip.innerHTML = items.map((m, i) => `<button class="md-th" data-i="${i}" title="${esc(m.caption || "")}"><img alt="" loading="lazy" referrerpolicy="no-referrer" src="${esc(m.thumb || (m.type === "image" ? m.url : ""))}">${m.type !== "image" ? "<b>▶</b>" : ""}</button>`).join("");
+    strip.querySelectorAll(".md-th").forEach((b) => { b.onclick = () => { stopCycle(); show(+b.dataset.i); }; });
+    strip.classList.toggle("hidden", items.length < 2);
+  };
+  const stopCycle = () => { clearInterval(timer); timer = 0; };
+  const render = (list) => {
+    items = list.slice();
+    thumbs(); show(0);
+    // film havası: resimler kendiliğinden sırayla değişir (video oynayınca durur)
+    if (items.length > 1 && items.every((m) => m.type === "image")) timer = setInterval(() => alive && show(cur + 1), 6500);
+  };
+  if (p.items?.length) render(p.items);
+  else if (p.query) {
+    wait("ARANIYOR · " + p.query);
+    searchMedia(p.query, p.media).then((list) => {
+      if (!alive) return;
+      p.items = list;
+      if (list.length) render(list); else wait("SONUÇ YOK · " + p.query);
+    }).catch((e) => { if (alive) wait("MEDYA ALINAMADI · " + e.message); });
+  } else wait("MEDYA YOK");
+  return () => { alive = false; stopCycle(); main.querySelectorAll("video").forEach((v) => v.pause()); };
+};
+
 export function renderPanel(root, p, { compact = false } = {}) {
   root.innerHTML = "";
   root.classList.add("pn-root");
@@ -452,6 +540,9 @@ export class PanelHost {
     const e = prev || {};
     e.p = p; e.closed = false; e.restored = false;
     this.panels.delete(p.id); this.panels.set(p.id, e);   // en sona (en yeni)
+    // 2. monitör açıksa medya (ya da screen=2 istenen) paneller orada açılır
+    if (this.ws?.toScreen2?.(p)) { e.s2 = true; if (e.win) { this.ws.removeWindow("pn-" + p.id); e.win = false; } this.save(); return p; }
+    e.s2 = false;
     if (this.ws?.on) this.toWindow(e);
     else this.toCard(e);
     // çok panel: en eskiler kapanır
@@ -464,6 +555,7 @@ export class PanelHost {
   /** Jarvis'in kapattığı (ya da kullanıcının ✕'ladığı) panel; "all" hepsini kapatır. soft: kart sohbette kalır. */
   close(id, { soft = false } = {}) {
     const ids = !id || id === "all" ? [...this.panels.keys()] : [id];
+    this.ws?.s2Close?.(!id || id === "all" ? "all" : id);
     for (const i of ids) {
       const e = this.panels.get(i);
       if (!e) continue;
@@ -524,7 +616,7 @@ export class PanelHost {
 
   /** Jarvis OS açıldı: açık paneller pencere olur (son MAX_PANELS). */
   mount() {
-    for (const e of [...this.panels.values()].filter((x) => !x.closed).slice(-MAX_PANELS)) this.toWindow(e);
+    for (const e of [...this.panels.values()].filter((x) => !x.closed && !(x.s2 && this.ws?.s2Live?.())).slice(-MAX_PANELS)) this.toWindow(e);
   }
 
   /** Jarvis OS kapanıyor: pencere çizimleri durur (kartlar sohbette kalır). */
@@ -536,6 +628,8 @@ export class PanelHost {
   model(spec, { name = "", auto = true } = {}) {
     if (!spec?.parts?.length) return;
     this.lastModel = spec;
+    // Jarvis OS hologramı (ve 2. monitör) artık bu projeyi döndürür
+    if (this.ws) { this.ws.holoSpec = spec; this.ws.holoSpecV = (this.ws.holoSpecV || 0) + 1; this.ws.s2Send?.({ t: "holo", spec, v: this.ws.holoSpecV }); }
     if (auto && this.ws?.on) this.show({ id: "model-sema", kind: "blueprint", shape: "model", title: "ŞEMA · " + (name || spec.name || "MODEL"), note: "Jarvis 3D modelin parçalarını etiketledi", position: "left" });
   }
 

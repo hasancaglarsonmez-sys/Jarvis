@@ -20,8 +20,10 @@ CAT = "meta"
 KINDS = {
     "text": "METİN", "list": "LİSTE", "table": "TABLO", "chart": "GRAFİK", "stats": "GÖSTERGE",
     "timeline": "ZAMAN ÇİZELGESİ", "graph": "AKIŞ ŞEMASI", "code": "KOD", "blueprint": "ŞEMA",
-    "sphere": "KÜRE",
+    "sphere": "KÜRE", "media": "MEDYA",
 }
+SCREENS = {"main": 1, "second": 2, "1": 1, "2": 2, 1: 1, 2: 2}
+MEDIA_MAX = 12
 SHAPES = ["auto", "model", "core", "drone", "rocket", "rover", "arm", "gear", "chip"]
 POSITIONS = ["auto", "left", "right", "center", "full"]
 LIMITS = {"text": 2400, "code": 12000, "items": 40, "columns": 12, "rows": 80, "labels": 60,
@@ -133,6 +135,14 @@ def normalize(kind: str, title: str, **f) -> dict:
     for k in ("chart", "shape", "lang", "unit"):
         if f.get(k):
             p[k] = _s(f[k], 30)
+    if f.get("screen") in SCREENS:
+        p["screen"] = SCREENS[f["screen"]]
+    if kind == "media":
+        p["media"] = "video" if f.get("media") == "video" else "image"
+        if f.get("query"):
+            p["query"] = _s(f["query"], 120)
+        urls = [str(u).strip()[:600] for u in (f.get("urls") or []) if isinstance(u, str)]
+        p["urls"] = [u for u in urls if re.match(r"https?://[^\s]+$", u)][:MEDIA_MAX]
     return p
 
 
@@ -179,6 +189,7 @@ günceller (ör. adım durumu). Sesli yanıtta panelin içeriğini tekrar okuma;
           "shape": "blueprint şekli",
           "position": "yerleşim tercihi (auto: en az şey örtecek boş yer)",
           "id": "güncellemek ya da kapatmak için panel kimliği (boşsa başlıktan)",
+          "screen": "auto: varsayılan; second: 2. monitörde aç (açıksa); main: hep ana ekranda",
       })
 async def show_panel(kind: Literal["text", "list", "table", "chart", "stats", "timeline", "graph",
                                    "code", "blueprint", "sphere"],
@@ -191,11 +202,12 @@ async def show_panel(kind: Literal["text", "list", "table", "chart", "stats", "t
                                     "gear", "chip"] = "auto",
                      position: Literal["auto", "left", "right", "center", "full"] = "auto",
                      subtitle: str = "", note: str = "", lang: str = "", unit: str = "",
-                     id: str = "", ctx=None) -> ToolResult:
+                     id: str = "", screen: Literal["auto", "main", "second"] = "auto",
+                     ctx=None) -> ToolResult:
     p = normalize(kind, title, text=text, items=items, columns=columns, rows=rows, labels=labels,
                   series=series, edges=edges, chart=chart if kind == "chart" else "",
                   shape=shape if kind == "blueprint" else "", position=position, subtitle=subtitle,
-                  note=note, lang=lang, unit=unit, id=id)
+                  note=note, lang=lang, unit=unit, id=id, screen=screen)
     if kind == "table" and not p.get("rows"):
         return ToolResult.error("table için rows gerekli ('a | b | c' biçiminde satırlar).")
     if kind == "chart" and not (p.get("series") or p.get("values")):
@@ -210,6 +222,43 @@ async def show_panel(kind: Literal["text", "list", "table", "chart", "stats", "t
     return ToolResult(text=summary(p), data={"id": p["id"]})
 
 
+@tool("""Ekranda RESİM ya da VİDEO paneli açar (Jarvis OS'ta pencere; 2. monitör açıksa orada, telefonda
+kart). Görmek anlatmaktan iyiyse KENDİLİĞİNDEN kullan: bir nesneyi, cihazı, elektronik parçayı, hayvanı,
+bitkiyi, yeri, yapıyı, gök cismini, bilim olayını ya da projeyi anlatırken query ile resim aç (ör.
+"Arduino Uno", "Galata Tower", "mitochondria"); bir işin nasıl olduğu (süreç, deney, montaj, hareket) için
+media="video". Elinde bağlantı varsa urls ver (resim, mp4/webm ya da YouTube). Arama Wikimedia Commons'ta
+(özgür lisanslı görseller) yapılır; özel adlar ve İngilizce terimler daha iyi sonuç verir. Sesli yanıtta
+görseli uzun uzun tarif etme; "ekranda gösteriyorum" de.""", category=CAT, thread="loop",
+      params={
+          "query": "aranacak şey: kısa, özel ad ya da İngilizce terim (ör. 'Raspberry Pi 5')",
+          "media": "image (resim, varsayılan) ya da video",
+          "urls": "doğrudan gösterilecek http(s) bağlantıları (en çok 12): resim, mp4/webm ya da YouTube",
+          "title": "panel başlığı (boşsa query)",
+          "note": "kısa açıklama (görselin altında)",
+          "screen": "auto: 2. monitör açıksa orada; main: ana ekran; second: 2. monitör",
+          "id": "güncellemek için panel kimliği",
+      })
+async def show_media(query: str = "", media: Literal["image", "video"] = "image",
+                     urls: list[str] | None = None, title: str = "", note: str = "",
+                     screen: Literal["auto", "main", "second"] = "auto", id: str = "",
+                     ctx=None) -> ToolResult:
+    q = _s(query, 120).strip()
+    p = normalize("media", title or q or "MEDYA", note=note, id=id or ("medya-" + (q or title)),
+                  media=media, query=q, urls=urls or [], screen=screen)
+    if not q and not p["urls"]:
+        return ToolResult.error("query (aranacak şey) ya da http(s) urls gerekli.")
+    bus = getattr(ctx, "bus", None)
+    if bus is None:
+        return ToolResult.error("Ekran bağlı değil; görseli gösteremedim.")
+    prefer = "remote" if getattr(ctx, "source", "") == "ios" else "host"
+    await bus.emit("panel_show", panel=p, prefer=prefer)
+    what = "video" if p["media"] == "video" else "resim"
+    src = f"{len(p['urls'])} bağlantı" if p["urls"] else f"\"{q}\" aranıyor (Wikimedia Commons)"
+    return ToolResult(text=f"Medya paneli açıldı: id={p['id']} · {what} · {src}. Kullanıcıya kısaca "
+                           "\"ekranda gösteriyorum\" de; sonuç bulunamazsa panel bunu yazar.",
+                      data={"id": p["id"]})
+
+
 @tool("""Jarvis'in açtığı bir paneli kapatır (id), ya da id="all" ile hepsini. İş bittiğinde ya da
 kullanıcı "kapat", "temizle" dediğinde kullan.""", category=CAT, thread="loop")
 async def close_panel(id: str = "all", ctx=None) -> ToolResult:
@@ -219,3 +268,70 @@ async def close_panel(id: str = "all", ctx=None) -> ToolResult:
         return ToolResult.error("Ekran bağlı değil.")
     await bus.emit("panel_close", id=pid)
     return ToolResult(text="Tüm paneller kapatıldı." if pid == "all" else f"Panel kapatıldı: {pid}.")
+
+
+# ---------------------------------------------------------------- Jarvis OS kontrolü
+OS_ACTIONS = ["open_app", "close_window", "minimize_window", "focus_window", "maximize_window",
+              "minimize_all", "arrange", "switch_desktop", "move_to_desktop", "notify", "fullscreen",
+              "reset_layout", "second_screen"]
+ARRANGE_MODES = ("collage", "tile", "focus", "reset")
+_OS_DONE = {
+    "open_app": "Ekranda açıldı: {target}.", "close_window": "Kapatıldı: {target}.",
+    "minimize_window": "Küçültüldü: {target}.", "focus_window": "Öne alındı: {target}.",
+    "maximize_window": "Büyütüldü: {target}.", "minimize_all": "Pencereler küçültüldü (tekrar çağırınca geri gelir).",
+    "arrange": "Pencereler düzenlendi.", "switch_desktop": "Masaüstü {n} açıldı.",
+    "move_to_desktop": "{target} → masaüstü {n}.", "notify": "Bildirim gösterildi.",
+    "fullscreen": "Tam ekran değiştirildi.", "reset_layout": "Yerleşim sıfırlandı.",
+    "second_screen": "2. monitör ekranı açılıyor (resim, video ve kod panelleri orada açılır).",
+}
+
+
+@tool("""Jarvis OS ekranını YÖNETİR: uygulama aç, pencere kapat/küçült/öne al/büyüt, hepsini küçült,
+pencereleri düzenle, sanal masaüstü (1-4) değiştir, pencereyi başka masaüstüne taşı, bildirim göster.
+Örnekler: "haritayı aç" → open_app target="harita"; "pencereleri düzenle" → arrange (mode: collage =
+film gibi dağınık, üst üste; tile = ızgara; focus = odaktaki büyük; reset = varsayılan); "her şeyi
+küçült" → minimize_all; "2. monitörü aç / ikinci ekranı kullan" → second_screen; "2. masaüstüne
+geç" → switch_desktop n=2; "terminali 3. masaüstüne taşı" → move_to_desktop target="terminal" n=3;
+"sohbeti büyüt" → maximize_window target="sohbet"; durum/hatırlatma duyurusu → notify (title, text).
+Uygulamalar: sohbet, canlı mod, harita, navigasyon, 3d, kimya, fizik, simülatör, web ajanı, projeler,
+ekran, eşleştir, ayarlar. Pencereler: sohbet, terminal, sistem, telemetri, şema, sinir ağı, çekirdek,
+ekran, aktivite, işlemler, hızlı komut, oyun ya da açık panel/uygulama başlığı. Bilgisayardaki
+(Windows) programlar için bu aracı DEĞİL, PC kontrol araçlarını kullan.""",
+      category=CAT, thread="loop",
+      params={
+          "action": "yapılacak iş",
+          "target": "uygulama ya da pencere adı (başlık, kod ya da kısa ad); boşsa odaktaki pencere",
+          "n": "masaüstü numarası (1-4)",
+          "mode": "arrange biçimi",
+          "title": "bildirim başlığı",
+          "text": "bildirim metni",
+      })
+async def os_control(action: Literal["open_app", "close_window", "minimize_window", "focus_window",
+                                     "maximize_window", "minimize_all", "arrange", "switch_desktop",
+                                     "move_to_desktop", "notify", "fullscreen", "reset_layout",
+                                     "second_screen"],
+                     target: str = "", n: int = 0,
+                     mode: Literal["collage", "tile", "focus", "reset"] = "collage",
+                     title: str = "", text: str = "", ctx=None) -> ToolResult:
+    if action not in OS_ACTIONS:
+        return ToolResult.error("Bilinmeyen eylem: " + str(action))
+    try:
+        n = int(n or 0)
+    except (TypeError, ValueError):
+        n = 0
+    target = _s(target, 80)
+    if action in ("switch_desktop", "move_to_desktop") and not 1 <= n <= 4:
+        return ToolResult.error("n 1-4 arası masaüstü numarası olmalı.")
+    if action in ("open_app", "move_to_desktop") and not target:
+        return ToolResult.error(f"{action} için target (uygulama/pencere adı) gerekli.")
+    if action == "notify" and not (str(title).strip() or str(text).strip()):
+        return ToolResult.error("notify için title ya da text gerekli.")
+    bus = getattr(ctx, "bus", None)
+    if bus is None:
+        return ToolResult.error("Ekran bağlı değil.")
+    prefer = "remote" if getattr(ctx, "source", "") == "ios" else "host"
+    await bus.emit("os_control", action=action, target=target, n=n,
+                   mode=mode if mode in ARRANGE_MODES else "collage",
+                   title=_s(title, 60), text=_s(text, 240), prefer=prefer)
+    return ToolResult(text=_OS_DONE[action].format(target=target or "odaktaki pencere", n=n),
+                      data={"action": action})

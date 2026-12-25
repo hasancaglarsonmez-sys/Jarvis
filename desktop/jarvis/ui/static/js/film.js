@@ -266,7 +266,7 @@ export function blueprint(canvas) {
 
 // --------------------------------------------------------- komut bandı
 /** Kullanıcının söylediğini büyük harflerle, daktilo gibi yazar; Jarvis'in adımlarını altına ekler. */
-export function dictation(el) {
+export function dictation(el, { onType } = {}) {
   let typing = Promise.resolve(), hideT = 0;
   const show = () => { el.classList.add("on"); clearTimeout(hideT); hideT = setTimeout(() => el.classList.remove("on"), 16000); };
   const add = (text, cls) => {
@@ -281,6 +281,7 @@ export function dictation(el) {
       const step = () => {
         i = Math.min(full.length, i + Math.max(1, Math.round(full.length / 45)));
         d.textContent = full.slice(0, i);
+        if (i % 2) onType?.();   // yazarken tık sesi (sfx kendisi seyreltir)
         if (i < full.length) setTimeout(step, 22); else ok();
       };
       step();

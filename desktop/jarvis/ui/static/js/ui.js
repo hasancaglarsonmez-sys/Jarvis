@@ -1,6 +1,7 @@
 // Arayüz katmanı: sohbet, plan, reaktör, onay, ekran, ayarlar, eşleştirme, projeler.
 // main.js'ten gelen `app` nesnesi eylemleri sağlar; burada yalnızca DOM işleri vardır.
 import { buildCore, blip, sweepSound, soundsOn, setSounds } from "./hud.js";
+import { sfx, play } from "./sfx.js";
 import { DEFAULT_PROVIDERS, fs, memory, histKey, historyPlan } from "./store.js";
 import { GeminiProvider, OpenAIProvider } from "./llm.js";
 import { makeZip } from "./zip.js";
@@ -111,7 +112,7 @@ export function initUI(app) {
   const reactor = buildCore($("#core"));
   const sphere = spectralSphere($("#sphere"), { compact: matchMedia("(max-width: 760px)").matches });
   const bp = blueprint($("#bp"));
-  const band = dictation($("#dictation"));
+  const band = dictation($("#dictation"), { onType: () => play("type") });
   const core = {
     setLevel(v) { reactor.setLevel(v); sphere.setLevel(v); },
     setMode(m) { reactor.setMode(m); sphere.setMode(m); bp.setMode(m); },
@@ -120,6 +121,8 @@ export function initUI(app) {
   function showBlueprint(spec) { bp.show(spec); $("#bp-title").textContent = spec?.title ? String(spec.title).toUpperCase().slice(0, 22) : "JRV-07"; }
   const S = { status: "idle", voice: "idle", live: null, conn: "connecting", current: null, step: -1, attachments: [],
     confirm: null, livePartial: { user: null, assistant: null }, screenOn: false, plan: null, lastFrame: 0 };
+  // arayüz sesleri: mikrofon açıkken (Canlı Mod / dinleme) sus, Jarvis konuşurken yalnızca kısa ve kısık
+  sfx.hot = () => (S.live?.active || ["listening", "transcribing"].includes(S.voice) ? 2 : S.voice === "speaking" ? 1 : 0);
 
   // ---------------------------------------------------------- reaktör
   function refreshCore() {
@@ -283,6 +286,17 @@ export function initUI(app) {
   }
 
   // İsteği kim yaptıysa onun cihazı çeker: telefondan yazıldıysa telefon, PC'den/sesle ise PC penceresi
+  /** os_control: Jarvis kendi masaüstünü yönetir (uygulama aç, pencere düzenle, masaüstü değiştir, bildirim). */
+  function osControl(ev) {
+    if (!ws) return;
+    try {
+      const r = ws.control(ev);
+      ws.log("sys", "OS · " + (ev.action || "") + " · " + r);
+    } catch (e) {
+      if (!ws.on && ev.action === "notify") sys("✦ " + [ev.title, ev.text].filter(Boolean).join(": "));
+      else sys("◇ Jarvis OS: " + e.message);
+    }
+  }
   function mediaMine(ev) {
     return ev.prefer === "remote" ? app.isRemote() && app.sentRecently() : !app.isRemote();
   }
@@ -342,9 +356,16 @@ export function initUI(app) {
       { id: "settings", title: "AYARLAR", icon: "⚙", open: () => openSettings() },
     ]);
     ws.onCommand = (text) => app.send(text);
+    ws.audioTap = () => app.liveSpectrum?.() || null;
     ws.onDemo = () => panels.demo();
-    // PC penceresinde (pywebview) ⛶ gerçek tam ekran yapar; tarayıcıda sayfa tam ekranı
-    if (window.pywebview && app.mode === "host") ws.nativeFull = () => app.api("/api/app/window", { method: "POST", body: { action: "fullscreen" } }).catch(() => {});
+    // PC penceresinde (pywebview) ⛶ gerçek tam ekran yapar, 2. monitörde ikinci pencere açar; tarayıcıda sayfa
+    // tam ekranı ve açılır pencere. pywebview nesnesi sayfadan biraz sonra gelebilir: her çağrıda yeniden bakılır.
+    const winCmd = (action) => !!window.pywebview && app.mode === "host" && (app.api("/api/app/window", { method: "POST", body: { action } }).catch(() => {}), true);
+    ws.nativeFull = () => winCmd("fullscreen");
+    ws.nativeScreen2 = () => winCmd("screen2");
+    ws.onPanelClose = (id) => panels.close(id);
+    // F11: tam ekran (PC uygulamasında pencere, tarayıcıda sayfa) — Jarvis OS açık olsun olmasın
+    addEventListener("keydown", (e) => { if (e.key === "F11" && !e.repeat) { e.preventDefault(); ws.fullscreen(); } });
     ws.on_("enter", () => panels.mount()).on_("exit", () => panels.unmount());
     if (Workshop.wanted() && Workshop.fits()) setTimeout(() => { ws.enter(); wsBtn?.classList.add("on"); }, 60);
   }
@@ -430,6 +451,10 @@ export function initUI(app) {
     c.textContent = label || { online: "ÇEVRİMİÇİ", offline: "ÇEVRİMDIŞI", connecting: "BAĞLANIYOR" }[state] || state;
     c.className = "chip click " + (state === "online" ? "ok" : state === "offline" ? "bad" : "warn");
     refreshCore();
+    if (S.connShown !== state && (state === "online" || state === "offline")) {
+      if (S.connShown) ws?.notify({ title: state === "online" ? "BAĞLANTI KURULDU" : "BAĞLANTI KOPTU", text: c.textContent, kind: state === "online" ? "ok" : "error" });
+      S.connShown = state;
+    }
   }
   $("#conn").onclick = () => openPair();
 
@@ -443,7 +468,10 @@ export function initUI(app) {
         sys(`🧪 ${ev.manifest?.title || ev.slug}: testler çalışıyor…`);
         ext?.runTests(ev).then((r) => { app.upgradeResult(ev.id, r); const ok = r.filter((x) => x.ok).length; sys(`🧪 ${ok}/${r.length} test geçti`); });
         break;
-      case "upgrade_progress": upgradeProgress(ev); break;
+      case "upgrade_progress":
+        upgradeProgress(ev);
+        if (ev.status === "installed" || ev.status === "failed") ws?.notify({ title: ev.status === "installed" ? "YENİ ÖZELLİK KURULDU" : "GELİŞTİRME BAŞARISIZ", text: ev.slug || "", kind: ev.status === "installed" ? "ok" : "error" });
+        break;
       case "upgrade_preview": {
         // "Kurayım mı?" sorusundan önce yeni özelliği canlı göster
         const card = document.createElement("div");
@@ -539,11 +567,12 @@ export function initUI(app) {
       case "web_agent_state": case "web_agent_step": case "web_agent_frame": web.handle(ev); break;
       case "confirm_request": showConfirm(ev); break;
       case "confirm_timeout": if (S.confirm?.id === ev.id) hideConfirm(); break;
-      case "error": addMsg("error", "⚠ " + ev.message); blip(200, .15, .04, "square"); break;
+      case "error": addMsg("error", "⚠ " + ev.message); blip(200, .15, .04, "square"); ws?.notify({ title: "HATA", text: ev.message, kind: "error", quiet: true }); break;
       case "reminder":
         addMsg("assistant", "⏰ **Hatırlatma:** " + ev.text);
         blip(880, .2, .06); setTimeout(() => blip(1100, .25, .06), 260);
         app.say?.("Hatırlatma: " + ev.text);
+        ws?.notify({ title: "HATIRLATMA", text: ev.text, kind: "remind", quiet: true, ttl: 15000 });
         if (window.Notification && Notification.permission === "granted") new Notification("Jarvis", { body: ev.text });
         break;
       case "artifact":
@@ -620,7 +649,8 @@ export function initUI(app) {
         panels.model(ev.spec, { name: ev.name });
         break;
       case "files_changed": if (!$("#projects").classList.contains("hidden")) openProjects(); break;
-      case "panel_show": if (mediaMine(ev)) panels.show(ev.panel || ev); break;
+      case "panel_show": if (mediaMine(ev)) { panels.show(ev.panel || ev); if (!ws?.on) play("build"); } break;
+      case "os_control": if (mediaMine(ev)) osControl(ev); break;
       case "panel_close": panels.close(ev.id || "all"); break;
       case "profile_changed":
         if (app.mode === "host" && hostSettings && ev.profile) { Object.assign(hostSettings.agent, { address: ev.profile.address, wit: ev.profile.wit, persona_note: ev.profile.persona_note, home: ev.profile.home }); }
@@ -630,6 +660,7 @@ export function initUI(app) {
       case "live_state": {
         const was = S.live?.active;
         S.live = { ...ev, where: ev.where || "pc" };
+        if (!was !== !ev.active) ws?.notify({ title: ev.active ? "CANLI MOD AÇIK" : "CANLI MOD KAPANDI", text: ev.active ? "Sizi dinliyorum; arayüz sesleri bu sırada susar." : "", kind: "live", quiet: true, ttl: 3500 });
         if (!was && ev.active) { sweepSound(true); sys("◉ Canlı Mod açıldı — konuşabilirsiniz" + (ev.where === "device" ? "" : "; ekranınızı canlı görüyorum")); }
         if (was && !ev.active) { sweepSound(false); sys("○ Canlı Mod kapandı"); S.livePartial = { user: null, assistant: null }; S.liveHear = false; }
         if (ev.note) sub(ev.note);
@@ -1205,6 +1236,7 @@ export function initUI(app) {
       ${fld("Adım onayı", chk("agent.step_confirm", s.agent.step_confirm), "PC'de her eylemden önce sorar (adım adım kontrol).")}
       ${fld("Maks. adım", txt("agent.max_steps", s.agent.max_steps, "number"))}
       ${fld("Arayüz sesleri", `<input type="checkbox" id="ui-sounds" ${soundsOn ? "checked" : ""}>`)}
+      ${fld("Arayüz ses seviyesi", `<input type="range" id="ui-vol" min="0" max="1" step="0.05" value="${sfx.vol}" style="width:140px">`)}
       ${fld("Akıcılık", `<select id="ui-perf">${[["auto", "Otomatik (cihaza göre ayarlanır)"], ["high", "Yüksek kalite"], ["mid", "Dengeli"], ["low", "Pil tasarrufu / eski cihaz"]].map(([v, t]) => `<option value="${v}" ${perfMode() === v ? "selected" : ""}>${t}</option>`).join("")}</select>`)}
       ${fld("Görünüm", `<select id="ui-theme"><option value="film" ${filmTheme() ? "selected" : ""}>Atölye (film ekranları)</option><option value="classic" ${filmTheme() ? "" : "selected"}>Klasik HUD</option></select>`)}
       ${mapTilesField()}
@@ -1321,6 +1353,7 @@ export function initUI(app) {
     const b2 = b; b2.innerHTML = html;
     bindTransfer(b);
     $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
+    $("#ui-vol").oninput = (e) => { sfx.vol = +e.target.value; play("notify", { force: true }); };
     $("#ui-theme").onchange = (e) => setFilmTheme(e.target.value === "film");
     $("#ui-perf") && ($("#ui-perf").onchange = (e) => setPerfMode(e.target.value));
     bindMapTiles();
@@ -1405,6 +1438,7 @@ export function initUI(app) {
       ${fld("İş konumu", txt("workLocation", s.workLocation || "", "text", "ör. Maslak, İstanbul"), "\"İşe yol tarifi\" için.")}
       ${fld("Çalışma şekli", sel("mode", s.mode, [["auto", "Otomatik (PC varsa PC, yoksa bu cihaz)"], ["pc", "Her zaman PC"], ["local", "Her zaman bu cihaz"]]))}
       ${fld("Arayüz sesleri", `<input type="checkbox" id="ui-sounds" ${soundsOn ? "checked" : ""}>`)}
+      ${fld("Arayüz ses seviyesi", `<input type="range" id="ui-vol" min="0" max="1" step="0.05" value="${sfx.vol}" style="width:140px">`)}
       ${fld("Akıcılık", `<select id="ui-perf">${[["auto", "Otomatik (cihaza göre ayarlanır)"], ["high", "Yüksek kalite"], ["mid", "Dengeli"], ["low", "Pil tasarrufu / eski cihaz"]].map(([v, t]) => `<option value="${v}" ${perfMode() === v ? "selected" : ""}>${t}</option>`).join("")}</select>`)}
       ${fld("Görünüm", `<select id="ui-theme"><option value="film" ${filmTheme() ? "selected" : ""}>Atölye (film ekranları)</option><option value="classic" ${filmTheme() ? "" : "selected"}>Klasik HUD</option></select>`)}
       ${mapTilesField()}
@@ -1463,6 +1497,7 @@ export function initUI(app) {
     </fieldset><p class="muted" style="text-align:center">J.A.R.V.I.S. web uygulaması · ${location.protocol === "https:" ? "güvenli bağlantı" : "http"}</p>`;
     b.innerHTML = html;
     $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
+    $("#ui-vol").oninput = (e) => { sfx.vol = +e.target.value; play("notify", { force: true }); };
     $("#ui-theme").onchange = (e) => setFilmTheme(e.target.value === "film");
     $("#ui-perf") && ($("#ui-perf").onchange = (e) => setPerfMode(e.target.value));
     bindMapTiles();

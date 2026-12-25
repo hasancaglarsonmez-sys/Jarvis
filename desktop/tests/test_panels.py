@@ -95,7 +95,7 @@ def test_schema_has_typed_items_for_gemini():
     assert items["type"] == "OBJECT" and "label" in items["properties"]
     assert g["properties"]["series"]["items"]["properties"]["values"]["type"] == "ARRAY"
     assert g["properties"]["rows"]["items"]["type"] == "STRING"
-    assert set(g["properties"]["kind"]["enum"]) == set(panels.KINDS)
+    assert set(g["properties"]["kind"]["enum"]) == set(panels.KINDS) - {"media"}   # resim/video: show_media
     assert "close_panel" in reg.tools
 
 
@@ -115,5 +115,62 @@ def test_window_endpoint_is_local_only(tmp_path, monkeypatch):
     assert local.post("/api/app/window", json={"action": "fullscreen"}).json() == {"ok": True}
     assert any(e["type"] == "window_control" and e["action"] == "fullscreen" for e in seen)
     assert local.post("/api/app/window", json={"action": "rm -rf"}).status_code == 400
+    for action in ("screen2", "fullscreen2"):   # 2. monitör penceresi
+        assert local.post("/api/app/window", json={"action": action}).json() == {"ok": True}
+    assert [e["action"] for e in seen if e["type"] == "window_control"][-2:] == ["screen2", "fullscreen2"]
     remote = TestClient(app, client=("192.168.1.50", 5000))
     assert remote.post("/api/app/window", json={"action": "minimize"}).status_code == 403
+
+
+def test_show_media_opens_image_or_video_panel():
+    ctx, seen = _ctx()
+    r = asyncio.run(panels.show_media("Arduino Uno", note="ATmega328P kartı", ctx=ctx))
+    assert r.ok and "id=medya-arduino-uno" in r.text and "resim" in r.text and "Wikimedia" in r.text
+    p = next(e for e in seen if e["type"] == "panel_show")["panel"]
+    assert p["kind"] == "media" and p["media"] == "image" and p["query"] == "Arduino Uno"
+    assert p["title"] == "Arduino Uno" and p["note"] == "ATmega328P kartı" and p["urls"] == []
+    assert "screen" not in p, "auto: 2. monitör açıksa arayüz oraya gönderir"
+    # bağlantılar: yalnız http(s), en çok 12; video ve 2. monitör isteği
+    urls = ["https://youtu.be/dQw4w9WgXcQ", "javascript:alert(1)", "dosya.mp4", "http://x.test/a.webm"] + [f"https://x.test/{i}.jpg" for i in range(20)]
+    asyncio.run(panels.show_media(urls=urls, media="video", title="Montaj", screen="second", ctx=ctx))
+    p = [e for e in seen if e["type"] == "panel_show"][-1]["panel"]
+    assert p["media"] == "video" and p["screen"] == 2 and len(p["urls"]) == 12
+    assert p["urls"][:2] == ["https://youtu.be/dQw4w9WgXcQ", "http://x.test/a.webm"]
+    assert not asyncio.run(panels.show_media("", ctx=ctx)).ok, "ne arama ne bağlantı"
+    assert not asyncio.run(panels.show_media("kedi", ctx=SimpleNamespace(source="ui"))).ok, "ekran yok"
+    ctx2, seen2 = _ctx("ios")
+    asyncio.run(panels.show_media("Galata Tower", ctx=ctx2))
+    assert seen2[-1]["prefer"] == "remote"
+
+
+def test_show_panel_screen_choice():
+    ctx, seen = _ctx()
+    asyncio.run(panels.show_panel("code", "radar.ino", text="void setup() {}", screen="second", ctx=ctx))
+    asyncio.run(panels.show_panel("text", "Not", text="merhaba", screen="main", ctx=ctx))
+    asyncio.run(panels.show_panel("text", "Not 2", text="merhaba", ctx=ctx))
+    shown = [e["panel"] for e in seen if e["type"] == "panel_show"]
+    assert [p.get("screen") for p in shown] == [2, 1, None]
+
+
+def test_os_control_second_screen_and_collage_default():
+    ctx, seen = _ctx()
+    r = asyncio.run(panels.os_control("second_screen", ctx=ctx))
+    assert r.ok and "2. monitör" in r.text
+    asyncio.run(panels.os_control("arrange", ctx=ctx))
+    asyncio.run(panels.os_control("arrange", mode="tile", ctx=ctx))
+    asyncio.run(panels.os_control("arrange", mode="bozuk", ctx=ctx))
+    evs = [e for e in seen if e["type"] == "os_control"]
+    assert evs[0]["action"] == "second_screen"
+    assert [e["mode"] for e in evs[1:]] == ["collage", "tile", "collage"], "varsayılan film gibi dağınık"
+
+
+def test_media_tool_is_registered_for_chat_and_live():
+    from jarvis.live.session import LIVE_CATEGORIES
+    reg = load_all()
+    t = reg.tools["show_media"]
+    assert t.category == "meta" and t.category in LIVE_CATEGORIES
+    g = to_gemini_schema(t.parameters)
+    assert g["properties"]["urls"]["items"]["type"] == "STRING"
+    assert set(g["properties"]["media"]["enum"]) == {"image", "video"}
+    assert "second_screen" in reg.tools["os_control"].parameters["properties"]["action"]["enum"]
+    assert "collage" in reg.tools["os_control"].parameters["properties"]["mode"]["enum"]
