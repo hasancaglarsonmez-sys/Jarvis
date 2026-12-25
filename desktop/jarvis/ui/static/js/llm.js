@@ -210,6 +210,7 @@ export class GeminiProvider {
     const think = gemma ? null : thinkingFor(model, tier);
     if (think) body.generationConfig = { thinkingConfig: think };
     const stream = !!onText;
+    const flow = native || !tools.length;   // araçsız yanıtta ayıklanacak araç çağrısı yok: metin parça parça iletilir
     const url = `${this.base}/models/${model}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}`;
     const post = () => fetch(url, { method: "POST", signal, headers: { "Content-Type": "application/json", "x-goog-api-key": this.cfg.apiKey }, body: JSON.stringify(body) });
     let resp = await post();
@@ -232,11 +233,11 @@ export class GeminiProvider {
         for await (const ev of sse(resp)) {
           let j; try { j = JSON.parse(ev); } catch { continue; }
           chunks.push(j);
-          if (native) for (const p of j.candidates?.[0]?.content?.parts || []) if (p.text && !p.thought) onText(p.text);
+          if (flow) for (const p of j.candidates?.[0]?.content?.parts || []) if (p.text && !p.thought) onText(p.text);
         }
       } catch (e) { if (chunks.length) e.streamed = true; throw e; }
     } else chunks.push(await resp.json());
-    return this.parse(chunks, model, native, native ? null : onText);
+    return this.parse(chunks, model, native, flow ? null : onText);
   }
 
   parse(chunks, model, native, onText) {

@@ -5,13 +5,18 @@ etiketler). Arayüz modeli çizer; 4 görünümlü önizleme (PNG) ve STL geri g
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import copy
+import functools
 import json
 import re
+import time
 import unicodedata
+from pathlib import Path
 from typing import Any, Literal
 
-from ..llm.types import ImagePart, Message
+from ..llm.types import ImagePart, LLMError, Message, maybe_await
 from . import files
 from .registry import ToolResult, tool
 
@@ -193,13 +198,70 @@ YALNIZCA geçerli JSON döndür: açıklama, markdown ya da kod çiti yok.
 Kurallar: gerçekçi mm ölçüler; 12-40 parça; parçaları parent+pos ile birbirine oturt (havada ya da iç içe parça olmasın); tekrarları array/mirror ile çoğalt; önemli parçalara label koy; name ve kısa description ver.
 Telifli karakter, film zırhı ya da marka tasarımı kopyalama; özgün tasarım yap."""
 
+# Canlı Mod'da kullanıcı beklerken: hızlı model + az düşünme + akış (uzun yanıt bağlantı zaman aşımına düşmez).
+# Eskiden güçlü model "yüksek düşünme" ile akışsız çağrılıyordu: 120 sn'yi aşınca "bağlantı hatası" oluyordu.
+DESIGN_TIER = "fast"
+DESIGN_TIMEOUT = 80.0    # tek deneme üst sınırı (sn)
+DESIGN_BUDGET = 150.0    # tüm denemeler toplamı (sn)
+DESIGN_TOKENS = 8192
 
-async def design_spec(router, request: str, tries: int = 2) -> tuple[str | None, str]:
-    """Metin modeline tarif yazdırır; bozuk çıkarsa hatayı söyleyip bir kez düzeltir. (json, hata)."""
+
+def _reason(err: Exception | str) -> str:
+    """Sağlayıcı hatasını kullanıcıya söylenecek kısa nedene çevirir."""
+    msg = re.sub(r"^Tüm sağlayıcılar başarısız oldu:\s*-\s*", "", str(err).strip())
+    low = msg.lower()
+    if any(k in low for k in ("kota", "quota", "resource_exhausted", " 429")):
+        return msg[:240]
+    if any(k in low for k in ("bağlantı hatası", "akış hatası", "connect", "timeout", "timed out")):
+        return "yapay zekâ sunucusuna bağlanılamadı ya da yanıt yarıda kesildi (internet bağlantısını kontrol edin)"
+    return msg[:240] or "bilinmeyen hata"
+
+
+def _quota(err: Exception | str) -> bool:
+    low = str(err).lower()
+    return any(k in low for k in ("kota", "quota", "resource_exhausted", "anahtar", "api key", " 401", " 403"))
+
+
+async def design_spec(router, request: str, tries: int = 3, on_progress=None) -> tuple[str | None, str]:
+    """Metin modeline tarif yazdırır. Bozuk tarifte hatayı söyleyip düzelttirir; yarıda kesilen (çok uzun)
+    tarifte daha az parça ister; zaman aşımı/bağlantı hatasında kısa bir aradan sonra bir kez daha dener;
+    kota dolu ya da anahtar geçersizse beklemeden döner. on_progress(parça_sayısı) akış sırasında çağrılır.
+    Dönen: (json, hata nedeni)."""
     msgs = [Message.system(DESIGN_SYS + "\n\n" + SPEC_HELP), Message.user("Tasarla: " + request)]
     last = ""
+    until = time.monotonic() + DESIGN_BUDGET
+    retried = False
     for _ in range(tries):
-        resp = await router.chat(msgs, tier="smart", max_tokens=8000)
+        left = until - time.monotonic()
+        if left < 12:
+            break
+        acc: list[str] = []
+        seen = {"n": 0}
+
+        async def on_text(t: str) -> None:
+            acc.append(t)
+            n = "".join(acc).count('"shape"')
+            if on_progress and n != seen["n"]:
+                seen["n"] = n
+                await maybe_await(on_progress(n))
+
+        try:
+            resp = await asyncio.wait_for(router.chat(msgs, tier=DESIGN_TIER, max_tokens=DESIGN_TOKENS, on_text=on_text),
+                                          min(DESIGN_TIMEOUT, left))
+        except asyncio.TimeoutError:
+            last = f"yapay zekâ {int(min(DESIGN_TIMEOUT, left))} saniyede tarifi bitiremedi"
+            if retried:
+                break
+            retried = True
+            msgs[-1] = Message.user("Tasarla (sade tut: en fazla 18 parça, kısa alanlar): " + request)
+            continue
+        except LLMError as e:
+            last = _reason(e)
+            if _quota(e) or retried:
+                break
+            retried = True
+            await asyncio.sleep(1.5)
+            continue
         text = resp.text or ""
         raw = text[text.find("{"):text.rfind("}") + 1]
         try:
@@ -207,28 +269,92 @@ async def design_spec(router, request: str, tries: int = 2) -> tuple[str | None,
             return raw, ""
         except ValueError as e:
             last = str(e)
-            msgs += [Message(role="assistant", content=text),
-                     Message.user(f"Bu tarif geçersiz: {last}. Düzeltilmiş tarifi YALNIZCA JSON olarak tekrar yaz.")]
-    return None, last
+            if len(text) > 2000 and text.count("{") > text.count("}"):  # uzun yanıt sınıra takılıp yarıda kesildi
+                msgs[-1] = Message.user("Tasarla (önceki tarif çok uzun olduğu için yarıda kesildi: en fazla 20 parça, "
+                                        "kısa alanlar, YALNIZCA JSON): " + request)
+            else:
+                msgs += [Message(role="assistant", content=text),
+                         Message.user(f"Bu tarif geçersiz: {last}. Düzeltilmiş tarifi YALNIZCA JSON olarak tekrar yaz.")]
+    return None, last or "yapay zekâ tarif yazamadı"
+
+
+# ---------------------------------------------------------------- hazır şablonlar (yedek)
+TEMPLATES_FILE = Path(__file__).resolve().parent.parent / "ui" / "static" / "js" / "model3d" / "templates.json"
+
+
+def fold(text: str) -> str:
+    """Şablon araması için: küçük harf, Türkçe harfler sade, yalnızca harf/rakam; başı ve sonu boşluklu."""
+    s = (text or "").lower().translate(str.maketrans("çğıöşüâîû", "cgiosuaiu"))
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
+    return " " + re.sub(r"[^a-z0-9]+", " ", s).strip() + " "
+
+
+@functools.lru_cache(maxsize=1)
+def templates() -> tuple[dict, ...]:
+    """Arayüzle ortak şablon listesi (ui/static/js/model3d/templates.json)."""
+    try:
+        return tuple(json.loads(TEMPLATES_FILE.read_text(encoding="utf-8")).get("templates") or [])
+    except (OSError, ValueError):
+        return ()
+
+
+def match_template(request: str) -> dict | None:
+    """İstekteki nesneye uyan hazır şablonun tarifi (kopya) ya da None. Birden çok nesne geçerse en sondaki
+    seçilir ("masa lambası" → lamba, "robot kollu araba" → araba); aynı yerde uzun anahtar önce gelir."""
+    text = fold(request)
+    best, key = None, (-1, 0)
+    for t in templates():
+        for k in t.get("keys") or []:
+            needle = " " + k.rstrip("$") + (" " if k.endswith("$") else "")
+            i = text.rfind(needle)
+            if i >= 0 and (i, len(needle)) > key:
+                best, key = t, (i, len(needle))
+    return copy.deepcopy(best["spec"]) if best else None
+
+
+def _progress(ctx, name: str):
+    """Tasarım sürerken arayüze "3D tasarım · N parça" bildirir (en çok 0,5 sn'de bir)."""
+    bus = getattr(ctx, "bus", None)
+    last = {"t": 0.0}
+
+    async def cb(parts: int) -> None:
+        now = time.monotonic()
+        if bus is None or now - last["t"] < 0.5:
+            return
+        last["t"] = now
+        await bus.emit("model3d_progress", name=name, parts=parts, prefer=_prefer(ctx))
+    return cb
 
 
 @tool("""3D MODEL / TASARIM yapar ve holografik görüntüleyicide açar (uzay mekiği, drone, robot kol, kasa, araç,
 bina maketi…). Canlı Mod için: yalnızca ne istendiğini ve ayrıntılarını yaz, tarifi Jarvis'in tasarım motoru
-hazırlar (10-40 sn sürer; bu sırada kısaca "hazırlıyorum" de). JSON tarif YAZMA.""", category="live3d", thread="loop")
+hazırlar (genelde 10-30 sn; bu sırada kısaca "hazırlıyorum" de, ilerleme ekranda görünür). JSON tarif YAZMA.""",
+      category="live3d", thread="loop")
 async def make_3d_model(request: str, name: str = "", ctx=None) -> ToolResult:
     request = (request or name or "").strip()
     if not request:
         return ToolResult.error("Ne tasarlanacağı belirtilmedi.")
     router = getattr(getattr(ctx, "agent", None), "router", None)
-    if router is None:
-        return ToolResult.error("Tasarım için yapay zekâ sağlayıcısı yok (Ayarlar → Gemini anahtarı).")
-    try:
-        spec, err = await design_spec(router, request)
-    except Exception as e:
-        return ToolResult.error(f"Tasarım motoru yanıt vermedi: {e}")
-    if spec is None:
-        return ToolResult.error(f"Tasarım tarifi oluşturulamadı: {err}")
-    return await design_3d(name=name or json.loads(spec).get("name") or "3D model", spec=spec, ctx=ctx)
+    spec, err = None, "yapay zekâ sağlayıcısı ayarlı değil (Ayarlar → Gemini anahtarı)"
+    if router is not None:
+        try:
+            spec, err = await design_spec(router, request, on_progress=_progress(ctx, name or request[:40]))
+        except Exception as e:  # beklenmeyen sağlayıcı hatası: şablona düş
+            spec, err = None, _reason(e)
+    if spec is not None:
+        return await design_3d(name=name or json.loads(spec).get("name") or "3D model", spec=spec, ctx=ctx)
+    tpl = match_template(request + " " + name)
+    if tpl is None:
+        return ToolResult.error(f"Tasarım motoru modeli çıkaramadı: {err}. Kullanıcıya nedenini kısaca söyle; "
+                                "biraz sonra yeniden denenebilir.")
+    if name:
+        tpl["name"] = name
+    res = await design_3d(name=tpl["name"], spec=json.dumps(tpl, ensure_ascii=False), ctx=ctx)
+    if res.ok:
+        res.text = (f"(Tasarım motoru şu an yanıt vermedi: {err}. Bu yüzden hazır şablondan özgün, sade bir "
+                    f"\"{tpl['name']}\" modeli açıldı; kullanıcıya böyle söyle, ayrıntılı tasarımı biraz sonra yeniden "
+                    "isteyebilir.)\n" + res.text)
+    return res
 
 
 @tool("""Kayıtlı bir 3D modeli holografik görüntüleyicide açar (Projeler/3d altında). "Drone modelini göster",

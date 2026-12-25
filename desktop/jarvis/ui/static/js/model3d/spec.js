@@ -115,7 +115,8 @@ export function normalizeSpec(raw) {
     p.geo = g;
     if (p0.array && typeof p0.array === "object") {
       const a = p0.array, count = num(a.count, 1, 1, LIMITS.array) | 0;
-      if (count > 1) {
+      // tek örnekli dairesel dizi de geçerli: parçayı bir merkez etrafında start derece döndürür
+      if (count > 1 || ((a.radial || a.axis) && num(a.start, 0, -360, 360) % 360 !== 0)) {
         if (a.radial || a.axis) {
           const ax = String(typeof a.radial === "string" ? a.radial : a.axis || a.radial?.axis || "y").toLowerCase();
           p.array = { count, radial: AXES.has(ax) ? ax : "y", angle: num(a.angle, 360, -360, 360), start: num(a.start, 0, -360, 360), center: vec(a.center, [0, 0, 0]) };
@@ -183,6 +184,25 @@ export function countInstances(parts) {
 }
 
 /** Yapay zekâ için kısa tarif özeti (talimatlarda kullanılır). */
+/** Şablon araması için: küçük harf, Türkçe harfler sade, yalnızca harf/rakam; başı ve sonu boşluklu. */
+export function fold3d(s) {
+  return " " + String(s || "").toLowerCase().replace(/[çğıöşüâîû]/g, (c) => "cgiosuaiu"["çğıöşüâîû".indexOf(c)])
+    .normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim() + " ";
+}
+
+/** İstekteki nesneye uyan hazır şablonun tarifi (kopya) ya da null. Birden çok nesne geçerse en sondaki seçilir
+ * ("masa lambası" → lamba); aynı yerde uzun anahtar önce gelir. Anahtar sonu "$": tam sözcük. */
+export function matchTemplate(templates, request) {
+  const text = fold3d(request);
+  let best = null, bi = -1, bl = 0;
+  for (const t of templates || []) for (const k of t.keys || []) {
+    const needle = " " + k.replace(/\$$/, "") + (k.endsWith("$") ? " " : "");
+    const i = text.lastIndexOf(needle);
+    if (i >= 0 && (i > bi || (i === bi && needle.length > bl))) { best = t; bi = i; bl = needle.length; }
+  }
+  return best ? JSON.parse(JSON.stringify(best.spec)) : null;
+}
+
 export function specHelp() {
   return "Şekiller: " + Object.entries(SHAPES).map(([k, v]) => `${k}(${v})`).join("; ") +
     ". Ortak alanlar: id, name, label (ekranda etiket), pos [x,y,z] mm, rot [x,y,z] derece, scale, axis (x|y|z: silindir/koni/yay/dişli/torus/lathe ekseni, varsayılan y; extrude için kalınlık yönü, varsayılan z), parent (başka parçanın id'si: ona göre konum), material (" +

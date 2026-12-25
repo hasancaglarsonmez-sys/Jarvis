@@ -8,7 +8,7 @@ import { findPlaces, placesText, geocode, getLocation, reverseGeocode, haversine
 import { getRoutes, routeSummary, normMode, externalLinks, savedPlace, fmtDist } from "./nav-core.js";
 import { localUpgrader, localExtensions, manageLocal, slugify as extSlug } from "./upgrade-local.js";
 import { localWebAgent } from "./webagent-local.js";
-import { parseSpec, specHelp } from "./model3d/spec.js";
+import { parseSpec, specHelp, matchTemplate } from "./model3d/spec.js";
 import { fetchMolecule, describeMolecule, balance as balanceEq, molarMass, composition, formulaString, parseFormula } from "./science/chem.js";
 import { normalizePanel, KINDS as PANEL_KINDS } from "./panel-spec.js";
 import { PRESETS as PHYS, describe as physDescribe, normalizeParams as physParams, guessKind as physKind } from "./science/physics.js";
@@ -109,23 +109,66 @@ YALNIZCA geçerli JSON döndür: açıklama, markdown ya da kod çiti yok.
 Kurallar: gerçekçi mm ölçüler; 12-40 parça; parçaları parent+pos ile birbirine oturt (havada ya da iç içe parça olmasın); tekrarları array/mirror ile çoğalt; önemli parçalara label koy; name ve kısa description ver.
 Telifli karakter, film zırhı ya da marka tasarımı kopyalama; özgün tasarım yap.`;
 
-/** Metin modeline tarif yazdırır; bozuk çıkarsa hatayı söyleyip bir kez düzeltir. Dönen: {spec, warnings} ya da hata metni. */
-export async function designSpec(request, ctx, tries = 2) {
+// Canlı Mod'da kullanıcı beklerken: hızlı model + az düşünme + akış; deneme başına süre sınırı (PC'deki model3d.py ile aynı)
+export const DESIGN = { tier: "fast", timeout: 80000, budget: 150000 };
+
+/** Sağlayıcı hatasından kullanıcıya söylenecek kısa neden. */
+export function designReason(e) {
+  const m = String(e?.message || e || "").replace(/^Tüm sağlayıcılar başarısız oldu:\s*-\s*/, "").trim();
+  if (/kota|quota|resource_exhausted|\b429\b/i.test(m)) return m.slice(0, 240);
+  if (/failed to fetch|load failed|network|bağlantı|timeout|zaman aşımı/i.test(m)) return "yapay zekâ sunucusuna bağlanılamadı ya da yanıt yarıda kesildi (internet bağlantısını kontrol edin)";
+  return m.slice(0, 240) || "bilinmeyen hata";
+}
+
+/** Metin modeline tarif yazdırır. Bozuk tarifte düzelttirir, yarıda kesilende daha az parça ister, zaman aşımı/bağlantı
+ * hatasında bir kez daha dener, kota/anahtar hatasında beklemez. Dönen: {spec, warnings} ya da "HATA: …" metni. */
+export async function designSpec(request, ctx, tries = 3) {
   if (!request.trim()) return "HATA: Ne tasarlanacağı belirtilmedi.";
   if (!ctx.router) return "HATA: Tasarım için yapay zekâ sağlayıcısı yok (Ayarlar → Gemini anahtarı).";
   const msgs = [{ role: "system", text: DESIGN_SYS + "\n\n" + specHelp() }, { role: "user", text: "Tasarla: " + request }];
-  let last = "";
+  const until = Date.now() + DESIGN.budget;
+  let last = "", retried = false, shown = 0;
   for (let i = 0; i < tries; i++) {
+    const left = until - Date.now();
+    if (left < 12000) break;
+    const ctl = new AbortController(), stop = () => ctl.abort();
+    ctx.signal?.addEventListener?.("abort", stop, { once: true });
+    let timedOut = false, acc = "", n = 0;
+    const tm = setTimeout(() => { timedOut = true; ctl.abort(); }, Math.min(DESIGN.timeout, left));
+    const onText = (t) => {
+      acc += t;
+      const k = (acc.match(/"shape"/g) || []).length;
+      if (k !== n && Date.now() - shown > 500) { n = k; shown = Date.now(); ctx.emit?.({ type: "model3d_progress", parts: k, name: request.slice(0, 40) }); }
+    };
     let out;
-    try { out = await ctx.router.chat(msgs, { tier: "smart", signal: ctx.signal }); } catch (e) { return "HATA: Tasarım motoru yanıt vermedi: " + (e.message || e); }
+    try { out = await ctx.router.chat(msgs, { tier: DESIGN.tier, signal: ctl.signal, onText }); }
+    catch (e) {
+      if (ctx.signal?.aborted) return "HATA: İptal edildi.";
+      last = timedOut ? `yapay zekâ ${Math.round(Math.min(DESIGN.timeout, left) / 1000)} saniyede tarifi bitiremedi` : designReason(e);
+      if (retried || (!timedOut && /kota|quota|resource_exhausted|anahtar|api key|\b40[13]\b/i.test(String(e?.message || e)))) break;
+      retried = true;
+      if (timedOut) msgs[msgs.length - 1] = { role: "user", text: "Tasarla (sade tut: en fazla 18 parça, kısa alanlar): " + request };
+      else await new Promise((r) => setTimeout(r, 1500));
+      continue;
+    } finally { clearTimeout(tm); ctx.signal?.removeEventListener?.("abort", stop); }
     const text = String(out?.text || "");
     const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
     try { return parseSpec(json); } catch (e) {
       last = e.message || String(e);
-      msgs.push({ role: "assistant", text }, { role: "user", text: `Bu tarif geçersiz: ${last}. Düzeltilmiş tarifi YALNIZCA JSON olarak tekrar yaz.` });
+      if (text.length > 2000 && (text.match(/\{/g) || []).length > (text.match(/\}/g) || []).length)  // uzun yanıt sınıra takılıp yarıda kesildi
+        msgs[msgs.length - 1] = { role: "user", text: "Tasarla (önceki tarif çok uzun olduğu için yarıda kesildi: en fazla 20 parça, kısa alanlar, YALNIZCA JSON): " + request };
+      else msgs.push({ role: "assistant", text }, { role: "user", text: `Bu tarif geçersiz: ${last}. Düzeltilmiş tarifi YALNIZCA JSON olarak tekrar yaz.` });
     }
   }
-  return "HATA: Tasarım tarifi oluşturulamadı: " + last;
+  return "HATA: Tasarım tarifi oluşturulamadı: " + (last || "yapay zekâ tarif yazamadı");
+}
+
+let TEMPLATES = null;
+/** Tasarım motoru yanıt vermezse kullanılan hazır, özgün şablonlar (PC ile ortak dosya). */
+export async function templateSpec(request) {
+  try { TEMPLATES ??= (await (await fetch(new URL("./model3d/templates.json", import.meta.url))).json()).templates || []; }
+  catch { TEMPLATES = null; return null; }
+  return matchTemplate(TEMPLATES, request);
 }
 
 export function buildTools() {
@@ -305,9 +348,18 @@ export function buildTools() {
   add("make_3d_model", "3D MODEL / TASARIM yapar ve holografik görüntüleyicide açar (uzay mekiği, drone, robot kol, kasa, araç, bina maketi…). Yalnızca ne istendiğini ve varsa ayrıntıları yaz; tarifi Jarvis'in tasarım motoru hazırlar (10-40 sn sürer, bu sırada kısaca 'hazırlıyorum' de).",
     S({ request: P("string", "Ne tasarlanacak, ayrıntılarıyla (ör. 'kanatlı, üç motorlu uzay mekiği, beyaz gövde, siyah burun')"), name: P("string", "Kısa model adı (ör. 'Uzay mekiği')") }, ["request"]),
     async (a, ctx) => {
-      const got = await designSpec(String(a.request || a.name || ""), ctx);
-      if (typeof got === "string") return got;
-      return build3d(got.spec, got.warnings, { name: a.name, show: true }, ctx);
+      const req = String(a.request || a.name || "");
+      const got = await designSpec(req, ctx);
+      if (typeof got !== "string") return build3d(got.spec, got.warnings, { name: a.name, show: true }, ctx);
+      if (/^HATA: (İptal|Ne tasarlan)/.test(got)) return got;
+      const tpl = await templateSpec(req + " " + (a.name || ""));
+      if (!tpl) return got.replace(/^HATA: Tasarım tarifi oluşturulamadı: /, "HATA: Tasarım motoru modeli çıkaramadı: ") + ". Kullanıcıya nedenini kısaca söyle; biraz sonra yeniden denenebilir.";
+      if (a.name) tpl.name = String(a.name);
+      const p = parseSpec(tpl);
+      const r = await build3d(p.spec, p.warnings, { name: tpl.name, show: true }, ctx);
+      const why = got.replace(/^HATA: (Tasarım tarifi oluşturulamadı: )?/, "");
+      if (r && typeof r === "object") r.text = `(Tasarım motoru şu an yanıt vermedi: ${why}. Bu yüzden hazır şablondan özgün, sade bir "${tpl.name}" modeli açıldı; kullanıcıya böyle söyle, ayrıntılı tasarımı biraz sonra yeniden isteyebilir.)\n` + r.text;
+      return r;
     }, { liveOnly: true });
 
   add("open_3d", "Kayıtlı bir 3D modeli holografik görüntüleyicide açar (3d/<ad>/model.json). Modeli değiştirmek için önce read_file ile model.json'u oku, sonra design_3d'yi aynı adla düzeltilmiş tarifle çağır.",
