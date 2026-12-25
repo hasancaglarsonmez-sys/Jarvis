@@ -10,6 +10,7 @@ import { localUpgrader, localExtensions, manageLocal, slugify as extSlug } from 
 import { localWebAgent } from "./webagent-local.js";
 import { parseSpec, specHelp } from "./model3d/spec.js";
 import { fetchMolecule, describeMolecule, balance as balanceEq, molarMass, composition, formulaString, parseFormula } from "./science/chem.js";
+import { normalizePanel, KINDS as PANEL_KINDS } from "./panel-spec.js";
 import { PRESETS as PHYS, describe as physDescribe, normalizeParams as physParams, guessKind as physKind } from "./science/physics.js";
 
 const slug3d = (s) => String(s || "model").toLocaleLowerCase("tr").replace(/ç/g, "c").replace(/ğ/g, "g").replace(/ı/g, "i").replace(/ö/g, "o").replace(/ş/g, "s").replace(/ü/g, "u")
@@ -376,6 +377,45 @@ export function buildTools() {
       if (!c) return `"${a.place}" bulunamadı.`;
       ctx.emit({ type: "map_show", title: a.place || "KONUMUNUZ", center: c, places: [], zoom: a.zoom || 15, here: a.place ? null : c });
       return `${c.label || a.place} haritada gösterildi (${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}).`;
+    });
+
+  // ------------------------------------------------------- ekran panelleri
+  const ITEM = S({
+    label: P("string", "satır / gösterge / adım adı"), value: P("string", "değer, ör. '37%', '11,2'"), note: P("string", "kısa açıklama"),
+    status: P("string", "liste/zaman çizelgesi durumu", { enum: ["done", "active", "pending", "warn", "fail", "skip"] }),
+    max: P("number", "gösterge en büyük değeri"), unit: P("string", "birim"), start: P("number", "zaman çizelgesi başlangıcı"), end: P("number", "bitiş"), progress: P("number", "0..100 ilerleme"),
+  }, ["label"]);
+  const panelId = (v) => String(v || "").toLocaleLowerCase("tr").replace(/[ıi̇]/g, "i").replace(/ş/g, "s").replace(/ğ/g, "g").replace(/ü/g, "u").replace(/ö/g, "o").replace(/ç/g, "c").normalize("NFKD").replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
+  add("show_panel", "Ekranda bir PANEL açar (Jarvis OS'ta pencere, telefonda sohbet kartı). Göstermek anlatmaktan iyiyse KENDİLİĞİNDEN kullan: karşılaştırma → table; adımlar/kontrol listesi → list; sayılar → stats; zaman içindeki değerler → chart; plan/takvim → timeline; bağlantılar, veri akışı, devre/ağ yapısı → graph (edges: \"A -> B -> C: etiket\"); kod → code (text=kod, lang); cihaz/proje şeması → blueprint (shape: drone, rocket, rover, arm, gear, chip, core; 3D model gösterildiyse \"model\"; items = parça etiketleri); kısa duyuru → text. Aynı id ile çağırmak paneli günceller. Sesli yanıtta panel içeriğini tekrar okuma; \"ekranda gösterdim\" de.",
+    S({
+      kind: P("string", "panel türü", { enum: Object.keys(PANEL_KINDS) }), title: P("string", "kısa başlık"),
+      text: P("string", "metin / kod / şema açıklaması (satırlar \\n ile)"),
+      items: P("array", "list, stats, timeline, sphere ve blueprint (parça) öğeleri", { items: ITEM }),
+      columns: P("array", "table sütun başlıkları", { items: { type: "string" } }),
+      rows: P("array", "table satırları; her satır 'hücre | hücre | hücre'", { items: { type: "string" } }),
+      labels: P("array", "chart x ekseni etiketleri", { items: { type: "string" } }),
+      series: P("array", "chart serileri", { items: S({ name: P("string", "seri adı"), values: P("array", "sayılar", { items: { type: "number" } }) }, ["values"]) }),
+      edges: P("array", "graph bağlantıları: 'Sensör -> ESP32 -> Bulut', 'ESP32 -> Röle: komut'", { items: { type: "string" } }),
+      chart: P("string", "chart biçimi", { enum: ["bar", "line", "area"] }),
+      shape: P("string", "blueprint şekli", { enum: ["auto", "model", "core", "drone", "rocket", "rover", "arm", "gear", "chip"] }),
+      position: P("string", "yerleşim tercihi", { enum: ["auto", "left", "right", "center", "full"] }),
+      subtitle: P("string", "alt başlık"), note: P("string", "alt not"), lang: P("string", "kod dili"), unit: P("string", "birim"),
+      id: P("string", "güncellemek/kapatmak için panel kimliği (boşsa başlıktan)"),
+    }, ["kind", "title"]), (a, ctx) => {
+      const raw = { ...a, id: panelId(a.id || a.title) || "panel-" + Date.now().toString(36).slice(-4) };
+      const p = normalizePanel(raw);
+      if (p.kind === "table" && !p.rows.length) return "HATA: table için rows gerekli ('a | b | c' satırları).";
+      if (p.kind === "chart" && !p.series.length) return "HATA: chart için series gerekli: [{name, values: [sayılar]}].";
+      if (p.kind === "graph" && !p.edges.length) return "HATA: graph için edges gerekli: 'A -> B -> C'.";
+      ctx.emit({ type: "panel_show", panel: raw });
+      const n = p.rows?.length ? `${p.rows.length} satır` : p.items?.length ? `${p.items.length} öğe` : p.edges?.length ? `${p.edges.length} bağlantı` : p.series?.length ? `${p.series.length} seri` : "";
+      return `Panel ekranda açıldı: id=${p.id} · ${PANEL_KINDS[p.kind]} · "${p.title}"${n ? ` (${n})` : ""}.`;
+    });
+  add("close_panel", "Jarvis'in açtığı bir paneli kapatır (id), ya da id=\"all\" ile hepsini. İş bittiğinde ya da kullanıcı \"kapat\", \"temizle\" dediğinde kullan.",
+    S({ id: P("string", "panel kimliği ya da 'all'") }), (a, ctx) => {
+      const id = !a.id || a.id === "all" ? "all" : panelId(a.id);
+      ctx.emit({ type: "panel_close", id });
+      return id === "all" ? "Tüm paneller kapatıldı." : `Panel kapatıldı: ${id}.`;
     });
 
   // ------------------------------------------------------- kendini geliştirme (PC'siz)

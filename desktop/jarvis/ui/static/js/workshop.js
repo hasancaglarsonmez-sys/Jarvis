@@ -1,29 +1,46 @@
 import { animate } from "./perf.js";
-// ATÖLYE: tam ekran, işletim sistemi gibi çok pencereli mavi şema (blueprint) arayüzü.
-// Mevcut HUD panelleri sürüklenip boyutlandırılabilen pencerelere taşınır; yanına parçacık küresi,
-// sinir ağı, terminal, sistem grafikleri ve dönen tel kafes şema pencereleri eklenir. Özgün tasarım.
+import { placeRect, MAX_PANELS } from "./panel-spec.js";
+// JARVIS OS (atölye): tam ekran, işletim sistemi gibi çok pencereli mavi şema arayüzü. Özgün tasarım.
+// - Mevcut HUD panelleri taşınıp boyutlandırılabilen pencerelere alınır; yanına parçacık küresi, sinir ağı,
+//   terminal, sistem grafikleri ve şema pencereleri eklenir.
+// - Alt görev çubuğu (◈ başlat menüsü, açık pencereler, panel sayısı, saat) ve başlat menüsü: uygulamalar,
+//   pencereler, komut kutusu (yazılan uygulama değilse Jarvis'e komut olarak gider).
+// - Harita, navigasyon, 3D, kimya, fizik, simülatör gibi uygulamalar ekranı kaplamaz; pencerede açılır.
+// - Jarvis'in kendi açtığı paneller (show_panel) en az şey örtecek boş yere yerleşen pencerelerdir.
 
-const LAYOUT_KEY = "jarvis.ws.layout.v1";
-const ON_KEY = "jarvis.ws.on";
+const LAYOUT_KEY = "jarvis.ws.layout.v2";
+const ON_KEY = "jarvis.os.on";   // yeni anahtar: eski atölyeyi kapatmış olanlar da Jarvis OS ile açılır
 const TAU = Math.PI * 2;
+const BAR_H = 34;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const STATE_LABEL = { idle: "HAZIR", listening: "DİNLİYOR", thinking: "DÜŞÜNÜYOR", speaking: "KONUŞUYOR", acting: "UYGULUYOR", error: "HATA" };
 
-// Varsayılan yerleşim (ekranın yüzdesi): x, y, w, h
+// Varsayılan yerleşim (çalışma alanının yüzdesi: üst çubuk ile görev çubuğu arası): x, y, w, h
 const DEFAULTS = {
-  sys:      { title: "SİSTEM", code: "S-01", rect: [0.6, 6.5, 19, 40] },
-  graphs:   { title: "TELEMETRİ", code: "S-02", rect: [0.6, 47.5, 19, 22] },
-  schema:   { title: "ŞEMA · MODÜL-07", code: "S-03", rect: [0.6, 70.5, 19, 26] },
-  nodes:    { title: "SİNİR AĞI", code: "N-01", rect: [20.4, 6.5, 13.4, 45] },
-  term:     { title: "TERMİNAL", code: "T-01", rect: [20.4, 52.5, 13.4, 44.5] },
-  globe:    { title: "ÇEKİRDEK", code: "C-00", rect: [34.6, 6.5, 30.8, 45] },
-  comms:    { title: "İLETİŞİM", code: "C-01", rect: [34.6, 52.5, 30.8, 44.5] },
-  screen:   { title: "EKRAN", code: "V-01", rect: [66.2, 6.5, 33.2, 45] },
-  activity: { title: "AKTİVİTE", code: "A-01", rect: [66.2, 52.5, 16.4, 44.5] },
-  game:     { title: "OYUN MODU", code: "G-01", rect: [83, 52.5, 16.4, 25] },
-  quick:    { title: "HIZLI KOMUT", code: "Q-01", rect: [83, 78.5, 16.4, 18.5] },
+  sys:      { title: "SİSTEM", code: "S-01", rect: [0.4, 0.8, 19.2, 43.4] },
+  graphs:   { title: "TELEMETRİ", code: "S-02", rect: [0.4, 45.2, 19.2, 24] },
+  schema:   { title: "ŞEMA · MODÜL-07", code: "S-03", rect: [0.4, 70.2, 19.2, 29] },
+  nodes:    { title: "SİNİR AĞI", code: "N-01", rect: [20.2, 0.8, 13.6, 48.6] },
+  term:     { title: "TERMİNAL", code: "T-01", rect: [20.2, 50.6, 13.6, 48.6] },
+  globe:    { title: "ÇEKİRDEK", code: "C-00", rect: [34.4, 0.8, 31.2, 48.6] },
+  comms:    { title: "İLETİŞİM", code: "C-01", rect: [34.4, 50.6, 31.2, 48.6] },
+  screen:   { title: "EKRAN", code: "V-01", rect: [66.2, 0.8, 33.4, 48.6] },
+  activity: { title: "AKTİVİTE", code: "A-01", rect: [66.2, 50.6, 16.4, 48.6] },
+  game:     { title: "OYUN MODU", code: "G-01", rect: [83.2, 50.6, 16.4, 27] },
+  quick:    { title: "HIZLI KOMUT", code: "Q-01", rect: [83.2, 78.6, 16.4, 20.6] },
 };
+// Pencerede açılan uygulamalar: kök öğe id → başlık, kapatma düğmesi
+const APPS = {
+  map: { title: "HARİTA", close: "#map-close" },
+  nav: { title: "NAVİGASYON", close: "#nav-x" },
+  model3d: { title: "3D TASARIM", close: "#m3-close" },
+  chem: { title: "KİMYA", close: "#ch-close" },
+  phys: { title: "FİZİK", close: "#ph-close" },
+  sim: { title: "SİMÜLATÖR", close: "#sim-close" },
+};
+// Panel yerleşiminde pencerelerin önemi (örtülmesi ne kadar kötü)
+const WEIGHT = { comms: 9, globe: 1.2, screen: 1.5, term: 0.8, nodes: 0.5, sys: 0.8, graphs: 0.5, schema: 0.5, activity: 0.8, game: 0.3, quick: 0.6 };
 
 function load() { try { return JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}"); } catch { return {}; } }
 
@@ -41,12 +58,20 @@ export class Workshop {
     this.onExit = onExit;
     this.layout = load();
     this.extMount = null;
+    this.hooks = { enter: [], exit: [] };
+    this.apps = [];            // başlat menüsündeki uygulamalar: { id, title, icon, open }
+    this.onCommand = null;     // başlat menüsünün komut kutusu → Jarvis
+    this.nativeFull = null;    // PC penceresinde (pywebview) gerçek tam ekran
+    this.appSeq = 0;
   }
 
-  static wanted() { return localStorage.getItem(ON_KEY) === "1" || /atolye|workshop/i.test(location.hash); }
+  /** Jarvis OS geniş ekranlarda (PC, iPad yatay) varsayılan; kullanıcı klasik görünüme geçerse öyle kalır. */
+  static wanted() { return localStorage.getItem(ON_KEY) !== "0" || /atolye|workshop|os\b/i.test(location.hash); }
   static fits() { return Math.min(innerWidth, innerHeight) >= 600 && innerWidth >= 900; }
 
+  on_(type, fn) { this.hooks[type].push(fn); return this; }
   toggle() { this.on ? this.exit() : this.enter(); }
+  setApps(apps) { this.apps = apps || []; if (this.on) this.renderMenu(); }
 
   enter() {
     if (this.on) return;
@@ -56,10 +81,16 @@ export class Workshop {
     const desk = (this.desk = document.createElement("div"));
     desk.id = "ws-desk";
     desk.innerHTML = `<canvas id="ws-grid"></canvas><div id="ws-scan"></div><div id="ws-wins"></div>
-      <nav id="ws-dock" aria-label="Atölye pencereleri"></nav>`;
+      <nav id="ws-bar" aria-label="Görev çubuğu"><button id="ws-start" class="wsb-start" aria-haspopup="true" title="Başlat menüsü (Ctrl+Alt+Boşluk)"><i>◈</i>JARVIS</button>
+        <div id="ws-tasks" class="wsb-tasks"></div>
+        <div class="wsb-tray"><span id="ws-state" class="wsb-st"></span><button class="wsb-b" data-x="panels" title="Jarvis'in açtığı panelleri kapat">PANEL <b id="ws-pcount">0</b> ✕</button>
+          <button class="wsb-b" data-x="reset" title="Yerleşimi sıfırla">⟲</button><button class="wsb-b" data-x="full" title="Tam ekran">⛶</button>
+          <button class="wsb-b" data-x="exit" title="Klasik görünüme dön (Ctrl+Alt+A)">⏻</button><span id="ws-clock" class="wsb-clock"></span></div></nav>
+      <div id="ws-menu" class="ws-menu hidden" role="menu"></div>`;
     document.getElementById("app").appendChild(desk);
+    this.fitArea();
     this.drawGrid();
-    this.onResize = () => { this.drawGrid(); for (const w of this.wins.values()) this.place(w); };
+    this.onResize = () => { this.fitArea(); this.drawGrid(); for (const w of this.wins.values()) this.place(w); };
     addEventListener("resize", this.onResize);
 
     const $ = (s) => document.querySelector(s);
@@ -88,28 +119,50 @@ export class Workshop {
       this.hexEl = body.querySelector(".ws-hex");
       this.renderTerm();
     });
-    this.dock();
-    const dockEl = desk.querySelector("#ws-dock");   // açılışta bir an göster: nerede olduğu bilinsin
-    dockEl.classList.add("peek"); setTimeout(() => dockEl.classList.remove("peek"), 2500);
+    this.bar();
     const coreWrap = document.getElementById("core-wrap");
     if (coreWrap) {
       this.obs = new MutationObserver(() => this.setState(coreWrap.dataset.state || "idle"));
       this.obs.observe(coreWrap, { attributes: true, attributeFilter: ["data-state"] });
       this.setState(coreWrap.dataset.state || "idle");
     }
+    // uygulamalar (harita, 3D…) ekranı kaplamasın: açıldıkları anda pencereye alınır
+    for (const id of Object.keys(APPS)) { const el = document.getElementById(id); if (el) this.windowApp(el); }
+    this.appObs = new MutationObserver((muts) => {
+      for (const m of muts) {
+        for (const n of m.addedNodes) if (n.nodeType === 1 && APPS[n.id] && !n.classList.contains("ws-app")) this.windowApp(n);
+        for (const n of m.removedNodes) if (n.nodeType === 1 && APPS[n.id] && !n.isConnected) this.dropApp(n);
+      }
+    });
+    for (const el of [document.getElementById("app"), document.body, desk.querySelector("#ws-wins")]) if (el) this.appObs.observe(el, { childList: true });
     this.loop = animate((now, dt) => { if (this.on) for (const a of this.anims) a(now / 1000, Math.min(0.05, dt)); }, { fps: 30 });
     this.hexTimer = setInterval(() => this.hexTick(), 120);
-    this.log("sys", "ATÖLYE ARAYÜZÜ ETKİN · " + this.wins.size + " PENCERE");
+    this.clockTimer = setInterval(() => this.tickClock(), 10000);
+    this.tickClock();
+    this.onKey = (e) => {
+      if (e.key === "Escape" && !this.menuEl?.classList.contains("hidden")) { this.menu(false); return; }
+      if (e.ctrlKey && e.altKey && (e.code === "Space" || e.key === " ")) { e.preventDefault(); this.menu(); }
+    };
+    addEventListener("keydown", this.onKey);
+    this.onDocDown = (e) => { if (!this.menuEl?.classList.contains("hidden") && !e.target.closest("#ws-menu, #ws-start")) this.menu(false); };
+    document.addEventListener("pointerdown", this.onDocDown, true);
+    this.log("sys", "JARVIS OS ETKİN · " + this.wins.size + " PENCERE");
     this.extMount?.(true);
+    for (const f of this.hooks.enter) { try { f(); } catch (e) { console.error(e); } }
   }
 
   exit() {
     if (!this.on) return;
+    for (const f of this.hooks.exit) { try { f(); } catch (e) { console.error(e); } }
     this.on = false;
     localStorage.setItem(ON_KEY, "0");
-    this.loop?.stop(); this.loop = null; clearInterval(this.hexTimer);
-    this.obs?.disconnect();
+    this.loop?.stop(); this.loop = null; clearInterval(this.hexTimer); clearInterval(this.clockTimer);
+    this.obs?.disconnect(); this.appObs?.disconnect();
     removeEventListener("resize", this.onResize);
+    removeEventListener("keydown", this.onKey);
+    document.removeEventListener("pointerdown", this.onDocDown, true);
+    // pencereye alınmış uygulamalar normal (tam ekran) hâline döner
+    for (const w of [...this.wins.values()].filter((x) => x.app)) this.unwindowApp(w.el);
     for (const [el, parent, next] of this.moved.reverse()) parent.insertBefore(el, next && next.parentNode === parent ? next : null);
     this.moved = []; this.anims = []; this.wins.clear();
     this.desk?.remove();
@@ -118,6 +171,14 @@ export class Workshop {
     this.extMount?.(false);
     this.onExit?.();
   }
+
+  /** Çalışma alanı: üst çubuğun altından görev çubuğunun üstüne. */
+  fitArea() {
+    const top = Math.round(document.getElementById("top")?.getBoundingClientRect().bottom || 56);
+    this.desk?.style.setProperty("--ws-top", top + 4 + "px");
+    this.desk?.style.setProperty("--ws-bar", BAR_H + "px");
+  }
+  area() { const a = this.desk?.querySelector("#ws-wins"); return { w: a?.clientWidth || innerWidth, h: a?.clientHeight || innerHeight }; }
 
   // ------------------------------------------------------------ pencereler
   adopt(id, els, { strip = false } = {}) {
@@ -133,14 +194,14 @@ export class Workshop {
   }
 
   make(id, fill, def = DEFAULTS[id]) {
-    const saved = this.layout[id] || {};
+    const saved = def.dyn ? {} : this.layout[id] || {};
     const el = document.createElement("section");
-    el.className = "ws-win";
+    el.className = "ws-win" + (def.dyn ? " ws-pn" : "");
     el.dataset.id = id;
     el.innerHTML = `<header class="ws-head"><span class="ws-code">${esc(def.code)}</span><span class="ws-title">${esc(def.title)}</span><span class="ws-tick"></span>
-      <button class="ws-b" data-a="min" aria-label="Küçült">▁</button><button class="ws-b" data-a="max" aria-label="Büyüt">▢</button></header>
+      <button class="ws-b" data-a="min" aria-label="Küçült" title="Küçült">▁</button><button class="ws-b" data-a="max" aria-label="Büyüt" title="Büyüt">▢</button>${def.dyn ? `<button class="ws-b" data-a="close" aria-label="Kapat" title="Kapat">✕</button>` : ""}</header>
       <div class="ws-body"></div><i class="ws-grip" aria-hidden="true"></i><i class="ws-c tl"></i><i class="ws-c tr"></i><i class="ws-c bl"></i><i class="ws-c br"></i>`;
-    const w = { id, el, def, rect: saved.rect || def.rect.slice(), hidden: !!saved.hidden, max: false };
+    const w = { id, el, def, rect: saved.rect || def.rect.slice(), hidden: !!saved.hidden, max: false, dyn: !!def.dyn, born: Date.now() };
     this.wins.set(id, w);
     this.desk.querySelector("#ws-wins").appendChild(el);
     fill(el.querySelector(".ws-body"));
@@ -155,11 +216,17 @@ export class Workshop {
   }
 
   place(w) {
-    const [x, y, ww, hh] = w.max ? [0.6, 6.5, 98.8, 87] : w.rect;
-    Object.assign(w.el.style, { left: x + "vw", top: y + "vh", width: ww + "vw", height: hh + "vh" });
+    const [x, y, ww, hh] = w.max ? [0.3, 0.5, 99.4, 99] : w.rect;
+    Object.assign(w.el.style, { left: x + "%", top: y + "%", width: ww + "%", height: hh + "%" });
   }
 
-  focus(w) { w.el.style.zIndex = ++this.z; for (const o of this.wins.values()) o.el.classList.toggle("focus", o === w); }
+  focus(w) {
+    if (!w) return;
+    w.el.style.zIndex = ++this.z;
+    this.focused = w.id;
+    for (const o of this.wins.values()) o.el.classList.toggle("focus", o === w);
+    this.tasks();
+  }
 
   show(id, on = true) {
     const w = this.wins.get(id);
@@ -168,52 +235,231 @@ export class Workshop {
     w.el.classList.toggle("hidden", !on);
     if (on) this.focus(w);
     this.save();
-    this.dock();
+    this.tasks();
   }
 
   drag(w, handle, mode) {
     handle.addEventListener("pointerdown", (e) => {
-      if (e.target.closest("button") || e.button > 0) return;
+      if (e.target.closest("button, input, select, textarea, a") || e.button > 0) return;
       e.preventDefault();
       handle.setPointerCapture(e.pointerId);
-      const sx = e.clientX, sy = e.clientY, r0 = w.rect.slice(), vw = innerWidth / 100, vh = innerHeight / 100;
+      const { w: aw, h: ah } = this.area();
+      const sx = e.clientX, sy = e.clientY, r0 = w.max ? [0.3, 0.5, 99.4, 99] : w.rect.slice(), ux = aw / 100, uy = ah / 100;
       w.max = false;
       const snap = (v, unit) => Math.round((v * unit) / 8) * 8 / unit;   // 8 piksellik ızgaraya otur
       const move = (ev) => {
-        const dx = (ev.clientX - sx) / vw, dy = (ev.clientY - sy) / vh;
-        if (mode === "move") w.rect = [snap(clamp(r0[0] + dx, -r0[2] + 6, 99), vw), snap(clamp(r0[1] + dy, 5, 96), vh), r0[2], r0[3]];
-        else w.rect = [r0[0], r0[1], snap(clamp(r0[2] + dx, 12, 100), vw), snap(clamp(r0[3] + dy, 12, 95), vh)];
+        const dx = (ev.clientX - sx) / ux, dy = (ev.clientY - sy) / uy;
+        if (mode === "move") w.rect = [snap(clamp(r0[0] + dx, -r0[2] + 6, 99), ux), snap(clamp(r0[1] + dy, 0, 96), uy), r0[2], r0[3]];
+        else w.rect = [r0[0], r0[1], snap(clamp(r0[2] + dx, 10, 100), ux), snap(clamp(r0[3] + dy, 10, 100), uy)];
         this.place(w);
       };
-      const up = () => { handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", up); this.save(); };
+      const up = () => {
+        handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", up); handle.removeEventListener("pointercancel", up);
+        this.save();
+        if (w.app) dispatchEvent(new Event("resize"));   // harita/3D yeni boyuta uysun
+      };
       handle.addEventListener("pointermove", move);
       handle.addEventListener("pointerup", up);
+      handle.addEventListener("pointercancel", up);
     });
   }
 
   save() {
-    const out = {};
-    for (const w of this.wins.values()) out[w.id] = { rect: w.rect, hidden: w.hidden };
+    const out = { ...this.layout };
+    for (const w of this.wins.values()) if (!w.dyn) out[w.id] = { rect: w.rect, hidden: w.app ? false : w.hidden };
     this.layout = out;
     try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(out)); } catch { /* kota */ }
   }
 
   reset() {
     localStorage.removeItem(LAYOUT_KEY); this.layout = {};
-    for (const w of this.wins.values()) { w.rect = w.def.rect.slice(); w.hidden = false; w.max = false; w.el.classList.remove("hidden"); this.place(w); }
-    this.dock();
+    for (const w of this.wins.values()) {
+      if (w.dyn || w.app) continue;
+      w.rect = w.def.rect.slice(); w.hidden = false; w.max = false; w.el.classList.remove("hidden"); this.place(w);
+    }
+    this.tasks();
   }
 
-  dock() {
-    const d = this.desk?.querySelector("#ws-dock");
-    if (!d) return;
-    d.innerHTML = [...this.wins.values()].map((w) => `<button class="ws-dk ${w.hidden ? "" : "on"}" data-w="${w.id}" title="${esc(w.def.title)}">${esc(w.def.code)}<small>${esc(w.def.title.split(" ")[0])}</small></button>`).join("")
-      + `<span class="ws-sep"></span><button class="ws-dk" data-x="reset" title="Yerleşimi sıfırla">⟲<small>DÜZEN</small></button><button class="ws-dk" data-x="full" title="Tam ekran">⛶<small>TAM</small></button><button class="ws-dk" data-x="exit" title="Atölyeden çık (Ctrl+Alt+A)">✕<small>ÇIK</small></button>`;
-    d.querySelectorAll("[data-w]").forEach((b) => (b.onclick = () => { const w = this.wins.get(b.dataset.w); this.show(w.id, w.hidden); }));
+  // ------------------------------------------------------- görev çubuğu
+  bar() {
+    const d = this.desk;
+    this.menuEl = d.querySelector("#ws-menu");
+    d.querySelector("#ws-start").onclick = () => this.menu();
+    d.querySelector('[data-x="panels"]').onclick = () => this.closePanels();
     d.querySelector('[data-x="reset"]').onclick = () => this.reset();
-    d.querySelector('[data-x="full"]').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())?.catch?.(() => {});
+    d.querySelector('[data-x="full"]').onclick = () => this.fullscreen();
     d.querySelector('[data-x="exit"]').onclick = () => this.exit();
+    this.renderMenu();
+    this.tasks();
   }
+
+  fullscreen() {
+    if (this.nativeFull) return this.nativeFull();
+    (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())?.catch?.(() => {});
+  }
+
+  tasks() {
+    const t = this.desk?.querySelector("#ws-tasks");
+    if (!t) return;
+    const ws = [...this.wins.values()];
+    const order = [...ws.filter((w) => !w.dyn && !w.app), ...ws.filter((w) => w.app), ...ws.filter((w) => w.dyn)];
+    t.innerHTML = order.map((w) => {
+      const own = w.dyn || w.app;
+      const label = own ? w.def.title : w.def.title.split(/[ ·]/)[0];
+      return `<button class="wsb-t ${w.hidden ? "" : "on"} ${this.focused === w.id && !w.hidden ? "cur" : ""} ${w.dyn ? "pn" : w.app ? "ap" : "bi"}" data-w="${esc(w.id)}" title="${esc(w.def.code + " · " + w.def.title)}">${own ? `<b>${esc(w.def.code)}</b>` : ""}<span>${esc(label)}</span></button>`;
+    }).join("");
+    t.querySelectorAll("[data-w]").forEach((b) => (b.onclick = () => {
+      const w = this.wins.get(b.dataset.w);
+      if (!w) return;
+      if (w.hidden) this.show(w.id, true);
+      else if (this.focused === w.id && Number(w.el.style.zIndex) === this.z) this.show(w.id, false);
+      else this.focus(w);
+    }));
+    const pc = ws.filter((w) => w.dyn).length;
+    const pcEl = this.desk.querySelector("#ws-pcount");
+    if (pcEl) { pcEl.textContent = pc; pcEl.parentNode.classList.toggle("has", pc > 0); }
+  }
+
+  tickClock() {
+    const c = this.desk?.querySelector("#ws-clock");
+    if (!c) return;
+    const d = new Date();
+    c.innerHTML = `<b>${d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}</b><small>${d.toLocaleDateString("tr-TR", { day: "2-digit", month: "short", weekday: "short" }).toLocaleUpperCase("tr")}</small>`;
+  }
+
+  // ------------------------------------------------------- başlat menüsü
+  renderMenu() {
+    const m = this.menuEl;
+    if (!m) return;
+    const builtins = Object.entries(DEFAULTS);
+    m.innerHTML = `<div class="wsm-head"><b>J.A.R.V.I.S</b><span>SİSTEM MENÜSÜ</span></div>
+      <form class="wsm-run"><input id="wsm-q" placeholder="Uygulama ara ya da Jarvis'e komut yaz…" autocomplete="off" enterkeyhint="go"><button class="wsb-b">▶</button></form>
+      <div class="wsm-sec">UYGULAMALAR</div>
+      <div class="wsm-grid">${this.apps.map((a) => `<button class="wsm-app" data-app="${esc(a.id)}" title="${esc(a.title)}"><i>${esc(a.icon || "◇")}</i><span>${esc(a.title)}</span></button>`).join("")}</div>
+      <div class="wsm-sec">PENCERELER</div>
+      <div class="wsm-grid sm">${builtins.map(([id, d]) => `<button class="wsm-win" data-win="${id}"><b>${esc(d.code)}</b><span>${esc(d.title)}</span></button>`).join("")}</div>
+      <div class="wsm-sec">PANELLER</div>
+      <div class="wsm-row"><button class="wsb-b" data-m="demo">◧ ÖRNEK PANELLER</button><button class="wsb-b" data-m="panels">PANELLERİ KAPAT</button></div>
+      <div class="wsm-tip">Jarvis gerektiğinde kendisi panel açar: "Bunları tabloda karşılaştır", "akış şemasını çiz", "devrenin şemasını göster" deyin.</div>
+      <div class="wsm-foot"><button class="wsb-b" data-m="reset">⟲ DÜZENİ SIFIRLA</button><button class="wsb-b" data-m="full">⛶ TAM EKRAN</button><button class="wsb-b" data-m="exit">⏻ KLASİK GÖRÜNÜM</button></div>`;
+    const q = m.querySelector("#wsm-q");
+    const match = () => {
+      const s = q.value.trim().toLocaleLowerCase("tr");
+      m.querySelectorAll(".wsm-app, .wsm-win").forEach((b) => b.classList.toggle("dim", !!s && !b.textContent.toLocaleLowerCase("tr").includes(s)));
+      return s ? [...m.querySelectorAll(".wsm-app:not(.dim), .wsm-win:not(.dim)")] : [];
+    };
+    q.oninput = match;
+    m.querySelector(".wsm-run").onsubmit = (e) => {
+      e.preventDefault();
+      const text = q.value.trim();
+      if (!text) return;
+      const hits = match();
+      if (hits.length === 1) hits[0].click();
+      else { this.onCommand?.(text); this.menu(false); }
+      q.value = ""; match();
+    };
+    m.querySelectorAll("[data-app]").forEach((b) => (b.onclick = () => { const a = this.apps.find((x) => x.id === b.dataset.app); this.menu(false); try { a?.open(); } catch (e) { console.error(e); } }));
+    m.querySelectorAll("[data-win]").forEach((b) => (b.onclick = () => { this.menu(false); this.show(b.dataset.win, true); }));
+    const act = { demo: () => this.onDemo?.(), panels: () => this.closePanels(), reset: () => this.reset(), full: () => this.fullscreen(), exit: () => this.exit() };
+    m.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => { this.menu(false); act[b.dataset.m]?.(); }));
+  }
+
+  menu(on) {
+    const m = this.menuEl;
+    if (!m) return;
+    const show = on ?? m.classList.contains("hidden");
+    m.classList.toggle("hidden", !show);
+    this.desk.querySelector("#ws-start")?.classList.toggle("on", show);
+    if (show) { m.querySelectorAll(".dim").forEach((b) => b.classList.remove("dim")); setTimeout(() => m.querySelector("#wsm-q")?.focus(), 30); }
+  }
+
+  // ------------------------------------------------ uygulama pencereleri
+  /** Tam ekran açılan uygulamayı (harita, 3D…) taşınabilir pencereye çevirir. */
+  windowApp(root) {
+    const meta = APPS[root.id];
+    if (!meta || !this.on) return;
+    const id = "app-" + root.id;
+    const old = this.wins.get(id);
+    if (old && old.el !== root) { this.wins.delete(id); }
+    const n = this.appSeq++ % 5;
+    const saved = this.layout[id]?.rect;
+    const w = { id, el: root, def: { title: meta.title, code: "A-" + String(Object.keys(APPS).indexOf(root.id) + 1).padStart(2, "0") }, rect: saved || [12 + n * 2.5, 1.5 + n * 2.5, 64, 94], hidden: false, max: false, app: true };
+    root.classList.add("ws-win", "ws-app");
+    this.desk.querySelector("#ws-wins").appendChild(root);
+    const head = root.querySelector(":scope > .hud-box > h3");
+    if (head && !head.querySelector(".ws-appb")) {
+      const b = document.createElement("span");
+      b.className = "ws-appb";
+      b.innerHTML = `<button class="ws-b" data-a="min" title="Küçült" aria-label="Küçült">▁</button><button class="ws-b" data-a="max" title="Büyüt" aria-label="Büyüt">▢</button><button class="ws-b" data-a="close" title="Kapat" aria-label="Kapat">✕</button>`;
+      head.appendChild(b);
+      b.querySelector('[data-a="min"]').onclick = (e) => { e.stopPropagation(); this.show(id, false); };
+      b.querySelector('[data-a="max"]').onclick = (e) => { e.stopPropagation(); w.max = !w.max; this.place(w); this.focus(w); setTimeout(() => dispatchEvent(new Event("resize")), 30); };
+      b.querySelector('[data-a="close"]').onclick = (e) => { e.stopPropagation(); const x = root.querySelector(meta.close); if (x) x.click(); else root.remove(); };
+      head.classList.add("ws-apphead");
+      this.drag(w, head, "move");
+    }
+    if (!root.querySelector(":scope > .ws-grip")) { const g = document.createElement("i"); g.className = "ws-grip"; root.appendChild(g); this.drag(w, g, "size"); }
+    if (!root.dataset.wsFocus) { root.dataset.wsFocus = "1"; root.addEventListener("pointerdown", () => this.focus(this.wins.get(id)), true); }
+    this.wins.set(id, w);
+    this.place(w);
+    this.focus(w);
+    setTimeout(() => dispatchEvent(new Event("resize")), 60);
+  }
+
+  dropApp(root) {
+    const id = "app-" + root.id, w = this.wins.get(id);
+    if (w && w.el === root) { this.wins.delete(id); this.tasks(); }
+  }
+
+  unwindowApp(root) {
+    root.classList.remove("ws-win", "ws-app", "focus", "hidden");
+    root.style.cssText = "";
+    root.querySelector(".ws-appb")?.remove();
+    root.querySelector(":scope > .ws-grip")?.remove();
+    (document.getElementById("app") || document.body).appendChild(root);
+  }
+
+  // ------------------------------------------------------ Jarvis panelleri
+  /** Pencerelerin kapladığı yerler (panel yerleşimi için). */
+  obstacles() {
+    return [...this.wins.values()].filter((w) => !w.hidden).map((w) => ({ rect: w.max ? [0, 0, 100, 100] : w.rect, weight: w.dyn ? 8 : w.app ? 5 : WEIGHT[w.id] ?? 1 }));
+  }
+
+  /** Jarvis'in açtığı paneli pencere yapar (aynı id varsa günceller); gövdeyi döndürür. */
+  panelWindow(o) {
+    if (!this.on) return null;
+    let w = this.wins.get(o.id);
+    if (!w) {
+      const rect = placeRect(o.size || [30, 40], this.obstacles(), o.position);
+      w = this.make(o.id, () => {}, { title: o.title, code: o.code, rect, dyn: true });
+      w.el.querySelector('[data-a="close"]').onclick = () => this.removeWindow(o.id, true);
+      const dyn = [...this.wins.values()].filter((x) => x.dyn);
+      for (const old of dyn.slice(0, Math.max(0, dyn.length - MAX_PANELS))) this.removeWindow(old.id, true);
+    } else {
+      w.el.querySelector(".ws-title").textContent = o.title;
+      w.el.querySelector(".ws-code").textContent = o.code;
+      if (w.hidden) this.show(w.id, true);
+    }
+    w.onClose = o.onClose;
+    w.el.querySelector(".ws-tick").textContent = o.kind || "";
+    w.el.classList.remove("pn-in"); void w.el.offsetWidth; w.el.classList.add("pn-in");   // "kuruluyor" animasyonu
+    const body = w.el.querySelector(".ws-body");
+    body.innerHTML = `${o.subtitle ? `<div class="pn-sub">${esc(o.subtitle)}</div>` : ""}<div class="pn-host"></div>${o.note ? `<div class="pn-foot">${esc(o.note)}</div>` : ""}`;
+    this.focus(w);
+    this.log("sys", `PANEL ${o.code} · ${o.title}`);
+    return body.querySelector(".pn-host");
+  }
+
+  removeWindow(id, user = false) {
+    const w = this.wins.get(id);
+    if (!w) return;
+    if (user) w.onClose?.();
+    w.el.remove();
+    this.wins.delete(id);
+    this.tasks();
+  }
+
+  closePanels() { for (const w of [...this.wins.values()].filter((x) => x.dyn)) this.removeWindow(w.id, true); }
 
   /** Uzantı penceresi (Atölye modunda uzantılar da pencere olur). */
   extWindow(ext) {
@@ -221,12 +467,13 @@ export class Workshop {
     const old = this.wins.get(id);
     if (old) { old.el.remove(); this.wins.delete(id); }
     const n = [...this.wins.keys()].filter((k) => k.startsWith("ext-")).length;
-    const w = this.make(id, () => {}, { title: "🧩 " + (ext.title || ext.slug).toUpperCase(), code: "X-" + String(n + 1).padStart(2, "0"), rect: [66.6 + n * 1.5, 53.5 + n * 3, clamp((+ext.width || 320) / innerWidth * 100, 14, 60), clamp(((+ext.height || 240) + 30) / innerHeight * 100, 14, 80)] });
-    this.dock();
+    const { w: aw, h: ah } = this.area();
+    const w = this.make(id, () => {}, { title: "🧩 " + (ext.title || ext.slug).toUpperCase(), code: "X-" + String(n + 1).padStart(2, "0"), rect: [66.6 + n * 1.5, 50.6 + n * 3, clamp((+ext.width || 320) / aw * 100, 14, 60), clamp(((+ext.height || 240) + 30) / ah * 100, 14, 80)] });
+    this.tasks();
     return w.el.querySelector(".ws-body");
   }
 
-  removeExt(slug) { const w = this.wins.get("ext-" + slug); if (w) { w.el.remove(); this.wins.delete(w.id); this.dock(); } }
+  removeExt(slug) { const w = this.wins.get("ext-" + slug); if (w) { w.el.remove(); this.wins.delete(w.id); this.tasks(); } }
 
   // ---------------------------------------------------------- arka plan
   drawGrid() {
@@ -259,6 +506,8 @@ export class Workshop {
     const w = this.wins.get("globe");
     if (w) w.el.querySelector(".ws-tick").textContent = STATE_LABEL[s] || s.toUpperCase();
     this.desk?.setAttribute("data-state", s);
+    const b = this.desk?.querySelector("#ws-state");
+    if (b) { b.textContent = STATE_LABEL[s] || s.toUpperCase(); b.dataset.s = s; }
   }
 
   telemetry(rows) {

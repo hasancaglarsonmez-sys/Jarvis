@@ -9,6 +9,8 @@ import { RemoteInput, DEFAULT_PAD } from "./remote-input.js";
 import { ExtensionHost, previewFrame } from "./extensions.js";
 import { captureCamera, renderAd } from "./adstudio.js";
 import { Workshop } from "./workshop.js";
+import { PanelHost } from "./panels.js";
+import { presetSpec } from "./panel-spec.js";
 import { qrSvg, pairLink, parsePairLink, scanQR } from "./phone.js";
 import { spectralSphere, blueprint, dictation, filmTheme, setFilmTheme } from "./film.js";
 import { perfMode, setPerfMode } from "./perf.js";
@@ -311,6 +313,8 @@ export function initUI(app) {
 
   // ----------------------------------------------------- ATÖLYE (tam ekran)
   const ws = typeof document !== "undefined" ? new Workshop({ onExit: () => $("#btn-ws")?.classList.remove("on") }) : null;
+  // Jarvis'in kendi açtığı paneller: Jarvis OS'ta pencere, değilse sohbette kart
+  const panels = new PanelHost({ workshop: ws, addCard: (el) => { $("#welcome").classList.add("hidden"); messages.appendChild(el); while (messages.children.length > 200) messages.firstChild.remove(); scroll(); } });
   if (ws) {
     const wsBtn = $("#btn-ws");
     const toggleWs = () => { if (!ws.on && !Workshop.fits()) return sys("Atölye için daha geniş bir ekran gerekir (PC ya da iPad yatay)."); ws.toggle(); wsBtn?.classList.toggle("on", ws.on); };
@@ -320,6 +324,28 @@ export function initUI(app) {
     ext.mount = (x) => (ws.on && x.position !== "fullscreen" && !x.click_through ? ws.extWindow(x) : null);
     ext.unmount = (slug) => ws.removeExt(slug);
     ws.extMount = () => ext.remountAll();
+    // Jarvis OS: başlat menüsündeki uygulamalar ve komut kutusu
+    const navOpen = () => import("./nav.js").then((n) => n.openNav({ home: app.settings?.homeLocation || "", work: app.settings?.workLocation || "", speak: (t) => app.navSpeak?.(t) }));
+    ws.setApps([
+      { id: "chat", title: "SOHBET", icon: "✉", open: () => { ws.show("comms", true); setTimeout(() => input.focus(), 30); } },
+      { id: "live", title: "CANLI MOD", icon: "◉", open: () => $("#btn-live").click() },
+      { id: "map", title: "HARİTA", icon: "⌖", open: () => getLocation({ home: app.settings?.homeLocation || "", allowGps: true }).then((c) => openMap({ title: "KONUMUNUZ", center: c, places: [], here: c, zoom: 15 })).catch((e) => sys("🗺 " + e.message)) },
+      { id: "nav", title: "NAVİGASYON", icon: "➚", open: navOpen },
+      { id: "3d", title: "3D TASARIM", icon: "◈", open: () => (panels.lastModel ? open3d({ spec: panels.lastModel, show: true }) : open3d({ spec: presetSpec("drone"), name: "Örnek · Keşif dronu", show: true })) },
+      { id: "chem", title: "KİMYA", icon: "⚗", open: () => openScience({ type: "chem_show" }) },
+      { id: "phys", title: "FİZİK", icon: "⚛", open: () => openScience({ type: "phys_show" }) },
+      { id: "sim", title: "SİMÜLATÖR", icon: "⌁", open: () => simOpen({ name: "Örnek · LED", kind: "arduino", board: "uno", code: "void setup() {\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(13, HIGH);\n  delay(500);\n  digitalWrite(13, LOW);\n  delay(500);\n}\n" }) },
+      { id: "web", title: "WEB AJANI", icon: "⊕", open: () => web.open() },
+      { id: "projects", title: "PROJELER", icon: "⌬", open: () => openProjects() },
+      { id: "screen", title: "EKRAN", icon: "▣", open: () => ws.show("screen", true) },
+      { id: "pair", title: "EŞLEŞTİR", icon: "⇄", open: () => openPair() },
+      { id: "settings", title: "AYARLAR", icon: "⚙", open: () => openSettings() },
+    ]);
+    ws.onCommand = (text) => app.send(text);
+    ws.onDemo = () => panels.demo();
+    // PC penceresinde (pywebview) ⛶ gerçek tam ekran yapar; tarayıcıda sayfa tam ekranı
+    if (window.pywebview && app.mode === "host") ws.nativeFull = () => app.api("/api/app/window", { method: "POST", body: { action: "fullscreen" } }).catch(() => {});
+    ws.on_("enter", () => panels.mount()).on_("exit", () => panels.unmount());
     if (Workshop.wanted() && Workshop.fits()) setTimeout(() => { ws.enter(); wsBtn?.classList.add("on"); }, 60);
   }
 
@@ -574,6 +600,7 @@ export function initUI(app) {
           const stl = r.stl && r.stl.byteLength < 15e6 ? b64(r.stl) : "";
           app.mediaResult(ev.id, { png: r.png, stl, spec: r.spec, warnings: r.warnings, stats: r.stats, parts: r.parts });
           model3dCard({ ...ev, spec: r.spec, png: r.png });
+          panels.model(r.spec, { name: ev.name });
           if (ev.show !== false) open3d({ ...ev, spec: r.spec, warnings: r.warnings });
         })).catch((e) => app.mediaResult(ev.id, { error: e.message }));
         break;
@@ -586,8 +613,11 @@ export function initUI(app) {
         if (ev.prefer && (ev.prefer === "remote") !== app.isRemote()) break;  // isteyen cihazda aç
         if (ev.png) model3dCard(ev);
         if (ev.show !== false) open3d(ev);
+        panels.model(ev.spec, { name: ev.name });
         break;
       case "files_changed": if (!$("#projects").classList.contains("hidden")) openProjects(); break;
+      case "panel_show": if (mediaMine(ev)) panels.show(ev.panel || ev); break;
+      case "panel_close": panels.close(ev.id || "all"); break;
       case "profile_changed":
         if (app.mode === "host" && hostSettings && ev.profile) { Object.assign(hostSettings.agent, { address: ev.profile.address, wit: ev.profile.wit, persona_note: ev.profile.persona_note, home: ev.profile.home }); }
         break;

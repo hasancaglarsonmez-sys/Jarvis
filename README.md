@@ -35,7 +35,8 @@ Holografik arayüzlü, sesle ve yazıyla çalışan bir asistan. Bilgisayarı si
 - **Kamera + sinematik reklam:** “Bunun reklamını yap” → ürünü kameraya gösterirsiniz (PC kamerası ya da telefon), Jarvis ürünü tanır, senaryo yazar, seslendirir; kamera hareketleri, ışık süpürmesi, parçacıklar ve kinetik yazıyla ~1 dakikada filmi üretip kaydeder (yatay, dikey Reels/TikTok ya da kare).
 - **Kendini geliştirme:** “Sağ üst köşeye alışkanlık takipçisi ekle”, “arayüze yılbaşı ışıkları koy”. Jarvis önce kısa bir **tasarım planı** çıkarır, kodu yazar (Claude Code hesabınızla ya da kendi beyniyle), **testlerini çalıştırır**, hata varsa 4 tura kadar kendisi düzeltir, sohbette yeni özelliğin **canlı önizlemesini** gösterir ve “X testin X'i geçti. **Kurayım mı?**” diye sorar; **onay vermeden hiçbir şey kurulmaz**. Kurulu bir özelliği değiştirmek istediğinizde (“takipçiye haftalık grafik ekle”) sıfırdan yazmaz, mevcut kodu günceller, verilerinizi korur, sürümü yükseltir, eski sürümü yedekler (“eski sürüme dön”). Düzeltmek zorunda kaldığı hataları **ders** olarak hatırlar ve sonraki işlerde tekrarlamaz. **PC'siz telefonda da çalışır** (Gemini anahtarıyla). Kaynaktan çalışıyorsa kendi Python kodunu da değiştirebilir (tüm testler geçerse, onayla birleştirir, tek komutla geri alınır).
 - **Film atölyesi görünümü:** Açık gri başlık şeritli paneller, yanlarda dönen şema (drone ya da simüle edilen kartın pin çağrıları) ve sesli komutları büyük harflerle yazan komut şeridi, ortada gökkuşağı parçacık küresi. Telefonda da aynı görünüm. Ayarlar → *Görünüm*'den klasik HUD'a dönülebilir.
-- **ATÖLYE arayüzü:** Tam ekran, işletim sistemi gibi çok pencereli mavi şema görünümü: parçacık küresi, sinir ağı, terminal akışı, telemetri, dönen şema, sohbet ve ekran pencereleri. Pencereler sürüklenir, boyutlanır, yerleşim hatırlanır (▦ ya da Ctrl+Alt+A).
+- **Jarvis OS (ATÖLYE arayüzü):** PC'de ve yatay iPad'de açılışta gelen, işletim sistemi gibi çalışan tam ekran görünüm: parçacık küresi, sinir ağı, terminal akışı, telemetri, dönen şema, sohbet ve ekran pencereleri. Alttaki görev çubuğunda açık pencereler, panel sayısı ve saat; **◈ JARVIS** başlat menüsünde uygulamalar (harita, navigasyon, 3D, kimya, fizik, simülatör, web ajanı…) ve komut kutusu (yazdığınız şey uygulama değilse Jarvis'e komut olarak gider). Harita, 3D ve simülatör gibi uygulamalar ekranı kaplamaz, taşınıp boyutlanan pencerede açılır. Pencereler sürüklenir, küçültülür, yerleşim hatırlanır (▦ ya da Ctrl+Alt+A; başlat menüsü Ctrl+Alt+Boşluk). Klasik görünüme ⏻ ile dönülür.
+- **Jarvis'in açtığı paneller:** Bir şeyi göstermek anlatmaktan iyiyse Jarvis kendisi ekranda panel açar: karşılaştırmalar **tablo**, adımlar **kontrol listesi**, ölçümler **gösterge**, değişen değerler **grafik**, planlar **zaman çizelgesi**, bağlantılar ve veri akışı **akış şeması**, kod **renkli kod**, cihazlar **tel kafes şema** (parça etiketleriyle; 3D model gösterildiyse onun şeması). Paneller açık pencereleri ve sohbeti örtmeyecek boş yere yerleşir; telefonda sohbette kart olarak görünür, ⤢ ile tam ekran açılır. "Bunları tabloda karşılaştır", "akış şemasını çiz", "panelleri kapat" diyebilirsiniz; başlat menüsündeki *ÖRNEK PANELLER* neler açabildiğini gösterir.
 - **Diğer:** Google ile güncel arama, web sayfası okuma, hava durumu, hatırlatma, hafıza (“adımı hatırla”).
 
 ---
@@ -70,7 +71,8 @@ Sağ üstteki **⚙ Ayarlar** → *Yapay zekâ*:
 | **Ctrl+Alt+L** | Canlı Mod aç/kapat |
 | **Ctrl+Alt+X** | Durdur (konuşmayı ve görevi) |
 | **Ctrl+Alt+H** | Pencereyi göster |
-| **Ctrl+Alt+A** | ATÖLYE (tam ekran çok pencereli arayüz) aç/kapat |
+| **Ctrl+Alt+A** | Jarvis OS (tam ekran çok pencereli arayüz) aç/kapat |
+| **Ctrl+Alt+Boşluk** | Jarvis OS başlat menüsü (uygulamalar + komut kutusu) |
 
 PC penceresini doğrudan tam ekran ATÖLYE ile açmak için: Ayarlar → Sunucu → *Tam ekran ATÖLYE ile aç* ya da `Jarvis.exe --atolye`.
 

@@ -438,6 +438,22 @@ def main(argv: list[str] | None = None):
 
     core.bus.subscribe(lambda ev: show() if ev["type"] == "show_window" else None)
 
+    def window_control(ev):
+        # Jarvis OS görev çubuğu: ⛶ gerçek tam ekran, büyüt/küçült
+        if ev["type"] != "window_control":
+            return
+        w = window_ref.get("w")
+        if w is None:
+            return
+        fn = {"fullscreen": "toggle_fullscreen", "maximize": "maximize", "minimize": "minimize",
+              "restore": "restore"}.get(ev.get("action"))
+        try:
+            if fn:
+                getattr(w, fn)()
+        except Exception as e:  # pragma: no cover
+            log.info("Pencere komutu uygulanamadı (%s): %s", fn, e)
+    core.bus.subscribe(window_control)
+
     def quit_for_update(ev):
         # Yeni sürüm açılıyor: bu (eski) kopya kapanıp portu bıraksın
         if ev["type"] != "quit_app":
@@ -452,10 +468,13 @@ def main(argv: list[str] | None = None):
         try:
             import webview  # type: ignore
             full = cfg.server.workshop or args.atolye
-            w = webview.create_window("J.A.R.V.I.S.", url + ("#atolye" if full else ""),
-                                      width=1180, height=800, min_size=(760, 520),
-                                      background_color="#05080f", text_select=True,
-                                      fullscreen=full)
+            opts = dict(width=1180, height=800, min_size=(760, 520), background_color="#05080f",
+                        text_select=True, fullscreen=full)
+            try:  # Jarvis OS geniş ekranda büyütülmüş açılır (pywebview 5+)
+                w = webview.create_window("J.A.R.V.I.S.", url + ("#atolye" if full else ""),
+                                          maximized=not full, **opts)
+            except TypeError:
+                w = webview.create_window("J.A.R.V.I.S.", url + ("#atolye" if full else ""), **opts)
             window_ref["w"] = w
             # Pencere kapatılınca tepsiye küçül (tepsi varsa)
             if tray is not None:
