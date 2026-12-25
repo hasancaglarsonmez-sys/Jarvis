@@ -143,6 +143,8 @@ export function buildModel(THREE, spec, { quality = 1, edgeAngle = 24 } = {}) {
     parent.remove(node);
     const a = p.array;
     const count = a?.count || 1;
+    // merkeze göre konum bir kez hesaplanır: kopyalar ilk örneğin kaydırılmış konumunu yeniden kaydırmasın
+    const rel = a?.radial ? node.position.clone().sub(new THREE.Vector3(...a.center)) : null;
     for (let i = 0; i < count; i++) {
       const inst = i === 0 ? node : node.clone(true);
       if (a?.radial) {
@@ -150,7 +152,7 @@ export function buildModel(THREE, spec, { quality = 1, edgeAngle = 24 } = {}) {
         pivot.position.set(...a.center);
         const step = Math.abs(a.angle) >= 360 ? a.angle / count : a.angle / Math.max(1, count - 1);
         pivot.rotation[a.radial] = ((a.start || 0) + step * i) * D2R;
-        inst.position.sub(new THREE.Vector3(...a.center));
+        inst.position.copy(rel);
         pivot.add(inst);
         holder.add(pivot);
       } else {

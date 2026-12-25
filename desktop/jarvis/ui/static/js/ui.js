@@ -582,6 +582,10 @@ export function initUI(app) {
         if (ev.prefer && (ev.prefer === "remote") !== app.isRemote()) break;
         openScience(ev);
         break;
+      case "model3d_progress":  // tasarım motoru tarifi yazarken: kaç parça yazıldı
+        if (ev.prefer && (ev.prefer === "remote") !== app.isRemote()) break;
+        sub(`› 3D tasarım · ${ev.parts | 0} parça`);
+        break;
       case "model3d_show":
         if (ev.prefer && (ev.prefer === "remote") !== app.isRemote()) break;  // isteyen cihazda aç
         if (ev.png) model3dCard(ev);

@@ -123,13 +123,109 @@ async def test_make_3d_model_for_live_writes_spec_itself(ws):
     res = await model3d.make_3d_model("dört pervaneli keşif dronu", "Keşif dronu", ctx=c)
     assert res.ok, res.text
     assert (ws / "3d" / "kesif_dronu" / "model.json").exists()
-    assert [t for t, _ in calls] == ["smart", "smart"] and "geçersiz" in calls[1][1]
+    assert [t for t, _ in calls] == ["fast", "fast"] and "geçersiz" in calls[1][1]  # beklerken hızlı model
     assert hub.calls and hub.calls[0][1]["prefer"] == "remote"
     from jarvis.tools.registry import registry
     live_specs = {s.name: s for s in registry.specs(LIVE_CATEGORIES)}
     assert live_specs["make_3d_model"].parameters["required"] == ["request"]
     assert "design_3d" not in live_specs, "büyük tarifli araç ses modeline verilmez"
     bad = SimpleNamespace(agent=SimpleNamespace(media=hub, router=SimpleNamespace(chat=Router().chat)), source="ui", bus=EventBus())
-    answers[:] = ["yok", "yine yok"]
+    answers[:] = ["yok", "yine yok", "hâlâ yok"]
     r2 = await model3d.make_3d_model("x", ctx=bad)
-    assert not r2.ok and "oluşturulamadı" in r2.text
+    assert not r2.ok and "çıkaramadı" in r2.text and "JSON" in r2.text, r2.text
+
+
+# ------------------------------------------------ v1.6.4: tasarım motoru zaman aşımı + hazır şablonlar
+def test_match_template_picks_the_object():
+    pick = lambda q: (model3d.match_template(q) or {}).get("name")
+    assert pick("Jarvis bana şey yap, ampul üç boyutlu modeli oluştur.") == "Ampul"
+    assert pick("bana yastık yap üç boyutlu model oluştur yastık") == "Yastık"
+    assert pick("YASTIK") == "Yastık"
+    assert pick("masa lambası tasarla") == "Masa lambası"
+    assert pick("robot kol yap") == "Robot kol"
+    assert pick("robot kollu araba") == "Araba"
+    assert pick("uzay mekiği modeli") == "Roket"
+    assert pick("sandalye") == "Sandalye"
+    assert pick("evet bunu yap") is None
+    assert pick("uçan halı") is None
+    a, b = model3d.match_template("ampul"), model3d.match_template("ampul")
+    a["name"] = "değişti"
+    assert b["name"] == "Ampul", "her çağrı kopya döndürür"
+
+
+def test_templates_are_valid_and_shared_with_ui():
+    ts = model3d.templates()
+    assert len(ts) >= 20 and len({t["id"] for t in ts}) == len(ts)
+    for t in ts:
+        data, warnings = model3d.parse_spec(json.dumps(t["spec"]))
+        assert not warnings, (t["id"], warnings)
+        for k in t["keys"]:
+            assert model3d.fold(k.rstrip("$")) == " " + k.rstrip("$") + " ", (t["id"], k)
+
+
+class StreamRouter:
+    """Akışla yanıt veren sahte yönlendirici: her çağrıda sıradaki davranışı uygular."""
+
+    def __init__(self, *steps):
+        self.steps, self.calls = list(steps), []
+
+    async def chat(self, messages, tools=None, tier="smart", max_tokens=None, on_text=None, **kw):
+        self.calls.append({"tier": tier, "max_tokens": max_tokens, "last": messages[-1].content})
+        step = self.steps.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        if isinstance(step, float):
+            import asyncio
+            await asyncio.sleep(step)
+            step = DRONE
+        for i in range(0, len(step), 300):
+            await on_text(step[i:i + 300])
+        return SimpleNamespace(text=step)
+
+
+async def test_design_spec_fast_streaming_with_progress():
+    r, seen = StreamRouter(DRONE), []
+    spec, err = await model3d.design_spec(r, "drone", on_progress=lambda n: seen.append(n))
+    assert spec and not err
+    assert r.calls[0]["tier"] == "fast" and r.calls[0]["max_tokens"] == model3d.DESIGN_TOKENS
+    assert seen and seen == sorted(seen) and seen[-1] >= 3, seen
+
+
+async def test_design_spec_timeout_retries_shorter(monkeypatch):
+    monkeypatch.setattr(model3d, "DESIGN_TIMEOUT", 0.05)
+    r = StreamRouter(1.0, DRONE)
+    spec, err = await model3d.design_spec(r, "drone")
+    assert spec and len(r.calls) == 2 and "sade tut" in r.calls[1]["last"]
+
+
+async def test_design_spec_quota_and_connection_errors(monkeypatch):
+    from jarvis.llm.types import LLMError
+    quota = LLMError("Tüm sağlayıcılar başarısız oldu:\n- gemini: ücretsiz modellerin kotası şu an dolu "
+                     "(gemini-flash-latest). En erken gemini-flash-latest 14:05'te açılıyor.")
+    r = StreamRouter(quota)
+    spec, err = await model3d.design_spec(r, "drone")
+    assert spec is None and len(r.calls) == 1 and "kota" in err and "Tüm sağlayıcılar" not in err
+
+    async def fast_sleep(_s):
+        return None
+    monkeypatch.setattr(model3d.asyncio, "sleep", fast_sleep)
+    r = StreamRouter(LLMError("gemini: bağlantı hatası: "), LLMError("gemini: bağlantı hatası: "))
+    spec, err = await model3d.design_spec(r, "drone")
+    assert spec is None and len(r.calls) == 2 and "bağlanılamadı" in err
+
+
+async def test_make_3d_model_falls_back_to_template(ws):
+    from jarvis.llm.types import LLMError
+    hub = FakeHub({"spec": None, "png": PNG, "warnings": []})
+    router = StreamRouter(LLMError("Tüm sağlayıcılar başarısız oldu:\n- gemini: ücretsiz modellerin kotası şu an dolu."))
+    bus, got = EventBus(), []
+    c = SimpleNamespace(agent=SimpleNamespace(media=hub, router=router), source="ios", bus=bus)
+    res = await model3d.make_3d_model("Jarvis bana şey yap, ampul üç boyutlu modeli oluştur.", ctx=c)
+    assert res.ok, res.text
+    assert "hazır şablon" in res.text and "kota" in res.text and "Ampul" in res.text
+    saved = json.loads((ws / "3d" / "ampul" / "model.json").read_text(encoding="utf-8"))
+    assert saved["name"] == "Ampul" and len(saved["parts"]) >= 6
+    assert hub.calls and hub.calls[0][1]["prefer"] == "remote"
+    nothing = SimpleNamespace(agent=SimpleNamespace(media=hub, router=StreamRouter(LLMError("kota dolu"))), source="ui", bus=bus)
+    r2 = await model3d.make_3d_model("uçan halı", ctx=nothing)
+    assert not r2.ok and "çıkaramadı" in r2.text and "kota" in r2.text
