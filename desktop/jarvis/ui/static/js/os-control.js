@@ -11,16 +11,16 @@ const fail = (t) => { throw new Error(t); };
 const isPanel = (t) => !t || /^(son |bu |açık )?panel(i|e)?$/i.test(t);
 
 /**
- * d: { ws, bench, panels, director, gallery(), scene(ad) }
- *  gallery/scene: Jarvis OS kapalıyken (telefon, klasik görünüm) proje listesi ve sahne.
+ * d: { ws, bench, panels, director, deck, files(), handsFree(açık) }
+ *  deck: Jarvis OS kapalıyken telefon sahnesi (os-deck.js) · files: o da kapalıysa (klasik görünüm) proje listesi.
  */
 export function screenControl(d) {
   const { ws, bench, panels, director } = d;
-  const os = () => !!ws?.on;
+  const os = () => !!ws?.on, deck = () => (!os() && d.deck?.on() ? d.deck : null);
   const cmd = async (a, arg) => { const r = await bench.cmd(a, arg); if (!r?.ok) fail(r?.text || "yapılamadı"); return r.text; };
   /** Proje komutu gelince proje sahnesi göz önünde olsun. */
   const stage = () => {
-    if (!os()) return d.scene?.("proje");
+    if (!os()) return deck() ? deck().scene() : d.files?.();
     if (ws.vd > 2) ws.setDesk(2);
     const w = ws.wins.get(ws.vd === 2 ? "atolye" : "proje"); if (w?.hidden) ws.show(w.id, true);
   };
@@ -35,15 +35,21 @@ export function screenControl(d) {
       case "auto_panels": { const on = /^(off|kapal[ıi]|kapat)$/i.test(m) ? "off" : /^(task|görev)/i.test(m) ? "task" : "all"; setAutoMode(on); if (on === "off") director?.clear(); d.onMode?.(on); return on === "off" ? "otomatik paneller kapalı" : "otomatik paneller açık"; }
       case "hands_free": { const on = !/^(off|kapal[ıi]|kapat)$/i.test(m); if (!d.handsFree) fail("Bu ekranda ayarlanamıyor, efendim."); return Promise.resolve(d.handsFree(on)).then((x) => x || (on ? "eller serbest açık" : "eller serbest kapalı")); }
       case "voice_help": panels.show({ id: "sesli-komutlar", kind: "list", title: "SESLE YAPABİLECEKLERİNİZ", items: helpItems().flatMap(([g, l]) => [{ label: g, status: "active" }, ...l.map((x) => ({ label: "“" + x + "”" }))]).slice(0, 40), note: "Düğmeye basmanız gerekmez: söylemeniz yeter." }); return "sesli komutlar ekranda";
-      case "projects": return ready().then(() => { if (os()) { ws.setDesk(3); if (ws.wins.get("galeri")?.hidden) ws.show("galeri", true); } else d.gallery?.(); return cmd("list"); });
+      case "projects": return ready().then(() => { if (os()) { ws.setDesk(3); if (ws.wins.get("galeri")?.hidden) ws.show("galeri", true); } else if (deck()) deck().gallery(); else d.files?.(); return cmd("list"); });
       case "project_open": return ready().then(async () => { const text = t === "next" || t === "prev" ? await cmd(t) : await cmd("open", t); stage(); return text; });
       case "project_view": return ready().then(async () => { const v = m || t; stage(); return VIEWS.includes(v) ? cmd("view", v) : cmd(v); });
       case "project_part": return ready().then(async () => { const text = await cmd("part", t); stage(); return text; });
-      case "open_app": if (/^(projeler(im)?|proje galerisi|galeri)$/i.test(t)) return control({ action: "projects" }); return undefined;
+      case "open_app":
+        if (/^(projeler(im)?|proje galerisi|galeri)$/i.test(t)) return control({ action: "projects" });
+        if (deck() && /^(sohbet|chat|mesajlar|comms|yazışma)$/i.test(t)) { deck().setSize("mini"); return "sohbet açık"; }
+        return undefined;
+      // telefonda "tam ekran": sahne sohbetin yerini de kaplar
+      case "fullscreen": if (!deck()) return undefined; deck().max(deck().size !== "full"); return deck().size === "full" ? "sahne tam boy" : "sohbet geri geldi";
+      case "focus_window": if (!deck() || !/^(next|prev)$/.test(t)) return undefined; deck().step(t === "next" ? 1 : -1); return "sahne değişti";
       // Jarvis OS kapalıyken "paneli kapat/büyüt/küçült": sahnedeki ya da sohbetteki son panel
       case "close_window": case "minimize_window": if (os() || !isPanel(t)) return undefined; { const e = panels.last(); if (!e) fail("Açık panel yok, efendim."); panels.close(e.p.id, { soft: true }); return "kapatıldı: " + e.p.title; }
-      case "maximize_window": if (os() || !isPanel(t)) return undefined; { const e = panels.last(); if (!e) fail("Açık panel yok, efendim."); panels.fullscreen(e); return "büyütüldü: " + e.p.title; }
-      case "restore_window": if (os() || !isPanel(t)) return undefined; return panels.exitFull() ? "eski boyutunda" : fail("Büyütülmüş panel yok, efendim.");
+      case "maximize_window": if (os() || !isPanel(t)) return undefined; { const e = panels.last(); if (!e) fail("Açık panel yok, efendim."); if (deck()) { deck().max(true); deck().show(e, { by: "user" }); } else panels.fullscreen(e); return "büyütüldü: " + e.p.title; }
+      case "restore_window": if (os() || !isPanel(t)) return undefined; if (deck()?.size === "full") { deck().max(false); return "eski boyutunda"; } return panels.exitFull() ? "eski boyutunda" : fail("Büyütülmüş panel yok, efendim.");
       case "switch_desktop": case "arrange": case "snap_window": case "reset_layout": case "minimize_all": case "notes": if (os()) return undefined; return fail("Bu ekranda pencere düzeni yok, efendim.");
     }
     return undefined;

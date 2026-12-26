@@ -1,6 +1,9 @@
 // Giriş noktası: ortamı algılar (PC'deki arayüz mü, iPhone/iPad uygulaması mı), arka ucu seçer,
 // sesi ve Canlı Mod'u bağlar.
 import { backgroundFx, bootSequence } from "./hud.js";
+import { filmBoot } from "./os-boot.js";
+import { PROBES } from "./os-code.js";
+import { filmTheme } from "./film.js";
 import { loadSettings, saveSettings, memory, fs, profileOf, applyProfile, profileEmpty, mergeHistory, outbox, flushOutbox, pcCache } from "./store.js";
 import { personaBlock, personaReminder, homeBlock } from "./persona.js";
 import { PCBackend } from "./backend-pc.js";
@@ -15,7 +18,7 @@ import { configureLocalWebAgent, localWebAgent } from "./webagent-local.js";
 import { LiveCam, SceneWatch } from "./livecam.js";
 import { exportBundle, importBundle, saveFile, pickFile, backupName, summary as xferSummary } from "./transfer.js";
 import { compose } from "./attach.js";
-import { confirmAnswer, confirmQuestion } from "./os-voice.js";
+import { confirmAnswer, confirmQuestion, loadRules } from "./os-voice.js";
 
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 const YES_SETTLE_MS = 700;   // "yap" + "ma" gibi parça parça gelen sözün devamı beklenir; "hayır" beklemez
@@ -33,7 +36,7 @@ async function probeSameOrigin() {
   } catch { return null; }
 }
 
-export const UI_VERSION = "1.7.0";
+export const UI_VERSION = "1.8.0";
 
 async function start() {
   backgroundFx(document.getElementById("fx"));
@@ -48,7 +51,15 @@ async function start() {
 
   const ver = document.getElementById("ver");
   if (ver) ver.textContent = "v" + (host ? health.version || UI_VERSION : UI_VERSION);
-  bootSequence([
+  if (filmTheme()) filmBoot([
+    ["arayüz", () => `sürüm ${UI_VERSION}`],
+    ["ekran", () => `${innerWidth}×${innerHeight} · ${+(devicePixelRatio || 1).toFixed(2)}x`],
+    ...Object.entries(PROBES),
+    ["sesli komutlar", async () => { const d = await loadRules(); if (!d) throw new Error("kurallar yüklenemedi"); return d.rules.length + " kural"; }],
+    ["mikrofon", async () => { if (!navigator.mediaDevices?.getUserMedia) throw new Error("bu sayfada kullanılamıyor"); const p = await navigator.permissions?.query({ name: "microphone" }).catch(() => null); return { granted: "izin verildi", denied: "izin verilmedi", prompt: "ilk kullanımda sorulur" }[p?.state] || "hazır"; }],
+    host ? ["sunucu", () => `${health.host} · Jarvis v${health.version || "?"}`] : ["bağlantı", () => (settings.pc.token ? `PC aranıyor: ${settings.pc.name || "PC"}` : "bu cihaz (PC'siz)")],
+  ]);
+  else bootSequence([
     "J.A.R.V.I.S. çekirdeği başlatılıyor…",
     ["Holografik arayüz", true],
     [host ? `PC bağlantısı: ${health.host} · Jarvis v${health.version || "?"}` : `Cihaz ajanı (PC'siz mod) · v${UI_VERSION}`, true],

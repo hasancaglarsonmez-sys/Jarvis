@@ -17,6 +17,7 @@ import { spectralSphere, dictation, filmTheme, setFilmTheme } from "./film.js";
 import { Bench, BENCH_TOOLS } from "./os-bench.js";
 import { Director, toolLabel, autoMode, setAutoMode } from "./os-director.js";
 import { screenControl } from "./os-control.js";
+import { Deck } from "./os-deck.js";
 import { loadRules, hintLines } from "./os-voice.js";
 import { perfMode, setPerfMode } from "./perf.js";
 import { openSimulator } from "./sim/panel.js";
@@ -115,7 +116,7 @@ export function initUI(app) {
   setFilmTheme(filmTheme());
   const reactor = buildCore($("#core"));
   const sphere = spectralSphere($("#sphere"), { compact: matchMedia("(max-width: 760px)").matches });
-  const band = dictation($("#dictation"), { onType: () => play("type") });
+  const band = dictation($("#dictation"), { onType: () => play("type"), hide: () => (document.body.classList.contains("deck-half") ? 8000 : 16000) });
   const core = {
     setLevel(v) { reactor.setLevel(v); sphere.setLevel(v); },
     setMode(m) { reactor.setMode(m); sphere.setMode(m); },
@@ -135,7 +136,7 @@ export function initUI(app) {
     else if (S.voice === "speaking" && st === "idle") st = "speaking";
     const wrap = $("#core-wrap");
     wrap.dataset.state = st;
-    wrap.classList.toggle("live", !!S.live?.active);
+    wrap.classList.toggle("live", !!S.live?.active); deck?.live(!!S.live?.active && (S.live.where === "device" || !app.isRemote()));
     core.setMode(st);
     const hearing = S.live?.active && S.liveHear && (st === "listening" || st === "speaking");
     wrap.classList.toggle("hearing", !!hearing);
@@ -336,7 +337,9 @@ export function initUI(app) {
     onChange: (b, why) => { if (why === "project") { ws?.s2Project(); if (ws?.on) ws.code?.fresh(); } deck?.changed(why); screenChanged(); },
   });
   bench.onCmd = (a, arg) => ws?.s2Send({ t: "view", a, arg });
-  const deck = null;
+  // TELEFON SAHNESİ: Jarvis OS kapalıyken (telefon, dar pencere) aynı pencereler sohbetin üstünde durur
+  const deck = typeof document !== "undefined" ? new Deck({ host: $("#core-wrap"), ws, bench, mic: () => $("#btn-mic").click(), onClose: (id) => { panels.close(id, { soft: true }); director.closed(id); } }) : null;
+  if (ws) ws.onCode = (...a) => deck?.code(...a);
   // Jarvis'in kendi açtığı paneller: Jarvis OS'ta pencere, telefonda sahne, klasik temada sohbet kartı
   const panels = new PanelHost({ workshop: ws, addCard, deck });
   const working = () => S.status === "thinking" || S.status === "acting" || S.tools > 0 || ["thinking", "acting"].includes(S.live?.active ? S.live.state : "");
@@ -351,8 +354,10 @@ export function initUI(app) {
     }),
   });
   panels.onClosed = (id) => director.closed(id);
-  const screen = screenControl({ ws, bench, panels, director, gallery: () => (deck?.on() ? deck.gallery() : openProjects()), scene: (n) => (deck?.on() ? deck.scene(n) : openProjects()), handsFree: (on) => app.handsFree(on) });
-  loadRules().then(() => { if (ws) ws.hints = hintLines(); deck?.changed("rules"); });
+  // dikte bandı 2. monitörde de aynı anda akar
+  if (ws) { const own = { ...band }; for (const k of Object.keys(own)) band[k] = (...a) => { own[k](...a); ws.s2Send({ t: "say", k, a }); }; }
+  const screen = screenControl({ ws, bench, panels, director, deck, files: () => openProjects(), handsFree: (on) => app.handsFree(on) });
+  loadRules().then(() => { const h = hintLines(); if (ws) ws.hints = h; if (deck) deck.hints = h; });
   // ekran durumu Jarvis'e bildirilir: "bunu parçala", "ekrandaki proje", "paneli kapat" sözlerini anlasın
   let stateT = 0, stateS = "";
   function screenChanged() { clearTimeout(stateT); stateT = setTimeout(sendScreen, 350); }
@@ -411,6 +416,7 @@ export function initUI(app) {
     addEventListener("keydown", (e) => { if (e.key === "F11" && !e.repeat) { e.preventDefault(); ws.fullscreen(); } });
     ws.on_("enter", () => { deck?.sync(); panels.mount(); if (!bench.prj) bench.refresh("", { quiet: true }); }).on_("exit", () => { panels.unmount(); setTimeout(() => deck?.sync(), 0); });
     if (Workshop.wanted() && Workshop.fits()) setTimeout(() => { ws.enter(); wsBtn?.classList.add("on"); }, 60);
+    else deck.sync();
   }
   director.start();
 
@@ -1446,7 +1452,7 @@ export function initUI(app) {
     bindTransfer(b);
     $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
     $("#ui-vol").oninput = (e) => { sfx.vol = +e.target.value; play("notify", { force: true }); };
-    $("#ui-theme").onchange = (e) => setFilmTheme(e.target.value === "film");
+    $("#ui-theme").onchange = (e) => { setFilmTheme(e.target.value === "film"); deck?.sync(); };
     $("#ui-perf") && ($("#ui-perf").onchange = (e) => setPerfMode(e.target.value));
     bindScreenFields();
     bindMapTiles();
@@ -1594,7 +1600,7 @@ export function initUI(app) {
     b.innerHTML = html;
     $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
     $("#ui-vol").oninput = (e) => { sfx.vol = +e.target.value; play("notify", { force: true }); };
-    $("#ui-theme").onchange = (e) => setFilmTheme(e.target.value === "film");
+    $("#ui-theme").onchange = (e) => { setFilmTheme(e.target.value === "film"); deck?.sync(); };
     $("#ui-perf") && ($("#ui-perf").onchange = (e) => setPerfMode(e.target.value));
     bindScreenFields();
     bindMapTiles();

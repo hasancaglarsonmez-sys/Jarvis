@@ -272,14 +272,18 @@ export class Bench {
     }
   }
   /** Çizimin arkasındaki saydam mavi daire. */
-  disc(g, mx, cw, y0, bh, by) { g.fillStyle = "rgba(28,70,112,.34)"; g.beginPath(); g.arc(mx, lerp(y0 + bh, by, 0.52), Math.min(cw, by - y0 - bh) * 0.42, 0, TAU); g.fill(); }
+  disc(g, mx, cw, y0, bh, by) { g.fillStyle = "rgba(28,70,112,.34)"; g.beginPath(); g.arc(mx, lerp(y0 + bh, by, 0.52), Math.max(0, Math.min(cw, by - y0 - bh) * 0.42), 0, TAU); g.fill(); }
   /** Gerçek ölçü: 3D modelde model, devrede kart (küçük parçalar görünsün diye büyütülür, onların ölçüsü yazılmaz). */
   dims() { const sc = this.sc; if (!sc) return "—"; const c = this.prj.circuit; return (c ? c.layout.items[0].size.filter((_, i) => i !== 1) : this.prj.dims || sc.size.map((v) => v / sc.unit)).map((v) => Math.round(v)).join("×") + " mm"; }
   title(g, W, h, dpr, l = 0, r = 0) {
     const p = this.prj, cw = W - l - r, mx = l + cw / 2; g.fillStyle = "rgba(20,58,72,.84)"; g.fillRect(0, 0, W, h); g.fillStyle = "rgba(188,224,230,.9)"; g.fillRect(0, h, W, dpr);
-    const t = `${up(p.name)}`, fs = Math.round(h * 0.6); g.textBaseline = "middle"; g.textAlign = "center"; g.fillStyle = "#eef7f9"; g.font = `700 ${fs}px ${COND}`; g.fillText(t, mx, h / 2 + dpr * 0.5, cw * 0.6);
-    const tw = Math.min(cw * 0.6, g.measureText(t).width); g.font = `600 ${Math.round(fs * 0.72)}px ${COND}`; g.fillStyle = "rgba(180,214,220,.9)";
-    g.textAlign = "left"; g.fillText(this.i >= 0 ? `PRJ-${String(this.i + 1).padStart(2, "0")}` : p.sample ? "ÖRNEK" : "YENİ", l + 7 * dpr, h / 2 + dpr * 0.5); if (tw / 2 + 80 * dpr < cw / 2) g.fillText(` / ${up(p.kindName)}`, mx + tw / 2 + 3 * dpr, h / 2 + dpr * 0.5);
+    const t = `${up(p.name)}`, fs = Math.round(h * 0.6), y = h / 2 + dpr * 0.5, small = `600 ${Math.round(fs * 0.72)}px ${COND}`; g.textBaseline = "middle"; g.font = small; const rw = g.measureText(this.label).width;
+    if (cw < 330 * dpr) {   // dar (telefon): ad solda, durum sağda
+      g.textAlign = "left"; g.fillStyle = "#eef7f9"; g.font = `700 ${fs}px ${COND}`; g.fillText(t, l + 7 * dpr, y, cw - rw - 24 * dpr); g.font = small; g.textAlign = "right"; g.fillStyle = this.work ? "#ffd58a" : "rgba(200,232,238,.95)"; g.fillText(this.label, W - r - 7 * dpr, y); g.textAlign = "left"; g.textBaseline = "alphabetic"; return;
+    }
+    g.textAlign = "center"; g.fillStyle = "#eef7f9"; g.font = `700 ${fs}px ${COND}`; g.fillText(t, mx, y, cw * 0.6);
+    const tw = Math.min(cw * 0.6, g.measureText(t).width); g.font = small; g.fillStyle = "rgba(180,214,220,.9)"; const kn = ` / ${up(p.kindName)}`;
+    g.textAlign = "left"; g.fillText(this.i >= 0 ? `PRJ-${String(this.i + 1).padStart(2, "0")}` : p.sample ? "ÖRNEK" : "YENİ", l + 7 * dpr, y); if (mx + tw / 2 + g.measureText(kn).width + rw + 24 * dpr < W - r) g.fillText(kn, mx + tw / 2 + 3 * dpr, y);
     g.textAlign = "right"; g.fillStyle = this.work ? "#ffd58a" : "rgba(200,232,238,.95)"; g.fillText(this.label, W - r - 7 * dpr, h / 2 + dpr * 0.5); g.textAlign = "left"; g.textBaseline = "alphabetic";
   }
   foot(g, x, W, H, h, dpr) {
@@ -423,7 +427,7 @@ export class Bench {
       const iw = cw, ih = Math.round(ch - hh - 8 * dpr), c = this.thumb(`${id}|g`, iw, ih, (q) => this.miniature(p, q, iw, ih, dpr)); if (c) g.drawImage(c, x, y + hh);
       if (!c?.done) { g.fillStyle = "rgba(150,204,214,.8)"; g.font = `600 ${Math.round(9 * dpr)}px ${MONO}`; (p.files || []).slice(0, Math.floor((ch - hh) / (12 * dpr)) - 1).forEach((f, k) => g.fillText(f.name, x + 8 * dpr, y + hh + (k + 1.3) * 12 * dpr, cw - 16 * dpr)); }   // çizim hazırlanırken dosya listesi
       g.fillStyle = on ? "rgba(78,148,163,.95)" : "rgba(26,68,84,.86)"; g.fillRect(x, y, cw, hh); g.strokeStyle = on ? "rgba(236,247,250,.98)" : `rgba(${INK.teal},.65)`; g.lineWidth = (on ? 1.6 : 1) * dpr; g.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1); g.fillStyle = "#e8f3f5"; for (const [ex, ey] of [[x, y], [x + cw, y], [x, y + ch], [x + cw, y + ch]]) g.fillRect(ex - 1.5 * dpr, ey - 1.5 * dpr, 3 * dpr, 3 * dpr);
-      g.font = `700 ${Math.round(hh * 0.66)}px ${COND}`; g.fillStyle = "#f2f9fb"; g.textBaseline = "middle"; g.fillText(`${i + 1}  ${up(p.name)}`, x + 5 * dpr, y + hh / 2 + dpr * 0.5, cw * 0.7); g.textAlign = "right"; g.font = `600 ${Math.round(hh * 0.52)}px ${COND}`; g.fillStyle = "rgba(205,232,238,.9)"; g.fillText(KIND[kindOf(p)] + (p.board ? " · " + up(p.board) : ""), x + cw - 5 * dpr, y + hh / 2 + dpr * 0.5, cw * 0.3); g.textAlign = "left"; g.textBaseline = "alphabetic";
+      g.font = `700 ${Math.round(hh * 0.66)}px ${COND}`; g.fillStyle = "#f2f9fb"; g.textBaseline = "middle"; const tl = `${i + 1}  ${up(p.name)}`, nw = g.measureText(tl).width, kt = KIND[kindOf(p)] + (p.board ? " · " + up(p.board) : ""); g.fillText(tl, x + 5 * dpr, y + hh / 2 + dpr * 0.5, cw - 10 * dpr); g.textAlign = "right"; g.font = `600 ${Math.round(hh * 0.52)}px ${COND}`; g.fillStyle = "rgba(205,232,238,.9)"; if (nw + g.measureText(kt).width + 18 * dpr < cw) g.fillText(kt, x + cw - 5 * dpr, y + hh / 2 + dpr * 0.5); g.textAlign = "left"; g.textBaseline = "alphabetic";
       segBar(g, x + cw * 0.1, y + ch + 3 * dpr, cw * 0.9, 3.4 * dpr, on ? 1 : 0.3, T, { dpr }); hits.unshift({ x, y, w: cw, h: ch, act: () => { this.select(i, { by: "user" }); this.onChange(this, "pick"); } });
     }
     this.hits.set(g.canvas, hits);

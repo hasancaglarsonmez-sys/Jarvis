@@ -70,7 +70,7 @@ R.text = (root, p) => {
 
 R.list = (root, p) => {
   const its = p.items || [];
-  const done = its.filter((i) => i.status === "done").length, hasSt = its.some((i) => i.status);
+  const done = its.filter((i) => i.status === "done").length, hasSt = its.some((i) => i.status && i.status !== "active");   // yalnız "active": başlık vurgusudur, ilerleme değil
   root.innerHTML = `${hasSt ? `<div class="pn-prog"><span>${done}/${its.length} TAMAM</span><i style="--p:${its.length ? (done / its.length) * 100 : 0}%"></i></div>` : ""}
     <ol class="pn-list">${its.map((it, i) => `<li class="st-${it.status || "none"}" style="--i:${i}"><span class="pn-n">${pad2(i + 1)}</span><span class="pn-mk"></span>
       <span class="pn-l">${md(it.label)}${it.note ? `<small>${md(it.note)}</small>` : ""}</span>${it.value ? `<span class="pn-v">${esc(it.value)}</span>` : ""}</li>`).join("") || `<li class="st-none"><span class="pn-l">—</span></li>`}</ol>`;

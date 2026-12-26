@@ -80,14 +80,12 @@ body.film .tele .bar i { background: #9fdaee; box-shadow: none; }
 body.film #core { display: none; }
 #sphere { display: none; }
 body.film #sphere { display: block; height: var(--core-h); width: calc(var(--core-h) * 1.15); }
-#flank-l, #flank-r { display: none; }
+#flank-r { display: none; }
 body.film #center { container-type: inline-size; }
 body.film #core-wrap { width: 100%; }
-body.film #flank-l, body.film #flank-r { display: flex; }
+body.film #flank-r { display: flex; }
 body.film .flank { flex-direction: column; position: absolute; top: 4px; bottom: 4px; width: min(30%, 320px); z-index: 1; }
-body.film #flank-l { left: 0; }
 body.film #flank-r { right: 0; }
-body.film #bp { flex: 1; min-height: 0; width: 100%; display: block; }
 body.film #dictation { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; }
 body.film #dictation .dl { font: 700 15px/1.2 var(--cond); letter-spacing: .06em; color: #e9f6fb; }
 body.film #dictation .dl.cmd { padding: 6px 8px 6px 18px; position: relative; background: linear-gradient(90deg, rgba(40, 120, 155, .55), rgba(40, 120, 155, .2)); border-left: 2px solid #9fdaee; }
@@ -98,7 +96,6 @@ body.film #dictation:empty::before { content: "KOMUT BEKLENİYOR…"; font: 600 
 body.film #status-text { font-family: var(--cond); letter-spacing: .45em; text-shadow: none; }
 body.film #status-sub { font-family: var(--cond); }
 @container (max-width: 820px) {
-  body.film #flank-l { display: none; }
   body.film #flank-r { left: 6px; right: 6px; top: auto; bottom: 30px; width: auto; max-height: 62%; background: rgba(10, 30, 40, .78); padding: 0 8px 10px; }
   body.film #flank-r > h3 { display: none; }
   body.film #flank-r::before, body.film #flank-r::after { display: none; }
@@ -141,8 +138,6 @@ body.film .ws-c { display: none; }
 body.film .ws-win::after { content: ""; position: absolute; left: 10px; right: 26px; bottom: 5px; height: 2px; pointer-events: none;
   background: linear-gradient(90deg, #9fdaee 0 var(--rp), #1d3a47 var(--rp)); animation: render 17s ease-in-out infinite alternate; }
 body.film .ws-win[data-id="globe"] #sphere { display: none; }
-body.film .ws-win[data-id="schema"] #flank-l { position: static; width: auto; flex: 1; padding: 0; }
-body.film .ws-win[data-id="schema"] #flank-l > h3 { display: none; }
 body.film .ws-win .hud-box { box-shadow: none; }
 
 /* --------------------------------------------------------------- telefon */

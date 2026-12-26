@@ -82,7 +82,7 @@ export function spectralSphere(canvas, { compact = false } = {}) {
  */
 export function dictation(el, { onType, hide = 16000 } = {}) {
   let typing = Promise.resolve(), hideT = 0; const open = {};
-  const show = () => { el.classList.add("on"); clearTimeout(hideT); hideT = setTimeout(() => { if (!open.user && !open.assistant) el.classList.remove("on"); }, hide); };
+  const show = () => { el.classList.add("on"); clearTimeout(hideT); hideT = setTimeout(() => { if (!open.user && !open.assistant) el.classList.remove("on"); }, typeof hide === "function" ? hide() : hide); };
   const up = (s) => String(s).replace(/\s+/g, " ").trim().toLocaleUpperCase("tr-TR");
   const row = (cls) => { show(); const d = document.createElement("div"); d.className = "dl " + cls; const s = document.createElement("span"); d.appendChild(s); el.appendChild(d); while (el.children.length > 7) el.firstElementChild.remove(); return { d, s }; };
   const age = () => [...el.querySelectorAll(".dl")].forEach((x) => x.classList.add("old"));

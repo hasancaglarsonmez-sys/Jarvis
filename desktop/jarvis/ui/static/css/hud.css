@@ -10,8 +10,8 @@
   --ice: #e8f9ff;
   --text: #cfeefa;
   --muted: #6f97ab;
-  --gold: #ffc35a;        /* zırh altını */
-  --red: #ff4a3d;         /* zırh kırmızısı */
+  --gold: #ffc35a;        /* altın */
+  --red: #ff4a3d;         /* kırmızı */
   --ok: #57ffb0;
   --panel: rgba(6, 24, 40, .55);
   --line: rgba(var(--cy-rgb), .28);

@@ -1183,7 +1183,7 @@ export class Workshop {
   /** Jarvis'in yazdığı kod KOD penceresinde (ve 2. monitörde) harf harf yazılır. */
   pushCode(text, lang = "", title = "") {
     if (!String(text || "").trim()) return;
-    this.code?.push(text, lang, title); this.lift("code");
+    this.code?.push(text, lang, title); this.lift("code"); this.onCode?.(text, lang, title);
     this.s2Send({ t: "code", text: String(text).slice(0, 24000), lang, title });
     const w = this.wins.get("code");
     if (w && w.hidden && this.on && this.ready && this.onDesk(w)) this.show("code", true);
@@ -1229,7 +1229,7 @@ export class Workshop {
       else if (m.t === "s2-close" && m.id) { this.s2Map.delete(m.id); this.onPanelClose?.(m.id); }
     };
     this.s2Beat = setInterval(() => {
-      try { this.bc.postMessage({ t: "m-beat", state: this.state }); } catch { /* */ }
+      try { this.bc.postMessage({ t: "m-beat", state: this.state, link: { ...this.link }, plan: this.planF ?? null }); } catch { /* */ }
       if (this.s2Seen && !this.s2Live()) { this.s2Seen = 0; this.renderS2(); }
     }, 2000);
   }
@@ -1302,6 +1302,7 @@ export class Workshop {
         if (cf) this.pushCode(cf.text, cf.lang, cf.title);
         this.procs.push({ name: String(ev.name || "araç"), id: ev.id, info: firstArg(ev.args), out: "", t0: performance.now(), t1: 0, ok: true });
         if (this.procs.length > 40) this.procs.shift();
+        this.s2Send({ t: "proc", p: { id: ev.id, name: String(ev.name || "araç"), info: firstArg(ev.args) } });
         const to = TOOL_WIN.find(([re]) => re.test(ev.name))?.[1] || "proc"; if (this.visible(to)) this.cable("net", to, { ms: 2400 }); this.lift(to === "proje" ? "proc" : to);
         play("toolStart");
         break;
@@ -1311,6 +1312,7 @@ export class Workshop {
         this.log(ev.ok === false ? "err" : "ok", `${toolLabel(ev.name)} → ${out.slice(0, 160)}`); this.nodes?.done(ev.name, ev.ok !== false);
         const now = performance.now(), p = this.procs.findLast((x) => !x.t1 && (ev.id != null ? x.id === ev.id : x.name === ev.name)) || this.procs.findLast((x) => x.name === ev.name && !x.t1);
         if (p) Object.assign(p, { t1: now, ok: ev.ok !== false, out: firstLine(out) }); else this.procs.push({ name: String(ev.name || "araç"), info: "", out: firstLine(out), t0: now - 120, t1: now, ok: ev.ok !== false });
+        this.s2Send({ t: "proc-end", p: { id: ev.id, name: String(ev.name || "araç"), ok: ev.ok !== false, out: firstLine(out) } });
         play(ev.ok === false ? "toolErr" : "toolOk");
         break;
       }

@@ -180,14 +180,22 @@ export function cmdLine(name, args) {
   return `${name} ${parts.join(" ")}`.trim().slice(0, 220);
 }
 
+/** Bu cihazda o anda yapılan ölçümler: açılış ekranı ve "tanı" komutu aynılarını kullanır. */
+export const PROBES = {
+  "yerel depo": () => { localStorage.setItem("jarvis.diag", "1"); if (localStorage.getItem("jarvis.diag") !== "1") throw new Error("yazılamıyor"); localStorage.removeItem("jarvis.diag"); return `${localStorage.length} kayıt`; },
+  "3B çizim": () => { const g = document.createElement("canvas").getContext("webgl2"); if (!g) throw new Error("WebGL yok"); const v = g.getParameter(g.VERSION); g.getExtension("WEBGL_lose_context")?.loseContext(); return v; },
+  "ses": () => { const A = window.AudioContext || window.webkitAudioContext; if (!A) throw new Error("ses motoru yok"); return "hazır"; },
+  "ağ": () => { if (navigator.onLine === false) throw new Error("çevrimdışı"); return navigator.connection?.effectiveType || "çevrimiçi"; },
+};
+/** Tek ölçüm → { ok, ms, text } */
+export async function probe(fn) { const t0 = performance.now(); try { const text = (await fn()) ?? ""; return { ok: true, ms: performance.now() - t0, text }; } catch (e) { return { ok: false, ms: performance.now() - t0, text: e.message || String(e) }; } }
+export const probeLine = (name, r) => `${r.ok ? "[ OK ]" : "[HATA]"} ${name.padEnd(14)} ${r.ms.toFixed(1).padStart(7)} ms  ${r.text}`;
+
 /** Gerçek sistem denetimi: her satır o anda yapılan bir ölçümdür. */
 export async function diagnose(ws, print = () => {}) {
-  let bad = 0; const step = async (name, fn) => { const t0 = performance.now(); let r = "", ok = true; try { r = (await fn()) ?? ""; } catch (e) { ok = false; bad++; r = e.message || String(e); } print(`${ok ? "[ OK ]" : "[HATA]"} ${name.padEnd(14)} ${(performance.now() - t0).toFixed(1).padStart(7)} ms  ${r}`); play("tick"); await new Promise((f) => setTimeout(f, 90)); };
+  let bad = 0; const step = async (name, fn) => { const r = await probe(fn); if (!r.ok) bad++; print(probeLine(name, r)); play("tick"); await new Promise((f) => setTimeout(f, 90)); };
   await step("ekran", () => `${innerWidth}×${innerHeight} · ${Math.round((ws.ltele?.fps || 0) * 0.3)} kare/sn`);
-  await step("yerel depo", () => { localStorage.setItem("jarvis.diag", "1"); if (localStorage.getItem("jarvis.diag") !== "1") throw new Error("yazılamıyor"); localStorage.removeItem("jarvis.diag"); return `${localStorage.length} kayıt`; });
-  await step("3B çizim", () => { const g = document.createElement("canvas").getContext("webgl2"); if (!g) throw new Error("WebGL yok"); const v = g.getParameter(g.VERSION); g.getExtension("WEBGL_lose_context")?.loseContext(); return v; });
-  await step("ses", () => { const A = window.AudioContext || window.webkitAudioContext; if (!A) throw new Error("ses motoru yok"); return "hazır"; });
-  await step("ağ", () => { if (navigator.onLine === false) throw new Error("çevrimdışı"); return navigator.connection?.effectiveType || "çevrimiçi"; });
+  for (const k of Object.keys(PROBES)) await step(k, PROBES[k]);
   await step("sunucu", async () => { const r = await fetch("manifest.webmanifest", { cache: "no-store" }); if (!r.ok) throw new Error("HTTP " + r.status); return location.host; });
   await step("projeler", async () => { await ws.bench?.refresh(); return (ws.bench?.list.length || 0) + " proje"; });
   await step("yapay zekâ", () => { if (!ws.link?.brain) throw new Error("bağlı model yok"); return [ws.link.brain, ws.link.model].filter(Boolean).join(" · "); });
