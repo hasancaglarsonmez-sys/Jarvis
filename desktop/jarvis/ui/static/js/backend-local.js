@@ -135,7 +135,7 @@ export class LocalBackend {
             if (e.name === "AbortError") throw e;
             out.text = `HATA: ${e.message || e}`; ok = false;
           }
-          this.emit({ type: "tool_end", id: call.id, name: call.name, ok, result: out.text.slice(0, 400), elapsed: +((performance.now() - ts) / 1000).toFixed(2) });
+          this.emit({ type: "tool_end", id: call.id, name: call.name, ok, result: out.text.slice(0, RESULT_CHARS), elapsed: +((performance.now() - ts) / 1000).toFixed(2) });
           msgs.push({ role: "tool", text: out.text.slice(0, 14000), images: out.images, toolCallId: call.id, toolName: call.name, toolProviderId: call.providerId });
         }
         trimImages(msgs);
@@ -156,9 +156,11 @@ export class LocalBackend {
   }
 }
 
-function preview(args) {
-  const out = {};
-  for (const [k, v] of Object.entries(args || {})) { const s = typeof v === "string" ? v : JSON.stringify(v); out[k] = s.length > 300 ? s.slice(0, 300) + "…" : s; }
+// Araç olaylarının boyu: ekran süren işin kodunu/devresini canlı çizer ve sonuçtan panel çıkarır (agent/core.py ile aynı)
+export const ARG_CHARS = 6000, RESULT_CHARS = 4000;
+export function preview(args) {
+  const out = {}; let left = 14000;
+  for (const [k, v] of Object.entries(args || {})) { const s = typeof v === "string" ? v : JSON.stringify(v), cap = Math.max(300, Math.min(ARG_CHARS, left)); left -= Math.min(s.length, cap); out[k] = s.length > cap ? s.slice(0, cap) + "…" : s; }
   return out;
 }
 function trimImages(msgs) {

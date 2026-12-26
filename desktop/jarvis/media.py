@@ -158,7 +158,12 @@ class MediaHub:
         self.bus = bus
         self.pending: dict[str, asyncio.Future] = {}
         self.last_photo: Optional[tuple[bytes, str, float]] = None
-        self.clients = 0
+        self.clients = 0        # bağlı arayüzler (PC penceresi + telefonlar)
+        self.local = 0          # bunlardan kaçı bu bilgisayardaki Jarvis penceresi
+
+    def ready(self, prefer: str = "host") -> bool:
+        """İsteği yapacak ekran bağlı mı? ("host": PC penceresi, "remote": telefon/tablet)"""
+        return (self.clients - self.local if prefer == "remote" else self.local) > 0
 
     async def request(self, kind: str, timeout: float, **payload) -> Any:
         if self.clients <= 0:

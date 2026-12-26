@@ -116,10 +116,10 @@ test("telefon araçları: show_media paneli, os_control 2. monitör ve dağını
   T.show_media.run({ urls: ["https://youtu.be/dQw4w9WgXcQ", "ftp://x"], media: "video", title: "Montaj", screen: "second" }, ctx);
   assert.deepEqual([evs[1].panel.urls, evs[1].panel.media, evs[1].panel.screen], [["https://youtu.be/dQw4w9WgXcQ"], "video", 2]);
   assert.match(T.show_media.run({}, ctx), /^HATA/);
-  assert.match(T.os_control.run({ action: "second_screen" }, ctx), /2\. monitör/);
+  T.os_control.run({ action: "second_screen" }, ctx);
   T.os_control.run({ action: "arrange" }, ctx);
   T.os_control.run({ action: "arrange", mode: "tile" }, ctx);
-  assert.deepEqual(evs.filter((e) => e.type === "os_control").map((e) => e.action + ":" + e.mode), ["second_screen:collage", "arrange:collage", "arrange:tile"]);
+  assert.deepEqual(evs.filter((e) => e.type === "os_control").map((e) => e.action + ":" + e.mode), ["second_screen:", "arrange:collage", "arrange:tile"]);
   assert.ok(T.os_control.parameters.properties.mode.enum.includes("collage"));
   T.show_panel.run({ kind: "code", title: "radar.ino", text: "void setup() {}", screen: "second" }, ctx);
   assert.equal(evs.at(-1).panel.screen, 2);

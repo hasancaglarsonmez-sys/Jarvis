@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal, Optional
 from ..llm import LLMError, LLMRouter, Message
 from ..llm.types import ImagePart
 from ..tools.registry import Registry, ToolResult
-from . import persona, prompts
+from . import osvoice, persona, prompts, screen
 from .events import EventBus
 from .memory import Memory
 
@@ -153,6 +153,8 @@ class Agent:
         self.on_live = None  # app.py: Canlı Mod aç/kapat (async callable)
         self.game = None  # app.py: GamePilot (otonom oyun modu)
         self.web = None   # app.py: WebAgent (otonom web ajanı)
+        self.media = None  # app.py: MediaHub (arayüzden yanıt beklenen istekler)
+        self.screens = screen.Screens()   # bağlı arayüzlerin bildirdiği ekran durumu
         self.last_reply = ""
         bus.subscribe(self._journal)
 
@@ -208,6 +210,10 @@ class Agent:
                 if stopped else "Şu an yürüyen bir görev yok."
             await self.bus.emit("assistant_message", text=reply, session=session, final=True)
             return reply
+        if not images and session == "default" and source != "live":
+            reply = await self.screen_command(text, source)
+            if reply is not None:
+                return reply
         if self.busy:
             # Görev sürerken gelen mesaj, bir sonraki adımda modele iletilir
             self._inbox.append((text, list(images or [])))
@@ -222,6 +228,28 @@ class Agent:
             if self._task and self._task.cancelled():
                 return "Durduruldu."
             raise
+
+    async def screen_command(self, text: str, source: str) -> Optional[str]:
+        """"Parçalarına ayır", "render al", "paneli sağa al"…: yapay zekâya gitmeden ve süren görevi
+        bölmeden ekranda anında yapılır. Söz bir ekran komutu değilse (ya da ekran yoksa) None döner."""
+        kind = screen.who(source)
+        if self.media is None or not self.media.ready(kind):
+            return None
+        cmd = osvoice.parse(text, self.screens.has(kind))
+        if cmd is None:
+            return None
+        act = cmd["action"]
+        if not self.screens.get(kind).get("visible", True) and act not in screen.QUIET:
+            if act not in screen.OPENS:
+                return None   # Jarvis penceresi görünmüyor: söz büyük olasılıkla öndeki program için
+            await self.bus.emit("show_window")
+        await self.bus.emit("user_message", text=text, source=source, session="screen", screen=True)
+        ok, out = await screen.control(self.bus, self.media, action=act, target=cmd.get("target", ""),
+                                       n=cmd.get("n", 0), mode=cmd.get("mode", ""), prefer=kind)
+        reply = cmd["say"] if ok and cmd.get("say") else screen.sentence(out)
+        await self.bus.emit("assistant_message", text=reply, session="screen", source=source, final=True,
+                            fast=True, ok=ok)
+        return reply
 
     # ------------------------------------------------------------------ main
     async def _run(self, text: str, images: list[ImagePart], session: str, source: str) -> str:
@@ -292,6 +320,9 @@ class Agent:
                                                  if w["question"] else "")
                       + "\n- Kullanıcının bu işle ilgili isteklerini web_agent_control ile ilet; "
                         "ajan çalışırken tarayıcıya kendin dokunma.")
+        seen = self.screens.prompt(screen.who(source))
+        if seen:
+            extra = (extra + "\n" + seen).strip()
         system = prompts.build_system_prompt(
             user_name=self.cfg.agent.user_name, facts=facts, source=source, extra=extra,
             workspace=str(self.cfg.workspace_dir), hidden_categories=hidden, agent_cfg=self.cfg.agent)
@@ -370,7 +401,7 @@ class Agent:
                     result = await self.registry.call(call.name, call.args, ctx)
                     await self.bus.emit(
                         "tool_end", id=call.id, name=call.name, ok=result.ok,
-                        result=result.text[:400], elapsed=round(time.time() - t0, 2),
+                        result=result.text[:RESULT_CHARS], elapsed=round(time.time() - t0, 2),
                         has_image=bool(result.images), session=session)
                 content = result.text
                 if repeats[sig] >= 3:
@@ -381,13 +412,22 @@ class Agent:
             "Adım sınırına ulaştım; görevin bir kısmı tamamlanmamış olabilir."
 
 
+# Araç olaylarının arayüze giden boyu: ekran, süren işin kodunu/devresini/parça listesini canlı çizer ve
+# sonuçtan panel çıkarır (os-director.js, os-bench.js); 300-400 karakterlik özet buna yetmiyordu.
+ARG_CHARS, ARGS_TOTAL, RESULT_CHARS = 6000, 14000, 4000
+
+
 def _preview_args(args: dict) -> dict:
-    out = {}
+    out: dict = {}
+    left = ARGS_TOTAL
     for k, v in args.items():
         s = v if isinstance(v, (int, float, bool)) else json.dumps(v, ensure_ascii=False) \
             if not isinstance(v, str) else v
-        if isinstance(s, str) and len(s) > 300:
-            s = s[:300] + "…"
+        if isinstance(s, str):
+            cap = max(300, min(ARG_CHARS, left))
+            left -= min(len(s), cap)
+            if len(s) > cap:
+                s = s[:cap] + "…"
         out[k] = s
     return out
 

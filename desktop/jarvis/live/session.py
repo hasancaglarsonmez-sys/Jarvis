@@ -24,6 +24,7 @@ import time
 from typing import TYPE_CHECKING, Any, Optional
 
 from ..agent import prompts
+from ..agent.osvoice import confirm_answer, confirm_question
 from ..llm.gemini import function_declarations
 from ..llm.types import ToolSpec
 from ..voice.echo import EchoGate, SpokenLog, is_echo, is_hallucination
@@ -55,8 +56,8 @@ BLANK_RETRY = ("[sistem notu] Son yanıtın sese dönüşmedi (yalnızca iç bel
 # live3d: Canlı Mod'un sade 3D aracı (make_3d_model). Büyük JSON tarifli design_3d ses modeline verilmez
 LIVE_CATEGORIES = {"computer", "apps", "system", "web", "files", "memory", "browser", "meta",
                    "game", "science", "live3d"}
-YES = re.compile(r"\b(evet|onaylıyorum|onayla|tamam|olur|yap|devam|yes|okay|ok)\b", re.I)
-NO = re.compile(r"\b(hayır|iptal|vazgeç|yapma|dur|no|cancel)\b", re.I)
+YES_SETTLE_S = 0.7   # "yap" + "ma" gibi parça parça gelen sözün devamı beklenir; "hayır" beklemez
+IDLE_NOTE = "Sessizlik oldu; “Hey Jarvis” deyince yine buradayım."
 
 
 class SetupRejected(Exception):
@@ -233,6 +234,12 @@ class LiveSession:
         self._tool_tasks: dict[str, asyncio.Task] = {}
         self.speaker: Optional[Speaker] = None
         self.mic: Optional[Mic] = None
+        self._first = ""          # "Hey Jarvis" ile söylenen ilk söz: bağlanınca verilir
+        self._idle_s = 0.0        # bu kadar sessizlikte kapan (0: kapanma)
+        self._busy_at = 0.0       # son konuşma ya da iş
+        self._hold_mic = False    # onay sorusu başka ses yolundan okunuyor: mikrofonu gönderme
+        self._yes_task: Optional[asyncio.Task] = None
+        self._tts = None
         self._ctx = None
         self._unsub = None
 
@@ -256,8 +263,12 @@ class LiveSession:
                     return key
         return ""
 
-    async def start(self) -> dict:
+    async def start(self, first: str = "") -> dict:
+        """first: "Hey Jarvis" ile söylenen ilk söz (eller serbest); bağlantı kurulunca verilir ve
+        uzun sessizlikte oturum kendiliğinden kapanıp uyandırma kelimesine dönülür."""
         if self.active:
+            if first:
+                await self.send_text(first)
             return self.status()
         if not self.api_key():
             await self.core.bus.emit("error", message="Canlı Mod için Ayarlar'dan bir Gemini API "
@@ -265,6 +276,9 @@ class LiveSession:
             return self.status()
         self._stopping = False
         self._handle = None
+        self._first = first.strip()
+        self._idle_s = max(0.0, self.core.cfg.live.idle_minutes) * 60 if first else 0.0
+        self._busy_at = time.time()
         self._task = asyncio.create_task(self._run(), name="jarvis-live")
         return self.status()
 
@@ -396,13 +410,20 @@ class LiveSession:
                 self.speaker.close()
             self.mic = self.speaker = None
             self._ws = None
+            if self._yes_task:
+                self._yes_task.cancel()
+                self._yes_task = None
             if self._unsub:
                 self._unsub()
                 self._unsub = None
             if core.voice:
                 core.voice.set_paused(False)
             self.state = "off"
-            await core.bus.emit("live_state", **self.status())
+            note = {"note": IDLE_NOTE} if self._idle_s < 0 else {}
+            await core.bus.emit("live_state", **self.status(), **note)
+            lost, self._first = self._first, ""
+            if lost and not self._idle_s < 0:   # bağlanılamadı: söylenen söz kaybolmasın, normal yoldan yapılsın
+                core.submit(lost, source="voice")
 
     # ------------------------------------------------------------ kurulum
     def tool_specs(self, remote: bool = False) -> list[ToolSpec]:
@@ -411,7 +432,8 @@ class LiveSession:
         return [s for s in specs if s.name != "end_live"] if remote else specs
 
     def system_prompt(self) -> str:
-        return self._system_prompt()
+        """Telefondaki Canlı Mod için: ekran durumu da telefonun ekranınınkidir."""
+        return self._system_prompt("remote")
 
     def _tool_specs(self) -> list[ToolSpec]:
         specs = [s for s in self.core.registry.specs(LIVE_CATEGORIES) if s.name != "load_tools"]
@@ -429,7 +451,7 @@ class LiveSession:
                                                          "description": "Kısa sebep"}}}))
         return specs
 
-    def _system_prompt(self) -> str:
+    def _system_prompt(self, screen: str = "host") -> str:
         core = self.core
         facts = [t for _, t in core.memory.facts(30)]
         recent = core.memory.history("default", 30)
@@ -438,6 +460,9 @@ class LiveSession:
             lines = [("Kullanıcı" if r == "user" else "Jarvis", " ".join(t.split())[:360]) for r, t in recent]
             extra = ("## Son konuşma (yazılı sohbet ve önceki Canlı Mod oturumları; daha eskisi için "
                      "conversation_search)\n" + "\n".join(f"- {who}: {t}" for who, t in lines))
+        seen = core.agent.screens.prompt(screen)
+        if seen:
+            extra = (extra + "\n" + seen).strip()
         return prompts.build_system_prompt(
             user_name=core.cfg.agent.user_name, facts=facts, source="voice", extra=extra,
             workspace=str(core.cfg.workspace_dir), base=prompts.LIVE, agent_cfg=core.cfg.agent)
@@ -493,10 +518,15 @@ class LiveSession:
             self._session_at = time.time()
             self._last_frame_hash = ""
             self._frame_now.set()
+            first, self._first = self._first, ""
             tasks = [asyncio.create_task(self._mic_loop()),
                      asyncio.create_task(self._screen_loop()),
                      asyncio.create_task(self._recv_loop(ws)),
                      asyncio.create_task(self._level_loop())]
+            if self._idle_s > 0:
+                tasks.append(asyncio.create_task(self._idle_loop()))
+            if first:
+                await self.send_text(first)
             done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for t in pending:
                 t.cancel()
@@ -536,6 +566,22 @@ class LiveSession:
                 except Exception:
                     pass
 
+    async def _idle_loop(self):
+        """Eller serbest oturum: uzun süre konuşma ve iş yoksa kapanır; "Hey Jarvis" yine dinler."""
+        while True:
+            await asyncio.sleep(2)
+            core, now = self.core, time.time()
+            if self.state != "listening" or self._tool_tasks or (self.speaker and self.speaker.playing) \
+                    or core.bus.pending_confirms() or core.agent.busy \
+                    or (core.game and core.game.active) or (core.web and core.web.active):
+                self._busy_at = now
+            if now - max(self._busy_at, self._user_at) > self._idle_s:
+                log.info("Canlı Mod: %.0f sn sessizlik, uyandırma kelimesine dönülüyor", self._idle_s)
+                self._idle_s = -1.0   # kapanış notu ekrana yazılsın
+                self._stopping = True
+                asyncio.create_task(self.stop())
+                return
+
     async def _mic_loop(self):
         cfg = self.core.cfg.live
         assert self.mic is not None
@@ -545,7 +591,7 @@ class LiveSession:
                               coupling=self._gate.coupling if self._gate else None)
         while True:
             pcm = await self.mic.queue.get()
-            if self.core.voice and self.core.voice.muted:
+            if (self.core.voice and self.core.voice.muted) or self._hold_mic:
                 continue
             chunks = [pcm]
             speaker_mode = cfg.audio_mode == "speaker" and self.speaker
@@ -748,7 +794,7 @@ class LiveSession:
 
     # ------------------------------------------------------------- araçlar
     async def _run_tools(self, calls: list[dict]):
-        from ..agent.core import _preview_args
+        from ..agent.core import RESULT_CHARS, _preview_args
         bus = self.core.bus
         responses, images = [], []
         await self._set_state("acting")
@@ -780,7 +826,7 @@ class LiveSession:
                     raise
                 except Exception as e:
                     text, ok = f"{type(e).__name__}: {e}", False
-                await bus.emit("tool_end", id=cid, name=name, ok=ok, result=text[:400],
+                await bus.emit("tool_end", id=cid, name=name, ok=ok, result=text[:RESULT_CHARS],
                                elapsed=round(time.time() - t0, 2), has_image=False,
                                session="live")
                 responses.append({"id": cid, "name": name,
@@ -800,22 +846,63 @@ class LiveSession:
 
     # --------------------------------------------------------- onaylar
     async def _on_bus(self, ev: dict):
-        if ev.get("type") == "confirm_request" and self.active:
-            # Model araç yanıtını beklerken konuşamaz: bip sesi + HUD penceresi.
+        if not self.active:
+            return
+        t = ev.get("type")
+        if t == "confirm_request":
+            # Model araç yanıtını beklerken konuşamaz: soruyu Jarvis'in sesiyle burası sorar.
+            if self._user_text.strip():
+                await self._flush_user()   # işi isteyen söz ("evet, şunu sil") onay sanılmasın
+            asyncio.create_task(self._ask(confirm_question(ev.get("title", ""), ev.get("detail", ""))))
+        elif t in ("confirm_done", "confirm_timeout") and self._yes_task:
+            self._yes_task.cancel()
+            self._yes_task = None
+
+    async def _ask(self, question: str):
+        """Onay sorusunu seslendirir; ses Canlı Mod hoparlöründen çıkar ki yankı kapısı onu tanısın."""
+        from ..voice.tts import TTS, beep
+        try:
+            await asyncio.to_thread(beep, 880, 120)
+            cfg = self.core.cfg.voice
+            if cfg.tts_engine == "none":
+                return
+            tts = self.core.voice.tts if self.core.voice else self._tts
+            if tts is None:
+                tts = self._tts = TTS(cfg.tts_engine, cfg.tts_voice, cfg.tts_rate)
+            audio = await tts._synth(question)
+            if not self.core.bus.pending_confirms() or not self.speaker:
+                return   # bu sırada ekrandan yanıtlandı
+            self._bot_log.add(question)
+            if audio and audio[0] == "pcm":
+                self.speaker.feed(audio[1].tobytes())
+                return
+            self._hold_mic = True   # Windows sesi: seviyesi bilinmediği için bitene dek mikrofon bekler
             try:
-                from ..voice.tts import beep
-                await asyncio.to_thread(beep, 880, 120)
-            except Exception:
-                pass
+                await asyncio.to_thread(tts._play, audio)
+            finally:
+                self._hold_mic = False
+        except Exception as e:  # soru okunamasa da onay penceresi ekranda
+            log.info("onay sorusu seslendirilemedi: %s", e)
 
     async def _maybe_voice_confirm(self, heard: str):
-        pend = self.core.bus.pending_confirms()
+        bus = self.core.bus
+        pend = bus.pending_confirms()
         if not pend:
             return
-        text = self._user_text[-80:]
-        if NO.search(text):
-            self.core.bus.resolve_confirm(None, False)
+        if self._yes_task:
+            self._yes_task.cancel()
+            self._yes_task = None
+        text = self._user_text[-120:]
+        ans = confirm_answer(text)
+        if ans is None or is_echo(text, self._bot_log.recent()[-1:], during_playback=self._user_in_guard):
+            return
+        if not ans:
+            bus.resolve_confirm(pend[-1]["id"], False)
             self._user_text = ""
-        elif YES.search(text):
-            self.core.bus.resolve_confirm(None, True)
-            self._user_text = ""
+            return
+
+        async def settle():
+            await asyncio.sleep(YES_SETTLE_S)
+            if confirm_answer(self._user_text[-120:]) and bus.resolve_confirm(pend[-1]["id"], True):
+                self._user_text = ""
+        self._yes_task = asyncio.create_task(settle())

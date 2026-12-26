@@ -666,6 +666,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
 
         core.upgrader.clients += 1
         core.media.clients += 1
+        core.media.local += int(ws_local)
         try:
             await send({"type": "hello", **core.state(),
                         "history": core.memory.history_rows("default", 100)})
@@ -740,6 +741,10 @@ def create_app(core: "JarvisCore") -> FastAPI:
                                                      force=bool(msg.get("force")))
                 elif kind == "media_result":
                     core.media.resolve(str(msg.get("id", "")), msg)
+                elif kind == "os_state":
+                    # ekranda ne var (sahnedeki proje, açık paneller): "bunu parçala" sözü anlaşılsın
+                    core.agent.screens.update("host" if ws_local else "remote", msg.get("state"),
+                                              by=websocket)
                 elif kind == "upgrade_test_result":
                     core.upgrader.submit_results(str(msg.get("id", "")), msg.get("results") or [])
                 elif kind == "ping":
@@ -751,6 +756,8 @@ def create_app(core: "JarvisCore") -> FastAPI:
         finally:
             core.upgrader.clients -= 1
             core.media.clients -= 1
+            core.media.local -= int(ws_local)
+            core.agent.screens.drop(websocket)
             unsubscribe()
             if screen_task:
                 screen_task.cancel()
@@ -819,14 +826,25 @@ def list_projects(workspace: Path) -> list[dict]:
                 meta = json.loads(pj.read_text(encoding="utf-8"))
             except Exception:
                 meta = {}
-        files = [f for f in sorted(d.rglob("*")) if f.is_file() and f.stat().st_size < 2_000_000
-                 and not any(p.startswith(".") or p in ("build", "__pycache__", "node_modules")
-                             for p in f.relative_to(d).parts)][:80]
+        files = []
+        for f in sorted(d.rglob("*")):
+            if any(p.startswith(".") or p in ("build", "__pycache__", "node_modules")
+                   for p in f.relative_to(d).parts):
+                continue
+            try:
+                st = f.stat()
+            except OSError:   # bu sırada silinmiş dosya
+                continue
+            if f.is_file() and st.st_size < 2_000_000:
+                files.append({"name": f.relative_to(d).as_posix(), "path": f.relative_to(workspace).as_posix(),
+                              "size": st.st_size, "mtime": int(st.st_mtime)})
+            if len(files) >= 80:
+                break
         out.append({
             "name": meta.get("name") or d.name, "board": meta.get("board", ""), "kind": kind,
             "description": meta.get("description", ""),
             "path": d.relative_to(workspace).as_posix(),
-            "files": [{"name": f.relative_to(d).as_posix(),
-                       "path": f.relative_to(workspace).as_posix()} for f in files],
+            "mtime": max((f["mtime"] for f in files), default=int(d.stat().st_mtime)),
+            "files": files,
         })
     return out

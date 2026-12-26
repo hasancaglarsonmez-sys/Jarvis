@@ -109,6 +109,8 @@ class LiveConfig(BaseModel):
     min_speech: float = 380.0       # konuşma sayılacak en düşük mikrofon seviyesi (int16 RMS)
     sensitivity: str = "normal"     # mikrofon hassasiyeti: high (kısık ses) | normal | low (gürültülü ortam)
     auto_start: bool = False
+    wake_opens: bool = False        # "Hey Jarvis" tek komut yerine Canlı Mod'u açar (kesintisiz konuşma)
+    idle_minutes: float = 3.0       # "Hey Jarvis" ile açılan Canlı Mod bu kadar sessizlikte kapanır (0: kapanmaz)
 
 
 class OverlayConfig(BaseModel):

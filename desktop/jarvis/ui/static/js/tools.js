@@ -171,6 +171,10 @@ export async function templateSpec(request) {
   return matchTemplate(TEMPLATES, request);
 }
 
+// Ekran komutları (jarvis/tools/panels.py ile aynı listeler)
+export const OS_ACTIONS = ["open_app", "close_window", "minimize_window", "restore_window", "focus_window", "maximize_window", "snap_window", "minimize_all", "arrange", "switch_desktop", "move_to_desktop", "notify", "notes", "fullscreen", "reset_layout", "second_screen", "glass", "projects", "project_open", "project_view", "project_part", "clear_screen", "keep_panels", "auto_panels", "voice_help", "hands_free"];
+const VIEW_MODES = ["explode", "assemble", "render", "lines", "spin", "stop", "zoom_in", "zoom_out", "top", "front", "side", "iso", "reset"], ARRANGE_MODES = ["collage", "tile", "focus", "reset"];
+
 export function buildTools() {
   const T = [];
   const add = (name, description, parameters, run, opts = {}) => T.push({ name, description, parameters, run, ...opts });
@@ -485,18 +489,23 @@ export function buildTools() {
       return `Medya paneli açıldı: id=${raw.id} · ${raw.media === "video" ? "video" : "resim"} · ${urls.length ? urls.length + " bağlantı" : `"${q}" aranıyor (Wikimedia Commons)`}. Kullanıcıya kısaca "ekranda gösteriyorum" de; sonuç bulunamazsa panel bunu yazar.`;
     });
 
-  const OS_ACTIONS = ["open_app", "close_window", "minimize_window", "focus_window", "maximize_window", "minimize_all", "arrange", "switch_desktop", "move_to_desktop", "notify", "fullscreen", "reset_layout", "second_screen"];
-  add("os_control", "Jarvis OS ekranını YÖNETİR: uygulama aç (open_app), pencere kapat/küçült/öne al/büyüt, hepsini küçült (minimize_all), pencereleri düzenle (arrange; mode: collage film gibi dağınık/üst üste, tile ızgara, focus odaktaki büyük, reset varsayılan), 2. monitör ekranını aç (second_screen), sanal masaüstü değiştir (switch_desktop n=1-4), pencereyi masaüstüne taşı (move_to_desktop), bildirim göster (notify: title, text), tam ekran, düzeni sıfırla. Örnek: \"haritayı aç\" → open_app target=harita; \"pencereleri diz\" → arrange; \"2. masaüstüne geç\" → switch_desktop n=2. Uygulamalar: sohbet, canlı mod, harita, navigasyon, 3d, kimya, fizik, simülatör, web ajanı, projeler, ekran, eşleştir, ayarlar.",
-    S({ action: P("string", "yapılacak iş", { enum: OS_ACTIONS }), target: P("string", "uygulama ya da pencere adı; boşsa odaktaki pencere"), n: P("integer", "masaüstü numarası (1-4)"),
-      mode: P("string", "arrange biçimi", { enum: ["collage", "tile", "focus", "reset"] }), title: P("string", "bildirim başlığı"), text: P("string", "bildirim metni") }, ["action"]),
+  add("os_control", "Ekranı YÖNETİR; dönen yanıt ekranın gerçek sonucudur, olmadıysa öyle söyle. PROJELER (yapılan projelerin büyük teknik çizimi): projects = hepsini göster; project_open target=\"proje adı\" ya da next|prev|latest; project_view mode=explode (parçalarına ayır)|assemble|render|lines|spin|stop|zoom_in|zoom_out|top|front|side|iso|reset; project_part target=\"servo\" = parçayı işaretler, bağlantısını söyler. PANELLER: close_window target=\"panel\", clear_screen (hepsini topla), keep_panels (açık kalsın), auto_panels mode=on|task|off, voice_help, hands_free mode=on|off (kesintisiz sesli konuşma). UYGULAMA: open_app target (harita, navigasyon, 3d, kimya, fizik, simülatör, web ajanı, projeler, ayarlar), notify (title, text), fullscreen. GENİŞ EKRANDA PENCERELER: close_window, minimize_window, restore_window, focus_window, maximize_window, snap_window (mode: sağa|sola|yukarı|aşağı|ortaya), arrange (mode: collage film gibi dağınık, tile ızgara, focus, reset), minimize_all, switch_desktop n=1-4 (1 ana, 2 proje atölyesi, 3 projeler, 4 veri), move_to_desktop, second_screen (2. monitör), glass (saydamlık: more|less|off), reset_layout, notes. Örnek: \"haritayı aç\" → open_app target=harita; \"bunu parçala\" → project_view mode=explode; \"pencereleri düzenle\" → arrange.",
+    S({ action: P("string", "yapılacak iş", { enum: OS_ACTIONS }), target: P("string", "uygulama, pencere, proje ya da parça adı; pencere işlerinde boşsa odaktaki pencere"), n: P("integer", "masaüstü numarası (1-4)"),
+      mode: P("string", "arrange, snap_window, project_view, glass ve auto_panels için biçim", { enum: [...new Set([...ARRANGE_MODES, ...VIEW_MODES, "sağa", "sola", "yukarı", "aşağı", "ortaya", "more", "less", "on", "task", "off"])] }), title: P("string", "bildirim başlığı"), text: P("string", "bildirim metni") }, ["action"]),
     (a, ctx) => {
       if (!OS_ACTIONS.includes(a.action)) throw new Error("Bilinmeyen eylem: " + a.action);
-      const n = Math.round(+a.n || 0), target = String(a.target || "").trim().slice(0, 80);
+      const n = Math.round(+a.n || 0), target = String(a.target || "").trim().slice(0, 80); let mode = String(a.mode || "").trim().slice(0, 20);
       if (["switch_desktop", "move_to_desktop"].includes(a.action) && !(n >= 1 && n <= 4)) throw new Error("n 1-4 arası masaüstü numarası olmalı.");
-      if (["open_app", "move_to_desktop"].includes(a.action) && !target) throw new Error(a.action + " için target (uygulama/pencere adı) gerekli.");
+      if (["open_app", "move_to_desktop", "project_part"].includes(a.action) && !target) throw new Error(a.action + " için target (uygulama/pencere/parça adı) gerekli.");
       if (a.action === "notify" && !String(a.title || a.text || "").trim()) throw new Error("notify için title ya da text gerekli.");
-      ctx.emit({ type: "os_control", action: a.action, target, n, mode: ["collage", "tile", "focus", "reset"].includes(a.mode) ? a.mode : "collage", title: String(a.title || "").slice(0, 60), text: String(a.text || "").slice(0, 240) });
-      return { open_app: `Ekranda açıldı: ${target}.`, arrange: "Pencereler düzenlendi.", switch_desktop: `Masaüstü ${n} açıldı.`, move_to_desktop: `${target} → masaüstü ${n}.`, notify: "Bildirim gösterildi.", minimize_all: "Pencereler küçültüldü.", second_screen: "2. monitör ekranı açılıyor (resim, video ve kod panelleri orada açılır)." }[a.action] || "Tamam.";
+      if (a.action === "arrange" && !ARRANGE_MODES.includes(mode)) mode = "collage";
+      if (a.action === "project_view" && !VIEW_MODES.includes(mode)) throw new Error("project_view için mode gerekli: " + VIEW_MODES.join(", "));
+      const cap = (s) => { s = String(s || "").trim(); return s ? s.charAt(0).toLocaleUpperCase("tr") + s.slice(1) + (/[.!?…”]$/.test(s) ? "" : ".") : "Tamam."; };
+      // ekran işi yapınca done(sonuç, oldu mu) çağırır; arayüz bağlı değilse (test) beklemeden söylenir
+      return new Promise((ok, no) => {
+        const t = setTimeout(() => ok("Tamam."), 12000); t.unref?.();
+        ctx.emit({ type: "os_control", action: a.action, target, n, mode, title: String(a.title || "").slice(0, 60), text: String(a.text || "").slice(0, 240), done: (text, good) => { clearTimeout(t); good === false ? no(new Error(text || "Ekranda yapılamadı.")) : ok(cap(text)); } });
+      });
     });
 
   // ------------------------------------------------------- kendini geliştirme (PC'siz)

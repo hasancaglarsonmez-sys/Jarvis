@@ -15,10 +15,10 @@ import { configureLocalWebAgent, localWebAgent } from "./webagent-local.js";
 import { LiveCam, SceneWatch } from "./livecam.js";
 import { exportBundle, importBundle, saveFile, pickFile, backupName, summary as xferSummary } from "./transfer.js";
 import { compose } from "./attach.js";
+import { confirmAnswer, confirmQuestion } from "./os-voice.js";
 
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
-const YES = /\b(evet|onaylıyorum|onayla|tamam|olur|yap|devam|yes|okay)\b/i;
-const NO = /\b(hayır|iptal|vazgeç|yapma|dur|no|cancel)\b/i;
+const YES_SETTLE_MS = 700;   // "yap" + "ma" gibi parça parça gelen sözün devamı beklenir; "hayır" beklemez
 
 async function probeSameOrigin() {
   if (!/^https?:$/.test(location.protocol)) return null;
@@ -65,6 +65,7 @@ async function start() {
     active: null,        // olayları arayüze giden arka uç
     live: null,          // WebLive (cihazda Canlı Mod)
     voiceTurn: false,    // son mesaj sesle mi verildi → yanıt seslendirilsin
+    follow: false,       // yanıt bitince düğmeye basmadan yeniden dinle (eller serbest)
     confirmOwner: new Map(),
     wakeLock: null,
   };
@@ -75,7 +76,20 @@ async function start() {
     onState: (s) => { ui.setVoice(s === "denied" ? "idle" : s); if (s === "denied") ui.sys("Mikrofon izni verilmedi (Ayarlar → Safari → Mikrofon)."); if (s === "unsupported") ui.sys("Bu tarayıcı konuşma tanımayı desteklemiyor; CANLI düğmesini kullanın."); },
     onPartial: (t) => ui.setPartial(t),
     onText: (t) => { ui.setPartial(""); st.voiceTurn = true; app.send(t, [], "voice"); },
+    onQuiet: () => {
+      if (!st.follow) return; st.follow = false;
+      setTimeout(() => { if (!st.live?.active && !voice.listening && !voice.speaking && !document.hidden) voice.listen({ auto: true }); }, 350);
+    },
   });
+  const followOn = () => settings.voice.follow !== false && voice.sttAvailable;
+  /** Onay penceresi açıkken "evet/hayır": yanıt odur. false: söz bir yanıt değil. */
+  function answerConfirm(text, aloud = false) {
+    const ask = ui.state.confirm, ok = ask ? confirmAnswer(text) : null;
+    if (ok === null || (ok && ask.local_only && st.mode !== "host")) return false;
+    document.getElementById(ok ? "confirm-yes" : "confirm-no").click();
+    if (aloud && speakOn()) voice.say(ok ? "Onaylandı." : "İptal edildi.");
+    return true;
+  }
   const speakOn = () => (st.mode === "host" ? !st.pcMuted : settings.voice.speak);
 
   // ------------------------------------------------------- uygulama API'si
@@ -84,11 +98,12 @@ async function start() {
     get settings() { return settings; },
     async send(text, atts = [], via = "ui") {
       st.lastSent = Date.now();
+      if (text && !atts.length && answerConfirm(text, via === "voice" && st.mode !== "host")) return;
       if (via !== "voice") st.voiceTurn = false;
       // "parçalarına ayır", "paneli kapat"… bu cihazın ekranında hemen uygulanır (PC arayüzünde aynı kuralları sunucu uygular)
       if (st.mode === "device" && !atts.length && text) {
         const done = await ui.screenCommand(text, via);
-        if (done) { if (st.voiceTurn && speakOn()) voice.say(done); st.voiceTurn = false; return; }
+        if (done) { if (st.voiceTurn && speakOn()) { st.follow = followOn(); voice.say(done); } st.voiceTurn = false; return; }
       }
       // ekler: metin dosyaları mesaja, resim/PDF'ler modele medya olarak (attach.js)
       const { text: full, media } = atts.length ? compose(text, atts) : { text, media: [] };
@@ -105,6 +120,7 @@ async function start() {
       st.active?.send(full, media);
     },
     stop() {
+      st.follow = false;
       voice.cancelSpeech();
       st.live?.hush?.();
       st.active?.stop();
@@ -273,15 +289,30 @@ async function start() {
     },
     onDelta(t) { if (st.voiceTurn && speakOn() && st.mode !== "host") voice.feed(t); },
     onFinal(ev) {
-      if (st.voiceTurn && speakOn() && st.mode !== "host" && ev.provider !== "gemini-live") voice.flush(ev.text);
+      if (ev.session === "screen") return;   // ekran komutunun yanıtı: süren görevin seslendirmesine karışmaz
+      if (st.voiceTurn && speakOn() && st.mode !== "host" && ev.provider !== "gemini-live") { st.follow = followOn(); voice.flush(ev.text); }
       st.voiceTurn = false;
+    },
+    /** "Eller serbest modu aç": PC'de "Hey Jarvis" kesintisiz konuşmayı (Canlı Mod) açar; telefonda Canlı Mod başlar. */
+    async handsFree(on) {
+      if (st.mode === "host") {
+        const cur = on && await st.pc.api("/api/settings");
+        if (cur && !cur.llm.providers.some((p) => p.type === "gemini" && p.enabled && p.api_key_set)) throw new Error("Bunun için Ayarlar'da bir Gemini anahtarı gerekiyor, efendim.");
+        await st.pc.api("/api/settings", { method: "PUT", body: { live: { wake_opens: !!on } } });
+        if (!on) return "“Hey Jarvis” yeniden tek komut dinliyor";
+        const wake = (await st.pc.api("/api/state")).voice?.wake;
+        return wake ? "bundan sonra “Hey Jarvis” deyince kesintisiz konuşuruz" : "ayar açıldı ama “Hey Jarvis” şu an dinlenmiyor; Ctrl+Alt+L ile Canlı Mod'u açabilirsiniz";
+      }
+      settings.live.autoStart = !!on; saveSettings(settings);
+      if (on && !st.live?.active) setTimeout(() => app.toggleLive().catch((e) => ui.addMsg("error", "⚠ " + (e.message || e))), 900);
+      return on ? "Canlı Mod açılıyor; artık yalnızca konuşmanız yeter" : "eller serbest kapalı";
     },
   };
   const ui = initUI(app);
 
   // ------------------------------------------------------------ yönlendirme
   // Etkin arka ucun bütün olayları arayüze gider; diğerlerinden yalnızca ilgili olanlar.
-  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step", "upgrade_progress", "upgrade_test_request", "extensions_changed", "llm_notice", "camera_request", "ad_render", "ad_saved", "sim_request", "geo_request", "model3d_render", "model3d_show", "chem_show", "phys_show", "web_agent_state", "web_agent_step", "web_agent_frame"]);
+  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "confirm_done", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step", "upgrade_progress", "upgrade_test_request", "extensions_changed", "llm_notice", "camera_request", "ad_render", "ad_saved", "sim_request", "geo_request", "model3d_render", "model3d_show", "chem_show", "phys_show", "web_agent_state", "web_agent_step", "web_agent_frame"]);
   // Sohbet kaydı: telefondaki Canlı Mod konuşmaları ile kendini geliştirme / web ajanı mesajları da
   // geçmişe yazılır (eskiden yazılmıyordu: uygulama kapatılıp açılınca o kısım kayboluyordu).
   const SIDE = { upgrade: "Kendini geliştirme", webagent: "Web ajanı" };
@@ -306,14 +337,21 @@ async function start() {
       if (from === "pc") { st.pcHist = pcCache.mergeHistory(ev.history || []); ev = { ...ev, history: mergeHistory(memory.history(), st.pcHist) }; }
       else if (from !== "live") ev = { ...ev, history: mergeHistory(ev.history || memory.history(), st.pcHist || []) };
     }
+    if (ev.type === "confirm_request" && st.mode === "device" && !ev.local_only && speakOn() && (st.live?.active || st.voiceTurn)) {
+      // sesle çalışan kullanıcı ekrana bakmadan yanıtlasın (PC'de soruyu PC'nin kendisi okur)
+      const q = confirmQuestion(ev.title, ev.detail);
+      if (st.live?.active) app.navSpeak(q); else { st.follow = followOn(); voice.say(q); }
+    }
     if (ev.type === "confirm_request") st.confirmOwner.set(ev.id, from === "pc" ? st.pc : from === "live" ? (ev.fromPC ? st.pc : st.local) : st.local);
     if (from === "live") {
       if (ev.type === "live_state") onLiveState(ev);
       if (ev.type === "live_transcript" && ev.role === "user" && ui.state.confirm) {
         // Canlı Modda onay penceresine sesle yanıt: "evet" / "hayır"
-        st.heard = (st.heard || "") + ev.text;
-        const ok = YES.test(st.heard) ? true : NO.test(st.heard) ? false : null;
-        if (ok !== null) { st.heard = ""; document.getElementById(ok ? "confirm-yes" : "confirm-no").click(); }
+        const id = ui.state.confirm.id; if (st.heardFor !== id) { st.heardFor = id; st.heard = ""; }
+        st.heard += ev.text; clearTimeout(st.yesT);
+        const ok = confirmAnswer(st.heard);
+        if (ok === false) answerConfirm(st.heard);
+        else if (ok) st.yesT = setTimeout(() => { if (ui.state.confirm?.id === id) answerConfirm(st.heard); }, YES_SETTLE_MS);
       }
       return ui.handle(ev);
     }
@@ -335,7 +373,7 @@ async function start() {
       }
       return;
     }
-    if (st.active === st.local || ev.type === "confirm_request" || ev.type === "confirm_timeout" || /^upgrade_|^extensions_changed$/.test(ev.type) || (ev.type === "assistant_message" && /^(upgrade|webagent)$/.test(ev.session)) || /^web_agent_/.test(ev.type)) ui.handle(ev);
+    if (st.active === st.local || /^confirm_/.test(ev.type) || /^upgrade_|^extensions_changed$/.test(ev.type) || (ev.type === "assistant_message" && /^(upgrade|webagent)$/.test(ev.session)) || /^web_agent_/.test(ev.type)) ui.handle(ev);
   }
   // PC arayüzü (host): web kamerası kareleri WS ile PC'nin Canlı Mod'una gider; sahne değişince yorum işareti
   function emitHostCam() {
@@ -592,6 +630,12 @@ ${personaReminder({ address: settings.address })}`;
     if (health && !settings.pc.token) ui.sys("Bu sayfa bir PC'deki Jarvis'ten açıldı — ⇄ ile eşleştirin.");
     registerSW();
     phoneSetup(pendingPair);
+    // Eller serbest: tarayıcı sesi ancak bir dokunuştan sonra açar; ilk dokunuş Canlı Mod'u başlatır
+    if (settings.live.autoStart && !pendingPair) booted().then(() => {
+      ui.sys("◉ Başlamak için ekrana bir kez dokunun; sonrası yalnızca sesle.");
+      const go = (e) => { if (e.target.closest?.("#btn-live, #settings, #pair, .modal")) return; removeEventListener("click", go, true); if (!st.live?.active) app.toggleLive().catch((x) => ui.addMsg("error", "⚠ " + (x.message || x))); };
+      addEventListener("click", go, true);
+    });
   }
 
   // Açılış animasyonu bitince (rehber onun altında kalmasın)

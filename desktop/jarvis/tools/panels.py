@@ -271,47 +271,70 @@ async def close_panel(id: str = "all", ctx=None) -> ToolResult:
 
 
 # ---------------------------------------------------------------- Jarvis OS kontrolü
-OS_ACTIONS = ["open_app", "close_window", "minimize_window", "focus_window", "maximize_window",
-              "minimize_all", "arrange", "switch_desktop", "move_to_desktop", "notify", "fullscreen",
-              "reset_layout", "second_screen"]
+OS_ACTIONS = ["open_app", "close_window", "minimize_window", "restore_window", "focus_window", "maximize_window",
+              "snap_window", "minimize_all", "arrange", "switch_desktop", "move_to_desktop", "notify", "notes",
+              "fullscreen", "reset_layout", "second_screen", "glass", "projects", "project_open", "project_view",
+              "project_part", "clear_screen", "keep_panels", "auto_panels", "voice_help", "hands_free"]
 ARRANGE_MODES = ("collage", "tile", "focus", "reset")
+VIEW_MODES = ("explode", "assemble", "render", "lines", "spin", "stop", "zoom_in", "zoom_out", "top", "front",
+              "side", "iso", "reset")
+# Arayüz yanıt veremezse (eski arayüz, test) söylenecek sözler; normalde ekranın gerçek yanıtı kullanılır
 _OS_DONE = {
     "open_app": "Ekranda açıldı: {target}.", "close_window": "Kapatıldı: {target}.",
-    "minimize_window": "Küçültüldü: {target}.", "focus_window": "Öne alındı: {target}.",
-    "maximize_window": "Büyütüldü: {target}.", "minimize_all": "Pencereler küçültüldü (tekrar çağırınca geri gelir).",
+    "minimize_window": "Küçültüldü: {target}.", "restore_window": "Eski boyutunda: {target}.",
+    "focus_window": "Öne alındı: {target}.", "maximize_window": "Büyütüldü: {target}.",
+    "snap_window": "Taşındı: {target}.", "minimize_all": "Pencereler küçültüldü (tekrar çağırınca geri gelir).",
     "arrange": "Pencereler düzenlendi.", "switch_desktop": "Masaüstü {n} açıldı.",
     "move_to_desktop": "{target} → masaüstü {n}.", "notify": "Bildirim gösterildi.",
-    "fullscreen": "Tam ekran değiştirildi.", "reset_layout": "Yerleşim sıfırlandı.",
+    "notes": "Bildirimler ekranda.", "fullscreen": "Tam ekran değiştirildi.",
+    "reset_layout": "Yerleşim sıfırlandı.", "glass": "Saydamlık değişti.",
     "second_screen": "2. monitör ekranı açılıyor (resim, video ve kod panelleri orada açılır).",
+    "projects": "Projeler ekranda.", "project_open": "Proje ekranda.", "project_view": "Proje çizimi değişti.",
+    "project_part": "Parça işaretlendi: {target}.", "clear_screen": "Paneller toplandı.",
+    "keep_panels": "Panel açık kalacak.", "auto_panels": "Otomatik panel ayarı değişti.",
+    "voice_help": "Sesli komutlar ekranda.", "hands_free": "Eller serbest ayarı değişti.",
 }
 
 
-@tool("""Jarvis OS ekranını YÖNETİR: uygulama aç, pencere kapat/küçült/öne al/büyüt, hepsini küçült,
-pencereleri düzenle, sanal masaüstü (1-4) değiştir, pencereyi başka masaüstüne taşı, bildirim göster.
-Örnekler: "haritayı aç" → open_app target="harita"; "pencereleri düzenle" → arrange (mode: collage =
-film gibi dağınık, üst üste; tile = ızgara; focus = odaktaki büyük; reset = varsayılan); "her şeyi
-küçült" → minimize_all; "2. monitörü aç / ikinci ekranı kullan" → second_screen; "2. masaüstüne
-geç" → switch_desktop n=2; "terminali 3. masaüstüne taşı" → move_to_desktop target="terminal" n=3;
-"sohbeti büyüt" → maximize_window target="sohbet"; durum/hatırlatma duyurusu → notify (title, text).
-Uygulamalar: sohbet, canlı mod, harita, navigasyon, 3d, kimya, fizik, simülatör, web ajanı, projeler,
-ekran, eşleştir, ayarlar. Pencereler: sohbet, terminal, sistem, telemetri, şema, sinir ağı, çekirdek,
-ekran, aktivite, işlemler, hızlı komut, oyun ya da açık panel/uygulama başlığı. Bilgisayardaki
-(Windows) programlar için bu aracı DEĞİL, PC kontrol araçlarını kullan.""",
+@tool("""Jarvis OS ekranını YÖNETİR. Dönen yanıt ekranın gerçek sonucudur; olmadıysa öyle söyle.
+PENCERE: open_app, close_window, minimize_window, restore_window, focus_window, maximize_window (target),
+snap_window (mode: sağa|sola|yukarı|aşağı|ortaya), move_to_desktop (target, n), switch_desktop n=1-4
+(1 ana sahne, 2 proje atölyesi, 3 projeler, 4 veri), arrange (mode: collage = film gibi dağınık, üst üste;
+tile = ızgara; focus = odaktaki büyük; reset), minimize_all, reset_layout, fullscreen, second_screen
+(2. monitör), glass (saydamlık; mode: more|less|off), notify (title, text), notes (bildirim geçmişi).
+PROJELER (yapılan projelerin büyük teknik çizimi): projects = hepsini göster; project_open target="proje adı"
+ya da next|prev|latest; project_view mode=explode (parçalarına ayır)|assemble|render|lines|spin|stop|
+zoom_in|zoom_out|top|front|side|iso|reset; project_part target="servo" = parçayı işaretler, yerini ve
+bağlantısını söyler.
+PANELLER: close_window target="panel", clear_screen (hepsini topla), keep_panels (açık kalsın),
+auto_panels mode=on|task|off, voice_help (söylenebilecekler), hands_free mode=on|off ("Hey Jarvis" deyince
+tek komut yerine kesintisiz konuşma: Canlı Mod).
+Örnek: "haritayı aç" → open_app target="harita"; "bunu parçala" → project_view mode="explode"; "sohbeti
+büyüt" → maximize_window target="sohbet"; "2. monitörü aç" → second_screen. Uygulamalar: sohbet, canlı
+mod, harita, navigasyon, 3d, kimya, fizik, simülatör, web ajanı, projeler, ekran, eşleştir, ayarlar.
+Pencereler: sohbet, terminal, kod, sistem, telemetri, proje, bağlantı, ses, çekirdekler, modlar, ekran,
+aktivite, işlemler, hızlı komut ya da açık panel başlığı. Bilgisayardaki (Windows) programlar için bu
+aracı DEĞİL, PC kontrol araçlarını kullan.""",
       category=CAT, thread="loop",
       params={
           "action": "yapılacak iş",
-          "target": "uygulama ya da pencere adı (başlık, kod ya da kısa ad); boşsa odaktaki pencere",
+          "target": "uygulama, pencere, proje ya da parça adı; pencere işlerinde boşsa odaktaki pencere",
           "n": "masaüstü numarası (1-4)",
-          "mode": "arrange biçimi",
+          "mode": "biçim: arrange, snap_window, project_view, glass ve auto_panels için (yukarıya bak)",
           "title": "bildirim başlığı",
           "text": "bildirim metni",
       })
-async def os_control(action: Literal["open_app", "close_window", "minimize_window", "focus_window",
-                                     "maximize_window", "minimize_all", "arrange", "switch_desktop",
-                                     "move_to_desktop", "notify", "fullscreen", "reset_layout",
-                                     "second_screen"],
+async def os_control(action: Literal["open_app", "close_window", "minimize_window", "restore_window",
+                                     "focus_window", "maximize_window", "snap_window", "minimize_all",
+                                     "arrange", "switch_desktop", "move_to_desktop", "notify", "notes",
+                                     "fullscreen", "reset_layout", "second_screen", "glass", "projects",
+                                     "project_open", "project_view", "project_part", "clear_screen",
+                                     "keep_panels", "auto_panels", "voice_help", "hands_free"],
                      target: str = "", n: int = 0,
-                     mode: Literal["collage", "tile", "focus", "reset"] = "collage",
+                     mode: Literal["collage", "tile", "focus", "reset", "explode", "assemble", "render", "lines",
+                                   "spin", "stop", "zoom_in", "zoom_out", "top", "front", "side", "iso",
+                                   "sağa", "sola", "yukarı", "aşağı", "ortaya", "more", "less", "on", "task",
+                                   "off"] = "",
                      title: str = "", text: str = "", ctx=None) -> ToolResult:
     if action not in OS_ACTIONS:
         return ToolResult.error("Bilinmeyen eylem: " + str(action))
@@ -319,19 +342,28 @@ async def os_control(action: Literal["open_app", "close_window", "minimize_windo
         n = int(n or 0)
     except (TypeError, ValueError):
         n = 0
-    target = _s(target, 80)
+    target, mode = _s(target, 80), _s(mode, 20)
     if action in ("switch_desktop", "move_to_desktop") and not 1 <= n <= 4:
         return ToolResult.error("n 1-4 arası masaüstü numarası olmalı.")
-    if action in ("open_app", "move_to_desktop") and not target:
-        return ToolResult.error(f"{action} için target (uygulama/pencere adı) gerekli.")
+    if action in ("open_app", "move_to_desktop", "project_part") and not target:
+        return ToolResult.error(f"{action} için target (uygulama/pencere/parça adı) gerekli.")
     if action == "notify" and not (str(title).strip() or str(text).strip()):
         return ToolResult.error("notify için title ya da text gerekli.")
+    if action == "arrange" and mode not in ARRANGE_MODES:
+        mode = "collage"
+    if action == "project_view" and mode not in VIEW_MODES:
+        return ToolResult.error("project_view için mode gerekli: " + ", ".join(VIEW_MODES))
     bus = getattr(ctx, "bus", None)
     if bus is None:
         return ToolResult.error("Ekran bağlı değil.")
-    prefer = "remote" if getattr(ctx, "source", "") == "ios" else "host"
-    await bus.emit("os_control", action=action, target=target, n=n,
-                   mode=mode if mode in ARRANGE_MODES else "collage",
-                   title=_s(title, 60), text=_s(text, 240), prefer=prefer)
-    return ToolResult(text=_OS_DONE[action].format(target=target or "odaktaki pencere", n=n),
-                      data={"action": action})
+    from ..agent import screen
+    done = await screen.control(bus, getattr(getattr(ctx, "agent", None), "media", None), action=action,
+                                target=target, n=n, mode=mode, title=_s(title, 60), text=_s(text, 240),
+                                prefer=screen.who(getattr(ctx, "source", "")))
+    canned = _OS_DONE[action].format(target=target or "odaktaki pencere", n=n)
+    if done is None:
+        return ToolResult(text=canned, data={"action": action})
+    ok, out = done
+    if not ok:
+        return ToolResult.error(out or "Ekranda yapılamadı.")
+    return ToolResult(text=screen.sentence(out) if out else canned, data={"action": action})

@@ -116,6 +116,19 @@ class JarvisCore:
         else:
             await self.live.stop()
 
+    def hands_free_ready(self) -> bool:
+        """"Hey Jarvis" ile kesintisiz konuşma (Canlı Mod) açık ve kullanılabilir mi?"""
+        return bool(self.cfg.live.wake_opens and self.loop and not self.live.active and self.live.api_key())
+
+    def hands_free(self, text: str):
+        """Uyandırma kelimesinden sonraki ilk söz: ekran komutuysa hemen yapılır, değilse Canlı Mod bu
+        sözle açılır; konuşma artık uyandırma kelimesi gerekmeden sürer."""
+        async def go():
+            if await self.agent.screen_command(text, "voice") is None:
+                await self.live.start(first=text)
+        if self.loop:
+            asyncio.run_coroutine_threadsafe(go(), self.loop)
+
     def live_toggle_threadsafe(self):
         if self.loop:
             asyncio.run_coroutine_threadsafe(self.live.toggle(), self.loop)
@@ -139,6 +152,7 @@ class JarvisCore:
         self.agent.router = self.router
         load_all(self.cfg)
         if self.voice:
+            self.voice.cfg = self.cfg.voice   # takip süresi, ne zaman konuşsun… yeniden başlatmadan geçerli olsun
             self.voice.stt.gemini = self.router.get("gemini")
             self.voice.tts.voice = self.cfg.voice.tts_voice
             self.voice.tts.rate = self.cfg.voice.tts_rate
@@ -151,8 +165,8 @@ class JarvisCore:
             "version": __version__, "host": socket.gethostname(), "platform": sys.platform,
             "status": self.bus.state, "busy": self.agent.busy,
             "confirms": self.bus.pending_confirms(), "providers": self.router.status(),
-            "voice": None if not self.voice else {"state": self.voice.state,
-                                                  "muted": self.voice.muted},
+            "voice": None if not self.voice else {"state": self.voice.state, "muted": self.voice.muted,
+                                                  "wake": self.voice.wake_ready},
             "last_provider": self.router.last_provider, "last_model": self.router.last_model,
             "live": self.live.status(), "step_confirm": self.cfg.agent.step_confirm,
             "game": self.game.status(),
@@ -335,7 +349,7 @@ def console(core: JarvisCore):
         if t == "text_delta":
             print(ev["text"], end="", flush=True)
         elif t == "tool_start":
-            print(f"\n  ⚙ {ev['name']} {ev.get('args')}", flush=True)
+            print(f"\n  ⚙ {ev['name']} {str(ev.get('args'))[:400]}", flush=True)
         elif t == "tool_end":
             print(f"  {'✓' if ev['ok'] else '✗'} {ev['result'][:160]}", flush=True)
         elif t == "assistant_message" and ev.get("final"):

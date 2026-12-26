@@ -338,7 +338,7 @@ export async function openMap({ title = "HARİTA", center, places = [], source =
   const pin = (html, cls) => L.divIcon({ className: "map-pin " + cls, html, iconSize: [28, 28], iconAnchor: [14, 14] });
   const me = here || (center.source ? center : null);
   if (me) L.marker([me.lat, me.lng], { icon: pin("", "me") }).addTo(m).bindTooltip(me.label || "Siz");
-  else if (!places.length) L.marker([center.lat, center.lng], { icon: pin("", "spot") }).addTo(m).bindTooltip(center.label || "");
+  else if (!places.length && !center.overview) L.marker([center.lat, center.lng], { icon: pin("", "spot") }).addTo(m).bindTooltip(center.label || "");
   const marks = places.map((p, i) => L.marker([p.lat, p.lng], { icon: pin(String(i + 1), "place") }).addTo(m)
     .bindPopup(`<b>${esc(p.name)}</b>${p.rating != null ? `<br>★ ${p.rating}${p.reviews ? ` (${p.reviews})` : ""}` : ""}${p.distance_km != null ? `<br>${p.distance_km} km` : ""}`));
   const pts = [...places.map((p) => [p.lat, p.lng]), ...(me ? [[me.lat, me.lng]] : [])];

@@ -9,7 +9,7 @@ import { HOME_FIELDS } from "./persona.js";
 import { RemoteInput, DEFAULT_PAD } from "./remote-input.js";
 import { ExtensionHost, previewFrame } from "./extensions.js";
 import { captureCamera, renderAd } from "./adstudio.js";
-import { Workshop } from "./workshop.js";
+import { GLASS, Workshop } from "./workshop.js";
 import { PanelHost } from "./panels.js";
 import { presetSpec } from "./panel-spec.js";
 import { qrSvg, pairLink, parsePairLink, scanQR } from "./phone.js";
@@ -293,9 +293,9 @@ export function initUI(app) {
     ws?.log(ok ? "sys" : "err", "OS · " + (ev.action || "") + " · " + text);
     if (!ok && ev.action === "notify" && !ws?.on) { ok = true; text = "bildirim sohbete yazıldı"; sys("✦ " + [ev.title, ev.text].filter(Boolean).join(": ")); }
     else if (!ok && !ev.id) sys("◇ " + text);
+    sendScreen();   // önce yeni ekran durumu: hemen ardından gelen "servoyu göster" yeni projede aransın
     if (ev.id) app.mediaResult(ev.id, { text, ok });
     ev.done?.(text, ok);
-    screenChanged();
   }
   // İsteği kim yaptıysa onun cihazı çeker: telefondan yazıldıysa telefon, PC'den/sesle ise PC penceresi
   function mediaMine(ev) {
@@ -351,14 +351,17 @@ export function initUI(app) {
     }),
   });
   panels.onClosed = (id) => director.closed(id);
-  const screen = screenControl({ ws, bench, panels, director, gallery: () => (deck?.on() ? deck.gallery() : openProjects()), scene: (n) => (deck?.on() ? deck.scene(n) : openProjects()) });
+  const screen = screenControl({ ws, bench, panels, director, gallery: () => (deck?.on() ? deck.gallery() : openProjects()), scene: (n) => (deck?.on() ? deck.scene(n) : openProjects()), handsFree: (on) => app.handsFree(on) });
   loadRules().then(() => { if (ws) ws.hints = hintLines(); deck?.changed("rules"); });
   // ekran durumu Jarvis'e bildirilir: "bunu parçala", "ekrandaki proje", "paneli kapat" sözlerini anlasın
   let stateT = 0, stateS = "";
-  function screenChanged() { clearTimeout(stateT); stateT = setTimeout(() => { const st = screen.state(), sig = JSON.stringify(st); if (sig === stateS) return; stateS = sig; app.screenState?.(st); }, 350); }
+  function screenChanged() { clearTimeout(stateT); stateT = setTimeout(sendScreen, 350); }
+  function sendScreen() { clearTimeout(stateT); const st = screen.state(), sig = JSON.stringify(st); if (sig === stateS) return; stateS = sig; app.screenState?.(st); }
+  if (typeof document !== "undefined") { for (const [t, on] of [[document, "visibilitychange"], [window, "focus"], [window, "blur"]]) t.addEventListener(on, screenChanged); }
   /** Görev olayları: proje araçları sahnede kurulur, yönetmen panelleri açar. */
   function stageEvents(ev) {
     if (app.isRemote() && !app.sentRecently()) return;   // telefonda yalnız telefondan verilen görevler sahneye gelir
+    if (ev.screen || ev.session === "screen") return;   // ekran komutu bir görev değildir
     if (ev.type === "tool_start") { S.tools = (S.tools || 0) + 1; if (BENCH_TOOLS[ev.name]) bench.startWork(ev.name, ev.args || {}); }
     else if (ev.type === "tool_end") { S.tools = Math.max(0, (S.tools || 0) - 1); if (bench.work?.tool === ev.name) bench.endWork(ev.ok !== false); }
     else if (ev.type === "user_message" || (ev.type === "assistant_message" && ev.final)) S.tools = 0;
@@ -378,7 +381,8 @@ export function initUI(app) {
     ws.setApps([
       { id: "chat", title: "SOHBET", icon: "✉", open: () => { ws.show("comms", true); setTimeout(() => input.focus(), 30); } },
       { id: "live", title: "CANLI MOD", icon: "◉", open: () => $("#btn-live").click() },
-      { id: "map", title: "HARİTA", icon: "⌖", open: () => getLocation({ home: app.settings?.homeLocation || "", allowGps: true }).then((c) => openMap({ title: "KONUMUNUZ", center: c, places: [], here: c, zoom: 15 })).catch((e) => sys("🗺 " + e.message)) },
+      { id: "map", title: "HARİTA", icon: "⌖", open: () => getLocation({ home: app.settings?.homeLocation || "", allowGps: true }).then((c) => openMap({ title: "KONUMUNUZ", center: c, places: [], here: c, zoom: 15 }))
+        .catch((e) => { sys("🗺 " + e.message); return openMap({ title: "TÜRKİYE", center: { lat: 39, lng: 35.2, overview: true }, zoom: 6 }); }) },
       { id: "nav", title: "NAVİGASYON", icon: "➚", open: navOpen },
       { id: "3d", title: "3D TASARIM", icon: "◈", open: () => (panels.lastModel ? open3d({ spec: panels.lastModel, show: true }) : open3d({ spec: presetSpec("drone"), name: "Örnek · Keşif dronu", show: true })) },
       { id: "chem", title: "KİMYA", icon: "⚗", open: () => openScience({ type: "chem_show" }) },
@@ -457,7 +461,7 @@ export function initUI(app) {
     $("#confirm-detail").textContent = ev.detail || "";
     // yalnızca PC'den onaylanabilen istek (ör. API anahtarı aktarımı): telefonda Evet yok, yalnızca reddet
     const pcOnly = !!ev.local_only && app.mode !== "host";
-    $("#confirm-yes").classList.toggle("hidden", pcOnly);
+    for (const id of ["#confirm-yes", "#confirm-say"]) $(id)?.classList.toggle("hidden", pcOnly);
     if (pcOnly) $("#confirm-detail").textContent += "\n\n👉 PC ekranındaki pencereden onaylayın.";
     $("#confirm").classList.remove("hidden");
     blip(660, .12, .05, "triangle"); setTimeout(() => blip(880, .12, .05, "triangle"), 140);
@@ -577,6 +581,8 @@ export function initUI(app) {
         break;
       case "providers": renderProviders(ev.providers); break;
       case "user_message":
+        // ekran komutu ("parçalarına ayır"): süren görevin yanıt balonuna dokunmadan araya yazılır
+        if (ev.screen) { delete addMsg("user", ev.text, { source: ev.source }).dataset.k; band.final("user", ev.text); break; }
         S.current = null; S.step = -1;
         if (ev.source === "live" || ev.session === "live") { liveFinal("user", ev); band.final("user", ev.text); break; }
         addMsg("user", ev.text + (ev.queued ? "\n\n_(sırada — görev sürerken eklendi)_" : ""), { source: ev.source });
@@ -593,6 +599,11 @@ export function initUI(app) {
       }
       case "assistant_message": {
         if (!ev.final) break;
+        if (ev.session === "screen") {
+          const e = addMsg("assistant", ev.text); delete e.dataset.k;
+          e.insertAdjacentHTML("beforeend", `<div class="meta">⚡ ekran komutu</div>`); band.final("assistant", spokenLine(ev.text));
+          break;
+        }
         let el;
         if (ev.session === "live" || ev.provider === "gemini-live") el = liveFinal("assistant", ev);
         else {
@@ -612,7 +623,7 @@ export function initUI(app) {
         break;
       }
       case "status": S.status = ev.state; if (ev.state === "idle") sub(""); refreshCore(); break;
-      case "voice_state": S.voice = ev.state; refreshCore(); break;
+      case "voice_state": S.voice = ev.state; if (ev.wake !== undefined) setLink({ wake: app.mode === "host" && !!ev.wake }); refreshCore(); break;
       case "voice_transcript": if (ev.text) sub("“" + ev.text + "”"); break;
       case "tool_start": actStart(ev); break;
       case "tool_end": actEnd(ev); break;
@@ -622,7 +633,7 @@ export function initUI(app) {
       case "game_step": gameStep(ev); break;
       case "web_agent_state": case "web_agent_step": case "web_agent_frame": web.handle(ev); break;
       case "confirm_request": showConfirm(ev); break;
-      case "confirm_timeout": if (S.confirm?.id === ev.id) hideConfirm(); break;
+      case "confirm_timeout": case "confirm_done": if (S.confirm?.id === ev.id) hideConfirm(); break;   // done: sesle ya da başka ekrandan yanıtlandı
       case "error": addMsg("error", "⚠ " + ev.message); blip(200, .15, .04, "square"); ws?.notify({ title: "HATA", text: ev.message, kind: "error", quiet: true }); break;
       case "reminder":
         addMsg("assistant", "⏰ **Hatırlatma:** " + ev.text);
@@ -1139,6 +1150,14 @@ export function initUI(app) {
       <input id="ui-maptiles-url" class="${custom ? "" : "hidden"}" value="${esc(custom ? v : "")}" placeholder="https://…/{z}/{x}/{y}.png?key=ANAHTAR" autocomplete="off" spellcheck="false">`,
     "Özel adres: MapTiler/Stadia/Mapbox gibi kendi anahtarınızla. Koyu boyamak için adresin sonuna #dark ekleyin.");
   }
+  // Ekran ayarları (bu cihazda saklanır): Jarvis'in kendiliğinden açtığı paneller ve pencere saydamlığı
+  const screenFields = () => fld("Otomatik paneller", `<select id="ui-autopanels">${[["all", "Göreve göre + boştayken"], ["task", "Yalnız göreve göre"], ["off", "Kapalı"]].map(([v, t]) => `<option value="${v}" ${autoMode() === v ? "selected" : ""}>${t}</option>`).join("")}</select>`, "Jarvis arama, hava, plan, devre, kod ve ölçümleri siz istemeden ekranda açar; iş bitince toplar. Sesle: “otomatik panelleri kapat”.")
+    + (ws && Workshop.fits() ? fld("Pencere saydamlığı", `<select id="ui-glass">${GLASS.map((t, i) => `<option value="${i}" ${ws.glass() === i ? "selected" : ""}>${t.charAt(0) + t.slice(1).toLocaleLowerCase("tr")}</option>`).join("")}</select>`, "Sesle: “daha saydam yap”, “saydamlığı azalt”.") : "");
+  function bindScreenFields() {
+    const a = $("#ui-autopanels"), g = $("#ui-glass");
+    if (a) a.onchange = () => screen.run({ action: "auto_panels", mode: a.value }).then(screenChanged);
+    if (g) g.onchange = () => ws.glass(g.value);
+  }
   function bindMapTiles() {
     const s = $("#ui-maptiles"), u = $("#ui-maptiles-url");
     if (!s) return;
@@ -1308,6 +1327,7 @@ export function initUI(app) {
       ${fld("Arayüz ses seviyesi", `<input type="range" id="ui-vol" min="0" max="1" step="0.05" value="${sfx.vol}" style="width:140px">`)}
       ${fld("Akıcılık", `<select id="ui-perf">${[["auto", "Otomatik (cihaza göre ayarlanır)"], ["high", "Yüksek kalite"], ["mid", "Dengeli"], ["low", "Pil tasarrufu / eski cihaz"]].map(([v, t]) => `<option value="${v}" ${perfMode() === v ? "selected" : ""}>${t}</option>`).join("")}</select>`)}
       ${fld("Görünüm", `<select id="ui-theme"><option value="film" ${filmTheme() ? "selected" : ""}>Atölye (film ekranları)</option><option value="classic" ${filmTheme() ? "" : "selected"}>Klasik HUD</option></select>`)}
+      ${screenFields()}
       ${mapTilesField()}
     </fieldset>${personaFields({ address: "agent.address", wit: "agent.wit", note: "agent.persona_note", home: "agent.home" }, { address: s.agent.address, wit: s.agent.wit, note: s.agent.persona_note, home: s.agent.home })}<fieldset><legend>Yapay zekâ</legend>
       ${fld("Ana beyin", sel("_primary", s.llm.order[0] || "gemini", s.llm.providers.map((p) => [p.name, PROV_LABEL[p.name] || p.name])), "Önce bu denenir; dolu/hatalıysa sıradakine geçilir.")}`;
@@ -1373,6 +1393,8 @@ export function initUI(app) {
       ${fld("Konuşma eşiği", txt("live.min_speech", lv.min_speech ?? 380, "number"), "İnce ayar: konuşma sayılacak en düşük ses (varsayılan 380; hassasiyet bununla çarpılır).")}
       ${fld("Sessizlik (ms)", txt("live.silence_ms", lv.silence_ms, "number"))}
       ${fld("Açılışta başlat", chk("live.auto_start", lv.auto_start))}
+      ${fld("“Hey Jarvis” deyince", sel("live.wake_opens", lv.wake_opens ? "true" : "false", [["false", "Tek komut dinle"], ["true", "Eller serbest: Canlı Mod'u aç"]]), "Eller serbest: ilk sözünüzle Canlı Mod açılır, uyandırma kelimesi gerekmeden konuşmaya devam edersiniz. Sesle: “eller serbest modu aç”.")}
+      ${fld("Sessizlikte kapat (dk)", txt("live.idle_minutes", lv.idle_minutes ?? 3, "number"), "“Hey Jarvis” ile açılan Canlı Mod bu kadar sessizlikten sonra kapanır, yine “Hey Jarvis” beklenir (0: kapanmaz).")}
     </fieldset><fieldset><legend>Ses</legend>
       ${fld("Ses etkin", chk("voice.enabled", s.voice.enabled))}
       ${fld("Uyandırma", sel("voice.wake_engine", s.voice.wake_engine, ["openwakeword", "none"]))}
@@ -1383,6 +1405,7 @@ export function initUI(app) {
       ${fld("Seslendirme", sel("voice.tts_engine", s.voice.tts_engine, ["edge", "sapi", "none"]))}
       ${fld("Ses", txt("voice.tts_voice", s.voice.tts_voice), "ör. tr-TR-AhmetNeural, en-GB-RyanNeural")}
       ${fld("Hız", txt("voice.tts_rate", s.voice.tts_rate))}
+      ${fld("Takip dinlemesi (sn)", txt("voice.follow_up_seconds", s.voice.follow_up_seconds, "number"), "Yanıttan sonra “Hey Jarvis” demeden devam edebileceğiniz süre.")}
       ${fld("Ne zaman konuşsun", sel("voice.speak_mode", s.voice.speak_mode, [["voice_only", "sesli komutta"], ["always", "her zaman"], ["never", "asla"]]))}
     </fieldset><fieldset><legend>PC kontrolü</legend>
       ${fld("Monitör", txt("computer.monitor", s.computer.monitor, "number"))}
@@ -1425,6 +1448,7 @@ export function initUI(app) {
     $("#ui-vol").oninput = (e) => { sfx.vol = +e.target.value; play("notify", { force: true }); };
     $("#ui-theme").onchange = (e) => setFilmTheme(e.target.value === "film");
     $("#ui-perf") && ($("#ui-perf").onchange = (e) => setPerfMode(e.target.value));
+    bindScreenFields();
     bindMapTiles();
     $$("[data-test]", b).forEach((btn) => (btn.onclick = async () => {
       const out = $("#tr-" + btn.dataset.test);
@@ -1510,6 +1534,7 @@ export function initUI(app) {
       ${fld("Arayüz ses seviyesi", `<input type="range" id="ui-vol" min="0" max="1" step="0.05" value="${sfx.vol}" style="width:140px">`)}
       ${fld("Akıcılık", `<select id="ui-perf">${[["auto", "Otomatik (cihaza göre ayarlanır)"], ["high", "Yüksek kalite"], ["mid", "Dengeli"], ["low", "Pil tasarrufu / eski cihaz"]].map(([v, t]) => `<option value="${v}" ${perfMode() === v ? "selected" : ""}>${t}</option>`).join("")}</select>`)}
       ${fld("Görünüm", `<select id="ui-theme"><option value="film" ${filmTheme() ? "selected" : ""}>Atölye (film ekranları)</option><option value="classic" ${filmTheme() ? "" : "selected"}>Klasik HUD</option></select>`)}
+      ${screenFields()}
       ${mapTilesField()}
     </fieldset>${personaFields({ address: "address", wit: "wit", note: "personaNote", home: "home" }, { address: s.address, wit: s.wit, note: s.personaNote, home: s.home })}<fieldset><legend>Yapay zekâ (bu cihaz)</legend>
       ${fld("Ana beyin", sel("_primary", s.providers[0]?.name, s.providers.map((p) => [p.name, PROV_LABEL[p.name] || p.name])))}
@@ -1534,6 +1559,7 @@ export function initUI(app) {
       </fieldset><fieldset><legend>Canlı Mod (bu cihaz)</legend>
       ${fld("Model", txt("live.model", s.live.model))}
       ${fld("Ses", sel("live.voice", s.live.voice, LIVE_VOICES))}
+      ${fld("Açılışta başlat", chk("live.autoStart", !!s.live.autoStart), "Eller serbest: uygulama açılınca ekrana ilk dokunuşunuzla Canlı Mod başlar; sonrasında yalnızca konuşursunuz.")}
       ${fld("Kamerayla başla", chk("live.camera", s.live.camera), "PC bağlı değilken Canlı Mod kamera açık başlasın. Oturum sırasında 📷 düğmesiyle her zaman açıp kapatabilirsiniz (PC bağlıyken de).")}
       ${fld("Kamera yönü", sel("live.cameraFacing", s.live.cameraFacing || "user", [["user", "Ön kamera — Jarvis sizi görsün"], ["environment", "Arka kamera — çevreyi göstersin"]]))}
       ${fld("Kendiliğinden yorum", chk("live.camComment", s.live.camComment !== false), "Kamera açıkken sahnede yeni bir şey olunca (siz sessizken) Jarvis ara sıra kısa bir yorum yapar.")}
@@ -1541,6 +1567,7 @@ export function initUI(app) {
       ${fld("Mikrofon hassasiyeti", sel("live.micSensitivity", s.live.micSensitivity || "normal", [["high", "Yüksek — kısık sesle de duysun"], ["normal", "Normal"], ["low", "Düşük — gürültülü ortam"]]), "Jarvis bazen sizi duymuyorsa Yüksek; TV'den/gürültüden söz uyduruyorsa Düşük. Konuşurken üstte 'DUYUYORUM' yazar.")}
     </fieldset><fieldset><legend>Ses</legend>
       ${fld("Yanıtları seslendir", chk("voice.speak", s.voice.speak))}
+      ${fld("Yanıttan sonra yeniden dinle", chk("voice.follow", s.voice.follow !== false), "Sesle sorduysanız Jarvis yanıtını bitirince mikrofon kendiliğinden açılır; düğmeye yeniden basmanız gerekmez.")}
       ${fld("Dil", sel("voice.lang", s.voice.lang, [["tr-TR", "Türkçe"], ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["de-DE", "Deutsch"]]))}
     </fieldset><fieldset><legend>Uzaktan kumanda (🎮)</legend>
       ${fld("Bakış hassasiyeti", txt("pad.sens", s.pad?.sens ?? 1.6, "number"))}
@@ -1569,6 +1596,7 @@ export function initUI(app) {
     $("#ui-vol").oninput = (e) => { sfx.vol = +e.target.value; play("notify", { force: true }); };
     $("#ui-theme").onchange = (e) => setFilmTheme(e.target.value === "film");
     $("#ui-perf") && ($("#ui-perf").onchange = (e) => setPerfMode(e.target.value));
+    bindScreenFields();
     bindMapTiles();
     $("#set-pair").onclick = () => { $("#settings").classList.add("hidden"); openPair(); };
     $("#clr-hist").onclick = () => { memory.clearHistory(); messages.innerHTML = ""; sys("Sohbet geçmişi silindi"); };

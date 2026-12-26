@@ -444,7 +444,7 @@ export class WebLive {
           if (r?.images?.[0]) this.send({ realtimeInput: { video: { data: r.images[0].data, mimeType: r.images[0].mime || "image/jpeg" } } });
         }
       } catch (e) { text = "HATA: " + (e.message || e); ok = false; }
-      this.emit({ type: "tool_end", id: c.id, name: c.name, ok, result: String(text).slice(0, 400), elapsed: +((performance.now() - t0) / 1000).toFixed(2) });
+      this.emit({ type: "tool_end", id: c.id, name: c.name, ok, result: String(text).slice(0, 4000), elapsed: +((performance.now() - t0) / 1000).toFixed(2) });
       responses.push({ id: c.id, name: c.name, response: ok ? { result: String(text).slice(0, 9000) } : { error: String(text).slice(0, 3000) } });
     }
     this.send({ toolResponse: { functionResponses: responses } });

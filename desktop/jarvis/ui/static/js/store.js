@@ -13,8 +13,8 @@ const DEFAULTS = {
   pc: { url: "", token: "", name: "" },
   providers: DEFAULT_PROVIDERS,
   pi: { url: "", token: "" },
-  voice: { speak: true, lang: "tr-TR", autoSend: true },
-  live: { model: "gemini-live-1", voice: "Charon", camera: false, cameraFacing: "user", camComment: true, speechGate: true, micSensitivity: "normal" },
+  voice: { speak: true, lang: "tr-TR", autoSend: true, follow: true },
+  live: { model: "gemini-live-1", voice: "Charon", camera: false, cameraFacing: "user", camComment: true, speechGate: true, micSensitivity: "normal", autoStart: false },
   userName: "",
   address: "efendim",                 // Jarvis'in hitabı
   wit: "orta",                        // mizah dozu: az | orta | çok

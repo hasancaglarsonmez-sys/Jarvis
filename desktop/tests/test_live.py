@@ -517,3 +517,97 @@ def test_pdf_attachment_kept_for_gemini_and_explained_to_other_providers():
     kinds = [p["type"] for p in msg["content"]]
     assert kinds == ["text", "text", "image_url"]
     assert "PDF" in msg["content"][1]["text"]
+
+
+async def _wait(cond, timeout=6.0):
+    for _ in range(int(timeout / 0.02)):
+        if cond():
+            return True
+        await asyncio.sleep(0.02)
+    return False
+
+
+async def test_hey_jarvis_opens_live_with_the_first_sentence_and_closes_when_quiet(tmp_path, monkeypatch):
+    """Eller serbest: "Hey Jarvis" sonrası ilk söz Canlı Mod'a verilir; uzun sessizlikte kapanıp notunu yazar."""
+    got = {}
+
+    async def handler(ws):
+        await ws.recv()
+        await ws.send(json.dumps({"setupComplete": {}}))
+        msg = await _recv_until(ws, lambda m: "text" in (m.get("realtimeInput") or {}), limit=200)
+        got["text"] = msg["realtimeInput"]["text"]
+        await ws.wait_closed()
+
+    async with websockets.serve(handler, "127.0.0.1", 0) as server:
+        core, events = make_core(tmp_path, monkeypatch, server.sockets[0].getsockname()[1])
+        core.loop = asyncio.get_running_loop()
+        assert not core.hands_free_ready()                 # ayar kapalı: "Hey Jarvis" tek komut dinler
+        core.cfg.live.wake_opens, core.cfg.live.idle_minutes = True, 0.02     # 1,2 sn sessizlik
+        assert core.hands_free_ready()
+        core.hands_free("bugün ne yapacağız")
+        assert await _wait(lambda: "text" in got)
+        assert got["text"] == "bugün ne yapacağız" and core.live.active and not core.hands_free_ready()
+        assert await _wait(lambda: not core.live.active, 10)
+        last = [e for e in events if e["type"] == "live_state"][-1]
+        assert last["state"] == "off" and "Hey Jarvis" in last["note"]
+
+
+async def test_first_sentence_is_not_lost_when_live_cannot_connect(tmp_path, monkeypatch):
+    core, _ = make_core(tmp_path, monkeypatch, 9)          # bu kapıda sunucu yok
+    sent = []
+    monkeypatch.setattr(core, "submit", lambda text, source="": sent.append((text, source)))
+    await core.live.start(first="ışıkları kapat")
+    await core.live.stop()
+    assert await _wait(lambda: sent) and sent == [("ışıkları kapat", "voice")]
+
+
+async def test_spoken_confirmation_in_live(tmp_path, monkeypatch):
+    """Canlı Mod'da onay: soru Jarvis'in sesiyle sorulur; "hayır" anında, "evet" sözün devamı beklenerek geçer."""
+    from jarvis.live import session as live
+    monkeypatch.setattr(live, "YES_SETTLE_S", 0.15)
+    ready, say = asyncio.Event(), asyncio.Queue()
+
+    async def handler(ws):
+        await ws.recv()
+        await ws.send(json.dumps({"setupComplete": {}}))
+        ready.set()
+        while (t := await say.get()) is not None:
+            await ws.send(json.dumps({"serverContent": {"inputTranscription": {"text": t}}}))
+
+    async with websockets.serve(handler, "127.0.0.1", 0) as server:
+        core, events = make_core(tmp_path, monkeypatch, server.sockets[0].getsockname()[1])
+        asked = []
+
+        async def ask(q):
+            asked.append(q)
+        monkeypatch.setattr(core.live, "_ask", ask)
+        await core.live.start()
+        await asyncio.wait_for(ready.wait(), 5)
+
+        async def confirm():
+            t = asyncio.create_task(core.bus.request_confirm("delete_path: Onay gerekli.", '{"path": "eski.txt"}', timeout=6))
+            assert await _wait(core.bus.pending_confirms)
+            await asyncio.sleep(0.05)
+            return t
+
+        say.put_nowait("Evet, eski dosyayı sil")            # işi isteyen söz onay sayılmaz
+        await asyncio.sleep(0.2)
+        t = await confirm()
+        assert asked == ["Onayınız gerekiyor: eski.txt silinecek. Devam edeyim mi?"]
+        await asyncio.sleep(0.3)
+        assert not t.done()
+        say.put_nowait("yap")                               # "yap" + "ma": yarım söz onay olmaz
+        await asyncio.sleep(0.05)
+        say.put_nowait("ma")
+        assert await asyncio.wait_for(t, 3) is False
+        t = await confirm()
+        say.put_nowait("evet")
+        assert await asyncio.wait_for(t, 3) is True
+        t = await confirm()
+        say.put_nowait("bana bir panel yap")                # yeni istek: onay beklemeye devam eder
+        await asyncio.sleep(0.4)
+        assert not t.done()
+        core.bus.resolve_confirm(None, False)
+        await t
+        say.put_nowait(None)
+        await core.live.stop()

@@ -1,5 +1,5 @@
 {
-  "_": "Sesli ekran komutları: arayüz (js/os-voice.js) ve PC (jarvis/agent/osvoice.py) aynı dosyayı okur. norm: sırayla uygulanan düzeltmeler; vars: {AD} kısaltmaları; windows: söylenen pencere adı → kimlik; rules: tam eşleşen cümle → eylem. need: part/project → ekrandaki projede öyle bir parça/kayıtlı proje varsa.",
+  "_": "Sesli ekran komutları: arayüz (js/os-voice.js) ve PC (jarvis/agent/osvoice.py) aynı dosyayı okur. norm: sırayla uygulanan düzeltmeler; vars: {AD} kısaltmaları; windows: söylenen pencere adı → kimlik; rules: tam eşleşen cümle → eylem. need: part/project → ekrandaki projede öyle bir parça/kayıtlı proje varsa; focus → Jarvis penceresi öndeyse. answer: onay sorusuna yanıt.",
   "norm": [
     ["[’'`´\"“”]", ""],
     ["(\\d)\\.(?=\\D|$)", "$1#"],
@@ -80,15 +80,32 @@
     { "re": "(?:saydamlığı|şeffaflığı) (?:kapat|kaldır)|(?:saydam|şeffaf) olmasın", "do": { "action": "glass", "mode": "off" }, "say": "Saydamlığı kapattım." },
     { "re": "(?:ekran |pencere )?düzeni(?:ni)? (?:sıfırla|eski haline getir)", "do": { "action": "reset_layout" }, "say": "Düzeni sıfırladım." },
     { "re": "(?:2\\.|diğer|öbür) (?:monitör|ekran)(?:ü|ı)?(?: da)? (?:aç|kullan|başlat)|iki (?:ekran|monitör) kullan", "do": { "action": "second_screen" }, "say": "İkinci monitörü açıyorum." },
-    { "re": "(?:jarvis(?:i)? )?tam ekran(?: yap| ol| aç|a geç|dan çık)?", "do": { "action": "fullscreen" }, "say": "Tam ekran." },
+    { "re": "(?:jarvis(?:i)? )?tam ekran(?: yap| ol| aç|a geç|dan çık)?", "do": { "action": "fullscreen" }, "say": "Tam ekran.", "need": "focus" },
+    { "re": "(?:eller serbest|kesintisiz konuşma|serbest konuşma)(?: modu| modunu| moda| moduna| konuşma| konuşmayı|yı)?(?: aç| geç| başlat| etkinleştir)|(?:hep|sürekli|devamlı) beni dinle", "do": { "action": "hands_free", "mode": "on" } },
+    { "re": "(?:eller serbest|kesintisiz konuşma|serbest konuşma)(?: modu| modunu| moddan| modundan| konuşma| konuşmayı|yı)?(?: kapat| çık| durdur| bırak)", "do": { "action": "hands_free", "mode": "off" } },
     { "re": "bildirimler(?:i|imi)? (?:göster|aç)", "do": { "action": "notes" }, "say": "Bildirimler ekranda." },
     { "re": "(?:sesli|ekran) komutlar(?:ı|ını)?(?: göster| listele| neler)?|ne(?:ler)? (?:diyebilirim|söyleyebilirim)|komut listesi(?:ni)?(?: göster| aç)?", "do": { "action": "voice_help" }, "say": "Söyleyebileceklerinizi ekrana getirdim." }
   ],
+  "answer": {
+    "_": "Onay bekleyen işlem için söz: no baskındır; yes tek başına yeter; weak yalnızca sözün tamamı weak+fill ise onay sayılır (\"bana bir panel yap\" onay değildir).",
+    "no": "hayır|iptal|iptal et|vazgeç|vazgeçtim|dur|durdur|yapma|yapmayalım|olmaz|olmasın|istemiyorum|gerek yok|onaylamıyorum|onaylama|kabul etmiyorum|izin vermiyorum|reddet|reddediyorum|sakın|silme|gönderme|kapatma|kurma|yükleme|çalıştırma|değiştirme|no|cancel",
+    "yes": "evet|onaylıyorum|onayla|onay veriyorum|onaylandı|kabul ediyorum|kabul|elbette|izin veriyorum|yapabilirsin|silebilirsin|gönderebilirsin|kurabilirsin|yes|sure",
+    "weak": "tamam|olur|yap|devam|devam et|kur|ok|okey|okay|tabii|tabi|uygundur|uygun|sorun yok|başla",
+    "fill": "jarvis|hey|efendim|lütfen|hadi|haydi|şimdi|hemen|bence|peki|sen|onu|bunu|öyle|gitsin|bakalım|ki|et|ya"
+  },
+  "ask": {
+    "delete_path": "{x} silinecek", "delete_file": "{x} silinecek", "install_package": "{x} kurulacak", "arduino_setup": "Arduino araçları kurulacak",
+    "run_command": "şu komut çalıştırılacak: {x}", "run_code": "bilgisayarda kod çalıştırılacak", "pi_run": "Raspberry Pi üzerinde şu komut çalıştırılacak: {x}",
+    "write_file": "{x} çalışma klasörü dışına yazılacak", "edit_file": "çalışma klasörü dışındaki {x} değiştirilecek", "move_path": "{x} taşınacak",
+    "git": "kod uzak depoya gönderilecek", "close_app": "{x} zorla kapatılacak",
+    "system_power.shutdown": "bilgisayar kapatılacak", "system_power.restart": "bilgisayar yeniden başlatılacak", "system_power.sleep": "bilgisayar uykuya alınacak",
+    "system_power.hibernate": "bilgisayar uykuya alınacak", "system_power.logoff": "oturum kapatılacak"
+  },
   "help": [
     ["Projeler", ["Projelerimi göster", "Mesafe radarı projesini aç", "Sonraki proje", "Son projeyi göster"]],
     ["Proje çizimi", ["Parçalarına ayır", "Birleştir", "Render al", "Döndür", "Yaklaştır", "Üstten göster", "Servoyu göster"]],
     ["Paneller", ["Paneli büyüt", "Paneli sağa al", "Panel kalsın", "Paneli kapat", "Ekranı temizle", "Otomatik panelleri kapat"]],
     ["Pencereler", ["Haritayı aç", "Sohbeti büyüt", "2. masaüstüne geç", "Pencereleri düzenle", "İkinci monitörü aç", "Tam ekran"]],
-    ["Konuşma", ["Canlı moda geç", "Dur", "Evet / hayır (onay)", "Bana bir mesafe radarı yap", "Hava nasıl?"]]
+    ["Konuşma", ["Canlı moda geç", "Eller serbest modu aç", "Dur", "Evet / hayır (onay)", "Bana bir mesafe radarı yap", "Hava nasıl?"]]
   ]
 }

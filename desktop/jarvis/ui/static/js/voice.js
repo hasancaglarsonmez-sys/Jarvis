@@ -2,8 +2,8 @@
 import { isEcho, SpokenLog } from "./echo.js";
 
 export class DeviceVoice {
-  constructor({ lang = "tr-TR", onState = () => {}, onText = () => {}, onPartial = () => {} } = {}) {
-    this.lang = lang; this.onState = onState; this.onText = onText; this.onPartial = onPartial;
+  constructor({ lang = "tr-TR", onState = () => {}, onText = () => {}, onPartial = () => {}, onQuiet = () => {} } = {}) {
+    this.lang = lang; this.onState = onState; this.onText = onText; this.onPartial = onPartial; this.onQuiet = onQuiet;   // onQuiet: Jarvis sustu
     this.rec = null; this.listening = false; this.buf = ""; this.queue = []; this.speaking = false;
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     this.sttAvailable = !!SR;
@@ -13,9 +13,10 @@ export class DeviceVoice {
     if (this.ttsAvailable) speechSynthesis.onvoiceschanged = () => (this._voice = null);
   }
 
-  listen() {
-    if (!this.SR) { this.onState("unsupported"); return false; }
-    if (this.listening) { this.rec?.stop(); return true; }
+  /** auto: Jarvis yanıtını bitirince kendiliğinden dinleme (izin yoksa sessizce vazgeçer). */
+  listen({ auto = false } = {}) {
+    if (!this.SR) { if (!auto) this.onState("unsupported"); return false; }
+    if (this.listening) { if (!auto) this.rec?.stop(); return true; }
     const wasSpeaking = this.ttsAvailable && (speechSynthesis.speaking || Date.now() - this.lastSpeech < 900);
     this.cancelSpeech();
     const rec = new this.SR();
@@ -29,7 +30,7 @@ export class DeviceVoice {
       }
       this.onPartial(finalText + interim);
     };
-    rec.onerror = (e) => { if (e.error === "not-allowed") this.onState("denied"); };
+    rec.onerror = (e) => { if (e.error === "not-allowed" && !auto) this.onState("denied"); };
     rec.onend = () => {
       this.listening = false; this.rec = null; this.onState("idle");
       const t = finalText.trim();
@@ -75,7 +76,7 @@ export class DeviceVoice {
     const u = new SpeechSynthesisUtterance(t);
     u.lang = this.lang; if (this.voice) u.voice = this.voice; u.rate = 1.05;
     u.onstart = () => { this.speaking = true; this.onState("speaking"); };
-    u.onend = u.onerror = () => { this.lastSpeech = Date.now(); if (!speechSynthesis.speaking) { this.speaking = false; this.onState("idle"); } };
+    u.onend = u.onerror = () => { this.lastSpeech = Date.now(); if (!speechSynthesis.speaking && !speechSynthesis.pending) { this.speaking = false; this.onState("idle"); this.onQuiet(); } };
     speechSynthesis.speak(u);
   }
   cancelSpeech() { this.buf = ""; this.spokeAny = false; if (this.ttsAvailable) speechSynthesis.cancel(); this.speaking = false; }

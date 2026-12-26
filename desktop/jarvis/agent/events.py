@@ -58,7 +58,10 @@ class EventBus:
             self._pending_info[cid]["local_only"] = True
         await self.emit("confirm_request", id=cid, title=title, detail=detail, local_only=local_only)
         try:
-            return bool(await asyncio.wait_for(fut, timeout))
+            ok = bool(await asyncio.wait_for(fut, timeout))
+            # sesle ya da başka bir ekrandan yanıtlandıysa açık kalan onay pencereleri kapansın
+            await self.emit("confirm_done", id=cid, approved=ok)
+            return ok
         except asyncio.TimeoutError:
             await self.emit("confirm_timeout", id=cid)
             return False

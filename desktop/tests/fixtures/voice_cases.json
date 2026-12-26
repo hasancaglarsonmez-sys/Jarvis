@@ -64,5 +64,15 @@
   ["Sesi kapat", null],
   ["Durdur", null],
   ["Radar projesini karta yükle", null],
-  ["Bana Python öğret", null]
+  ["Bana Python öğret", null],
+  ["Pencereleri daha saydam yap", { "action": "glass", "mode": "more" }],
+  ["Biraz daha şeffaf olsun", { "action": "glass", "mode": "more" }],
+  ["Saydamlığı artır", { "action": "glass", "mode": "more" }],
+  ["Saydamlığı biraz azalt", { "action": "glass", "mode": "less" }],
+  ["Saydamlığı kapat", { "action": "glass", "mode": "off" }],
+  ["Eller serbest modu aç", { "action": "hands_free", "mode": "on" }],
+  ["Hep beni dinle", { "action": "hands_free", "mode": "on" }],
+  ["Eller serbest moddan çık", { "action": "hands_free", "mode": "off" }],
+  ["Şeffaf bir kutu tasarla", null],
+  ["Beni dinle ve özetle", null]
 ]

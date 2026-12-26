@@ -1,7 +1,7 @@
 // Sesli/yazılı ekran komutları: "projeyi parçalarına ayır", "render al", "sonraki proje", "paneli sağa al", "ekranı temizle"…
 // Kurallar voice-rules.json'da; PC tarafı (jarvis/agent/osvoice.py) aynı dosyayı kullanır. Yapay zekâya gitmeden anında uygulanır.
 
-let DATA = null, READY = null;
+let DATA = null, READY = null, ANSWER = null;
 const rx = new Map();
 const re = (s) => { let r = rx.get(s); if (!r) rx.set(s, (r = new RegExp(s, "gu"))); r.lastIndex = 0; return r; };
 
@@ -9,6 +9,8 @@ const re = (s) => { let r = rx.get(s); if (!r) rx.set(s, (r = new RegExp(s, "gu"
 export const loadRules = () => (READY ||= fetch(new URL("./voice-rules.json", import.meta.url)).then((r) => r.json()).then(setRules).catch((e) => { READY = null; console.warn("Sesli komut kuralları yüklenemedi:", e); }));
 export function setRules(d) {
   const W = d.windows.map(([p]) => p).join("|"), exp = (s) => { for (let i = 0; i < 3; i++) s = s.replace(/\{([A-Z0-9]+)\}/g, (m, k) => (k === "W" ? `(?<win>${W})` : d.vars[k] ?? m)); return s; };
+  const a = d.answer, w = (p, end = "") => new RegExp(`${end || "(?:^| )"}(?:${p})(?= |$)`, "u");
+  ANSWER = { no: w(a.no), yes: w(a.yes), weak: w(a.weak), no0: w(a.no, "^"), yes0: w(a.yes, "^"), soft: new RegExp(`(?:^| )(?:${a.weak}|${a.fill})(?= |$)`, "gu") };
   DATA = { ...d, rules: d.rules.map((r) => ({ ...r, rx: new RegExp(`^(?:${exp(r.re)})$`, "u") })), windows: d.windows.map(([p, id]) => [new RegExp(`^(?:${p})$`, "u"), id]) };
   return DATA;
 }
@@ -42,4 +44,35 @@ export function parseVoice(text, has = {}) {
     return o;
   }
   return null;
+}
+
+/** Onay penceresinin sesli karşılığı: "Onayınız gerekiyor: eski.txt silinecek. Devam edeyim mi?" (jarvis/agent/osvoice.py ile aynı) */
+export function confirmQuestion(title, detail = "") {
+  title = String(title || "").replace(/\s+/g, " ").trim(); detail = String(detail || "").trim();
+  const cut = (s, n = 90) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length <= n ? s : s.slice(0, n).replace(/\s\S*$/, ""); };
+  let m = /^([a-z0-9_]+): (.+)$/.exec(title);
+  if (m) {
+    let a = {}; try { a = JSON.parse(detail) || {}; } catch { /* düz metin */ }
+    let x = String(["path", "source", "command", "name"].map((k) => a[k]).find((v) => String(v ?? "").trim()) ?? "");
+    if (/^(delete_path|delete_file|write_file|edit_file|move_path)$/.test(m[1])) x = x.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+    const ask = DATA?.ask || {}, what = (ask[m[1] + "." + a.action] || ask[m[1]] || "").replace("{x}", () => cut(x, 70) || "dosya");
+    if (!what && m[2].includes("?")) return m[2].replace(/\s*[—–]\s*/g, ", ");
+    return `Onayınız gerekiyor: ${what || m[2].replace(/\.+$/, "")}. Devam edeyim mi?`;
+  }
+  m = /^([^—–]+\?)\s*[—–]\s*(.+)$/.exec(title); if (m) return `${cut(m[2])}. ${m[1].trim()}`;
+  let line = /^[{[]/.test(detail) ? "" : cut(detail.split(/(?<=[.!?])\s|\n/)[0], 120); if (line) line = line.replace(/\.+$/, "") + ".";
+  return title.endsWith("?") ? `${line} ${title}`.trim() : `Onayınız gerekiyor: ${title.replace(/\.+$/, "")}. ${line} Devam edeyim mi?`.replace("  ", " ");
+}
+
+/**
+ * Onay bekleyen işlem için söylenen söz → true (evet), false (hayır), null (yanıt değil).
+ * Yalnız açık yanıtlar sayılır: "bana bir panel yap" ya da "yapma" yanlışlıkla onay olmaz.
+ */
+export function confirmAnswer(text) {
+  if (!ANSWER) return null;
+  const s = String(text || "").toLocaleLowerCase("tr").replace(/i̇/g, "i").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim(); if (!s) return null;
+  const short = s.split(" ").length <= 6;
+  if (ANSWER.no.test(s)) return short || ANSWER.no0.test(s) ? false : null;
+  if (ANSWER.yes.test(s) && (short || ANSWER.yes0.test(s))) return true;
+  return ANSWER.weak.test(s) && !s.replace(ANSWER.soft, "").trim() ? true : null;
 }

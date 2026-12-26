@@ -226,7 +226,7 @@ export class Director {
         this.push(endPanels(ev.name, c?.args || ev.args, ev, { phone }), ev.name); break;
       }
       case "plan": { this.lastAct = t; const p = this.ctx().planShown ? null : planPanel(ev); if (p) this.push([p], "plan"); break; }
-      case "assistant_message": if (ev.final !== false) { this.lastAct = this.ended = t; this.talking = false; if (!this.own && ev.text) this.push(textPanels(ev.text, { code: phone }), "yanıt"); } break;
+      case "assistant_message": if (ev.final !== false && ev.session !== "screen") { this.lastAct = this.ended = t; this.talking = false; if (!this.own && ev.text) this.push(textPanels(ev.text, { code: phone }), "yanıt"); } break;
       case "panel_show": this.lastAct = t; this.own = true; this.queue = this.queue.filter((q) => !q.p.dup); for (const [id, w] of this.live) if (w.p.dup && !w.keep) this.drop(id); break;   // model kendi panelini açtı: aynı veriyi iki kez gösterme
       case "reminder": for (const r of this.reminders) if (r.label === ev.text) r.status = "done"; this.lastAct = t; break;
     }

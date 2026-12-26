@@ -33,6 +33,7 @@ export function screenControl(d) {
       case "clear_screen": { const n = os() ? ws.closePanels() : panels.closeAll(); director?.clear(); return n ? n + " panel kapatıldı" : "açık panel yoktu"; }
       case "keep_panels": { const w = os() ? ws.lastPanel() : null, id = w ? w.id.replace(/^pn-/, "") : panels.last()?.p.id; if (!id) fail("Açık panel yok, efendim."); director?.keep(id); return "panel açık kalacak"; }
       case "auto_panels": { const on = /^(off|kapal[ıi]|kapat)$/i.test(m) ? "off" : /^(task|görev)/i.test(m) ? "task" : "all"; setAutoMode(on); if (on === "off") director?.clear(); d.onMode?.(on); return on === "off" ? "otomatik paneller kapalı" : "otomatik paneller açık"; }
+      case "hands_free": { const on = !/^(off|kapal[ıi]|kapat)$/i.test(m); if (!d.handsFree) fail("Bu ekranda ayarlanamıyor, efendim."); return Promise.resolve(d.handsFree(on)).then((x) => x || (on ? "eller serbest açık" : "eller serbest kapalı")); }
       case "voice_help": panels.show({ id: "sesli-komutlar", kind: "list", title: "SESLE YAPABİLECEKLERİNİZ", items: helpItems().flatMap(([g, l]) => [{ label: g, status: "active" }, ...l.map((x) => ({ label: "“" + x + "”" }))]).slice(0, 40), note: "Düğmeye basmanız gerekmez: söylemeniz yeter." }); return "sesli komutlar ekranda";
       case "projects": return ready().then(() => { if (os()) { ws.setDesk(3); if (ws.wins.get("galeri")?.hidden) ws.show("galeri", true); } else d.gallery?.(); return cmd("list"); });
       case "project_open": return ready().then(async () => { const text = t === "next" || t === "prev" ? await cmd(t) : await cmd("open", t); stage(); return text; });
@@ -53,7 +54,7 @@ export function screenControl(d) {
 
   /** Söylenen/yazılan cümle ekran komutuysa uygular → { text, cmd }; değilse null (istek yapay zekâya gider). */
   async function say(text) {
-    const c = parseVoice(text, { project: (q) => findProject(bench.list, q) >= 0, part: (q) => !!bench.findPart(q) }); if (!c) return null;
+    const c = parseVoice(text, { project: (q) => findProject(bench.list, q) >= 0, part: (q) => !!bench.findPart(q), focus: () => true }); if (!c) return null;
     try { const r = await run(c); return { text: c.say || cap(r), cmd: c, ok: true }; } catch (e) { return { text: cap(e.message), cmd: c, ok: false }; }
   }
 
@@ -61,7 +62,7 @@ export function screenControl(d) {
   function state() {
     const p = bench.prj && !bench.prj.sample ? bench.prj : null;
     return {
-      os: os(), desk: os() ? ws.vd : 0, auto: autoMode(),
+      os: os(), desk: os() ? ws.vd : 0, auto: autoMode(), focus: document.hasFocus?.() !== false, visible: document.visibilityState !== "hidden",
       project: p ? { name: p.name, summary: bench.summary(), parts: bench.items().map((x) => x.name).slice(0, 24) } : null,
       projects: bench.list.slice(0, 30).map((x) => x.name), panels: panels.open().map((e) => e.p.title).slice(0, 8),
     };

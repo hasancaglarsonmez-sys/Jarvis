@@ -1,0 +1,41 @@
+{
+  "_": "Sesli onay: aynı cümleler arayüzde (js/os-voice.js confirmAnswer/confirmQuestion) ve PC'de (agent/osvoice.py) aynı sonucu vermeli.",
+  "answers": [
+    ["Evet", true],
+    ["Evet, yap", true],
+    ["Tamam", true],
+    ["Olur efendim", true],
+    ["Onaylıyorum", true],
+    ["Yap", true],
+    ["Hadi yap bakalım", true],
+    ["Devam et", true],
+    ["Kabul ediyorum", true],
+    ["Evet Jarvis, silebilirsin", true],
+    ["Tabii ki", true],
+    ["Tamam, gönderebilirsin", true],
+    ["Hayır", false],
+    ["Yapma", false],
+    ["Dur", false],
+    ["İptal et", false],
+    ["Vazgeçtim", false],
+    ["Sakın silme", false],
+    ["Hayır, evet deme", false],
+    ["İSTEMİYORUM", false],
+    ["Tamam ama silme", false],
+    ["Bana bir panel yap", null],
+    ["Masaüstündeki dosyaları silme işini yarına bırakalım mı", null],
+    ["Şunu da ekle", null],
+    ["Hava nasıl", null],
+    ["Devam eden işleri göster", null],
+    ["Olur mu böyle şey", null],
+    ["Bu dosyada ne var", null],
+    ["", null]
+  ],
+  "questions": [
+    ["delete_path: Bu işlem onay gerektiriyor.", "{\"path\": \"C:\\\\Users\\\\x\\\\Desktop\\\\eski rapor.txt\"}", "Onayınız gerekiyor: eski rapor.txt silinecek. Devam edeyim mi?"],
+    ["system_power: Bilgisayar kapanacak.", "{\"action\": \"restart\"}", "Onayınız gerekiyor: bilgisayar yeniden başlatılacak. Devam edeyim mi?"],
+    ["run_command: Tehlikeli olabilir.", "{\"command\": \"echo $& $1 && del /s *.tmp\"}", "Onayınız gerekiyor: şu komut çalıştırılacak: echo $& $1 && del /s *.tmp. Devam edeyim mi?"],
+    ["install_package: Kurulum.", "{\"name\": \"platformio\"}", "Onayınız gerekiyor: platformio kurulacak. Devam edeyim mi?"],
+    ["Yeni uzantıyı kurayım mı? — Pomodoro sayacı", "", "Pomodoro sayacı. Yeni uzantıyı kurayım mı?"]
+  ]
+}
