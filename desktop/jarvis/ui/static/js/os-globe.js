@@ -51,7 +51,7 @@ function sphere(N, tilt = 16) {
 export function globeScene(c, ws) {
   const fit = canvasFitter(c, 1.5), tilt = 16; let S = null, last = -1, sun = null, sunT = -99;
   return (t) => {
-    const { g, W, H, dpr } = fit(); if (W < 60 || H < 60) return; const now = new Date(), zone = -now.getTimezoneOffset() / 60, home = parsePlace(ws.home?.()), foot = 26 * dpr, by = Math.round(H * 0.47), R = Math.min(H * 0.33, W * 0.2), cx = Math.round(W * 0.4), cy = Math.round(H * 0.46);
+    const { g, W, H, dpr } = fit(); if (W < 60 || H < 60) return; const now = new Date(), zone = -now.getTimezoneOffset() / 60, home = parsePlace(ws.home?.()), slim = W < 430 * dpr, foot = (slim ? 20 : 26) * dpr, by = Math.round(H * (slim ? 0.5 : 0.47)), R = slim ? Math.min((H - foot) * 0.4, W * 0.24) : Math.min(H * 0.33, W * 0.2), cx = Math.round(W * (slim ? 0.29 : 0.4)), cy = Math.round(slim ? (H - foot) * 0.5 : H * 0.46);   // slim: telefon penceresi, yazılar kürenin sağında
     if (t - sunT > 20) { sun = sunAt(now); sunT = t; }
     // kamera güneş ile ev/saat dilimi arasına bakar ve ağır ağır salınır: aydınlık yüz de bulunduğunuz yer de ekranda kalır
     const me = home ? home.lon : zone * 15, gap = ((((sun.lon - me + 180) % 360) + 360) % 360) - 180, lon0 = me + gap * 0.5 + (Math.abs(gap) < 50 ? 34 : 0) + Math.sin(t * 0.07) * 34, N = clamp(Math.round(R * 2), 60, 300);
@@ -62,16 +62,27 @@ export function globeScene(c, ws) {
     // işaretler: küre üstündeki nokta + yanda etiketi (arka yüzdeyken soluk, kürenin kenarında)
     const pt = (lat, lon) => { const a = lat * D, b = (lon - lon0) * D, x = Math.cos(a) * Math.sin(b), y0 = Math.sin(a), z0 = Math.cos(a) * Math.cos(b), st = Math.sin(tilt * D), ct = Math.cos(tilt * D); return [cx + x * R, cy - (y0 * ct - z0 * st) * R, z0 * ct + y0 * st]; };
     const mark = (lat, lon, tx, ty, name, val, side) => {
+      g.font = `600 ${Math.round(12.5 * dpr)}px ${COND}`; { const w = g.measureText(val).width + 9 * dpr; tx = side < 0 ? Math.max(tx, w) : Math.min(tx, W - w); }
       const [x, y, z] = pt(lat, lon), on = z > 0.02, ax = on ? x : cx + side * R * 1.02, ay = on ? y : cy; g.strokeStyle = `rgba(226,240,244,${on ? 0.7 : 0.25})`; g.lineWidth = dpr; g.beginPath(); g.moveTo(ax, ay); g.lineTo(tx - side * 16 * dpr, ty); g.lineTo(tx - side * 5 * dpr, ty); g.stroke(); g.fillStyle = "#f0f6f8"; g.beginPath(); g.arc(ax, ay, (on ? 3.2 : 1.8) * dpr, 0, TAU); g.arc(tx - side * 5 * dpr, ty, 2.2 * dpr, 0, TAU); g.fill();
       g.textAlign = side > 0 ? "left" : "right"; g.font = `500 ${Math.round(9 * dpr)}px ${COND}`; g.fillStyle = "rgba(160,198,208,.95)"; g.fillText(name, tx + side * 3 * dpr, ty - 1 * dpr); g.font = `600 ${Math.round(12.5 * dpr)}px ${COND}`; g.fillStyle = "#eef6f8"; g.fillText(val, tx + side * 3 * dpr, ty + 12 * dpr); g.textAlign = "left";
     };
-    g.textBaseline = "alphabetic"; const sd = gap < 0 ? 1 : -1, X = (s) => cx + s * (R * 1.6 + 8 * dpr); mark(sun.lat, sun.lon, X(-sd), cy - R * 0.72, "GÜNEŞ TEPEDE", `${deg(sun.lat, "K", "G")} · ${deg(sun.lon, "D", "B")}`, -sd);
+    g.textBaseline = "alphabetic"; const row = (k, v, x, y, s) => { g.font = `500 ${Math.round(9 * dpr)}px ${COND}`; g.fillStyle = "rgba(170,206,216,.9)"; g.fillText(k, x, y - s * 0.95); g.font = `300 ${Math.round(s)}px ${COND}`; g.fillStyle = "#f2f8fa"; g.fillText(v, x, y); }, T = (d, u) => (u ? `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())}` : `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`), utc = `UTC${zone >= 0 ? "+" : "−"}${String(Math.abs(zone)).replace(".", ",")}`;
+    if (slim) {
+      const x = cx + R * 1.34 + 12 * dpr, h = H - foot, fs = clamp(h * 0.17, 15 * dpr, 25 * dpr), tip = (lat, lon, ty, k, v) => { const [px, py, z] = pt(lat, lon), on = z > 0.02, ax = on ? px : cx + R * 1.02, ay = on ? py : cy; g.strokeStyle = `rgba(226,240,244,${on ? 0.7 : 0.25})`; g.lineWidth = dpr; g.beginPath(); g.moveTo(ax, ay); g.lineTo(x - 11 * dpr, ty); g.lineTo(x - 4 * dpr, ty); g.stroke(); g.fillStyle = "#f0f6f8"; g.beginPath(); g.arc(ax, ay, (on ? 2.8 : 1.6) * dpr, 0, TAU); g.fill(); g.font = `500 ${Math.round(8.5 * dpr)}px ${COND}`; g.fillStyle = "rgba(160,198,208,.95)"; g.fillText(k, x, ty - 1 * dpr); g.font = `600 ${Math.round(11 * dpr)}px ${COND}`; g.fillStyle = "#eef6f8"; g.fillText(v, x, ty + 10.5 * dpr, W - x - 5 * dpr); };
+      if (h > 104 * dpr) { tip(sun.lat, sun.lon, h * 0.12 + 2 * dpr, "GÜNEŞ TEPEDE", `${deg(sun.lat, "K", "G")} ${deg(sun.lon, "D", "B")}`); if (home) tip(home.lat, home.lon, h * 0.32, "EV KONUMU", `${deg(home.lat, "K", "G")} ${deg(home.lon, "D", "B")}`); else tip(0, zone * 15, h * 0.32, "SAAT DİLİMİ", utc); }
+      row("YEREL SAAT", T(now), x, h * 0.7, fs); const s = home && h > 150 * dpr ? sunTimes(home.lat, home.lon, now) : null; if (s) { g.font = `500 ${Math.round(8.5 * dpr)}px ${COND}`; g.fillStyle = "rgba(170,206,216,.9)"; g.fillText(`DOĞUŞ ${hm(s.rise)} · BATIŞ ${hm(s.set)}`, x, h * 0.84, W - x - 5 * dpr); } else row("UTC", T(now, 1), x, h * 0.94, fs * 0.66);
+      return hours(g, W, H, dpr, foot, now);
+    }
+    const sd = gap < 0 ? 1 : -1, X = (s) => cx + s * (R * 1.6 + 8 * dpr); mark(sun.lat, sun.lon, X(-sd), cy - R * 0.72, "GÜNEŞ TEPEDE", `${deg(sun.lat, "K", "G")} · ${deg(sun.lon, "D", "B")}`, -sd);
     if (home) { const s = sunTimes(home.lat, home.lon, now); mark(home.lat, home.lon, X(sd), cy - R * 0.5, "EV KONUMU", `${deg(home.lat, "K", "G")} · ${deg(home.lon, "D", "B")}`, sd); if (s) { g.font = `500 ${Math.round(9 * dpr)}px ${COND}`; g.textAlign = sd > 0 ? "left" : "right"; g.fillStyle = "rgba(160,198,208,.95)"; g.fillText(`DOĞUŞ ${hm(s.rise)} · BATIŞ ${hm(s.set)}`, X(sd) + sd * 3 * dpr, cy - R * 0.5 + 25 * dpr); g.textAlign = "left"; } }
-    else mark(0, zone * 15, X(sd), cy - R * 0.5, "SAAT DİLİMİ", `UTC${zone >= 0 ? "+" : "−"}${String(Math.abs(zone)).replace(".", ",")} · ${deg(zone * 15, "D", "B")}`, sd);
+    else mark(0, zone * 15, X(sd), cy - R * 0.5, "SAAT DİLİMİ", `${utc} · ${deg(zone * 15, "D", "B")}`, sd);
     // saatler
-    const row = (k, v, x, y, s) => { g.font = `500 ${Math.round(9 * dpr)}px ${COND}`; g.fillStyle = "rgba(170,206,216,.9)"; g.fillText(k, x, y - s * 0.95); g.font = `300 ${Math.round(s)}px ${COND}`; g.fillStyle = "#f2f8fa"; g.fillText(v, x, y); }, fs = clamp(H * 0.09, 16 * dpr, 30 * dpr), T = (d, u) => (u ? `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())}` : `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`);
+    const fs = clamp(H * 0.09, 16 * dpr, 30 * dpr);
     row("YEREL SAAT", T(now), W * 0.735, by + fs * 1.65, fs); row("UTC", T(now, 1), W * 0.735, by + fs * 3.1, fs * 0.72);
-    // günün 24 saati: geçen saatler dolu, şimdiki beyaz
-    const h = now.getHours(), m = now.getMinutes(), x0 = 12 * dpr, w = (W - 24 * dpr) / 24, y = H - foot + 6 * dpr; g.font = `500 ${Math.round(8 * dpr)}px ${COND}`; for (let i = 0; i < 24; i++) { g.fillStyle = i < h ? "rgba(58,140,154,.8)" : "rgba(8,20,32,.85)"; g.fillRect(x0 + i * w, y, w - 2 * dpr, 6 * dpr); if (i === h) { g.fillStyle = "#eef6f8"; g.fillRect(x0 + i * w, y, (w - 2 * dpr) * (m / 60), 6 * dpr); } if (i % 6 === 0) { g.fillStyle = "rgba(190,214,222,.8)"; g.fillText(two(i), x0 + i * w, y - 3 * dpr); } }
+    hours(g, W, H, dpr, foot, now);
+  };
+  /** Günün 24 saati: geçen saatler dolu, şimdiki beyaz. */
+  function hours(g, W, H, dpr, foot, now) {
+    const h = now.getHours(), m = now.getMinutes(), x0 = 12 * dpr, w = (W - 24 * dpr) / 24, y = H - foot + (foot > 22 * dpr ? 6 : 10) * dpr; g.font = `500 ${Math.round(8 * dpr)}px ${COND}`; for (let i = 0; i < 24; i++) { g.fillStyle = i < h ? "rgba(58,140,154,.8)" : "rgba(8,20,32,.85)"; g.fillRect(x0 + i * w, y, w - 2 * dpr, 6 * dpr); if (i === h) { g.fillStyle = "#eef6f8"; g.fillRect(x0 + i * w, y, (w - 2 * dpr) * (m / 60), 6 * dpr); } if (i % 6 === 0) { g.fillStyle = "rgba(190,214,222,.8)"; g.fillText(two(i), x0 + i * w, y - 3 * dpr); } }
   };
 }

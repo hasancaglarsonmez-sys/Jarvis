@@ -14,10 +14,11 @@ export function setRules(d) {
   DATA = { ...d, norm: d.norm.map(([p, to]) => [exp(p), to]), rules: d.rules.map((r) => ({ ...r, rx: new RegExp(`^(?:${exp(r.re)})$`, "u") })), windows: d.windows.map(([p, id]) => [new RegExp(`^(?:${p})$`, "u"), id]) };
   return DATA;
 }
-export const helpItems = () => DATA?.help || [];
+/** Söylenebilecekler, gruplu. deck: telefon sahnesinde karşılığı olmayanlar (masaüstü, monitör, taşıma) çıkar. */
+export const helpItems = (deck = false) => (DATA?.help || []).map(([g, l]) => [g, deck ? l.filter((x) => !/masaüst|monitör|pencereleri|sağa al|sohbeti/i.test(x)) : l]);
 /** SES penceresinde dönen örnek cümleler: her gruptan sırayla biri. */
-export function hintLines() {
-  const L = helpItems().map(([, l]) => l.filter((x) => !x.includes("/"))), out = [];
+export function hintLines(deck = false) {
+  const L = helpItems(deck).map(([, l]) => l.filter((x) => !x.includes("/"))), out = [];
   for (let i = 0; i < Math.max(0, ...L.map((l) => l.length)); i++) for (const l of L) if (l[i]) out.push(l[i]);
   return out;
 }

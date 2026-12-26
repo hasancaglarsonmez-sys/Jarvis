@@ -221,6 +221,20 @@ export function dirLines(bench, query = "") {
   return out;
 }
 
+/** TERMİNAL satırları: [saat, tür, metin]; en yeni 120 satır. fresh: son satır yeni geldi (parlar). */
+export function logHtml(lines, fresh = false, max = 120) {
+  const K = { you: "SEN", ai: "JRV", ok: " OK", err: "ERR", sys: "SYS", llm: "LLM", up: "UPG" }, rows = lines.slice(-max), n = rows.length;
+  return rows.map(([t, k, x], i) => {
+    const nw = i === n - 1 && fresh ? " nw" : "";
+    if (k === "tool" || k === "cmd") {
+      const sp = x.indexOf(" "), name = sp < 0 ? x : x.slice(0, sp), rest = sp < 0 ? "" : x.slice(sp);
+      return `<span class="ln${nw}"><span class="ps">${k === "cmd" ? "sen@jarvis" : "jarvis@os"}:~$</span> <span class="cm">${esc(name)}</span><span class="ar">${esc(rest)}</span></span>`;
+    }
+    if (k === "out") return `<span class="ln out${nw}">${esc(x)}</span>`;
+    return `<span class="ln${nw}"><span class="t">${t}</span> <span class="k k-${k}">${K[k] || k}</span> ${esc(x)}</span>`;
+  }).join("\n") + `\n<span class="cur">▮</span>`;
+}
+
 /** DİZİN penceresi: siyah terminalde proje klasörleri sırayla listelenir. */
 export function dirWindow(body, ws) {
   body.innerHTML = `<pre class="wsd"></pre>`; const pre = body.querySelector("pre"); let rows = [], i = 0, next = 0, sig = "";

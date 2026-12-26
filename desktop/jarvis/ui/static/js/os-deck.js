@@ -1,69 +1,93 @@
-// Telefon sahnesi: Jarvis OS'un küçük ekran düzeni. Sohbetin üstünde, üst üste binen hafif saydam pencereler durur:
-// açık projenin canlı teknik çizimi, kutulu ses küresi ve kod; Jarvis'in açtığı paneller aynı sahneye gelir.
-//  - Jarvis'in kendiliğinden açtığı panel çizimin üstünde belirir; bilerek açtığı panel öne geçer.
-//  - Kaydır: sonraki pencere · dokun: öne al · küreye dokun: konuş · ⤢: tam boy sahne (parçalar, görünüşler, işlemler).
-//  - Alt çubuk aşağı/yukarı çekilerek de büyür ve küçülür; Canlı Mod'da kendiliğinden tam boy olur.
+// Telefon sahnesi: Jarvis OS'un küçük ekran düzeni. PC'deki pencerelerin hepsi burada da var; sohbetin üstünde, çerçevesiz proje
+// çiziminin önünde üst üste binen hafif saydam pencereler durur. Jarvis'in açtığı paneller aynı sahneye gelir.
+//  - Sahneler: PROJE (çizim, yakın plan, kod, dünya…) · render alınca film render'ı · PROJELER · VERİ (ölçümler, dünya, bağlantı).
+//  - Alttaki sekmeler pencereleri adıyla öne alır · pencereye dokun: öne al · kaydır: sonraki pencere · SES'e dokun: konuş.
+//  - Alt çubuk aşağı/yukarı çekilince (ya da ⤢) sahne büyür, küçülür; Canlı Mod'da kendiliğinden tam boy olur.
+//  - Bir iş sürerken yakın planın yerine İŞLEMLER, görünüşlerin yerine TERMİNAL gelir.
 // Telefon tek başınayken de (PC'siz) aynı çalışır. Jarvis OS açıkken ve klasik temada kapalıdır.
 
 import { ambient, codeSource } from "./os-ambient.js";
-import { codeWindow } from "./os-code.js";
-import { flowBoard, ground } from "./os-stage.js";
+import { codeWindow, dirWindow, logHtml } from "./os-code.js";
+import { globeScene } from "./os-globe.js";
+import { flowBoard, ground, linkNet, neural, steps, vitals, voiceScene } from "./os-stage.js";
 import { KINDS } from "./panel-spec.js";
 import { renderPanel } from "./panels.js";
 import { animate, canvasFitter, perfLevel } from "./perf.js";
 import { play } from "./sfx.js";
 
-const SIZE_KEY = "jarvis.deck.size", LIVE_KEY = "jarvis.deck.live", SIZES = ["mini", "half", "full"], BAR = 28;
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])), up = (s) => String(s ?? "").toLocaleUpperCase("tr");
+const SIZE_KEY = "jarvis.deck.size", LIVE_KEY = "jarvis.deck.live", SIZES = ["mini", "half", "full"];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])), up = (s) => String(s ?? "").toLocaleUpperCase("tr");
+/** Telefon ekranı: dar ya da yatay tutulan (alçak) ekran. */
+export const isPhone = () => innerWidth <= 760 || (innerHeight <= 500 && innerWidth <= 1000);
+
+// ---------------------------------------------------------------- pencereler
+/** Kimlikler ve kodlar PC'dekiyle aynıdır (workshop.js WINS). [kod, başlık, sekme adı] */
+export const PAGES = {
+  yakin: ["P-06", "YAKIN PLAN", "YAKIN PLAN"], parca: ["P-03", "PARÇALAR", "PARÇALAR"], gorunus: ["P-04", "GÖRÜNÜŞLER", "GÖRÜNÜŞ"], code: ["K-01", "KOD", "KOD"], net: ["B-01", "BAĞLANTI", "BAĞLANTI"], proc: ["R-01", "İŞLEMLER", "İŞLEMLER"],
+  term: ["T-01", "TERMİNAL", "TERMİNAL"], dizin: ["D-01", "DİZİN", "DİZİN"], graphs: ["S-02", "TELEMETRİ", "TELEMETRİ"], dunya: ["E-01", "DÜNYA", "DÜNYA"], nodes: ["N-01", "YETENEKLER", "YETENEK"],
+};
+/** Söylenen pencere adı → kimlik (PC'deki adlar da geçer). */
+const NAMES = [
+  ["yakin", /^(yak[ıi]n( plan)?|kamera ?yak[ıi]n|close ?up)$/i], ["parca", /^(parça(lar)?( listesi)?|bileşenler?)$/i], ["gorunus", /^(görünüş(ler)?|görünüm(ler)?)$/i], ["code", /^(kod(lar)?|kod penceresi|yazılan kod)$/i], ["net", /^(bağlantı(lar)?|ağ|bağlantı ağı)$/i],
+  ["proc", /^(işlem(ler)?|süreçler)$/i], ["term", /^(terminal|konsol|komut satırı|günlük)$/i], ["dizin", /^(dizin|klasörler|dosya listesi)$/i], ["graphs", /^(telemetri|ölçüm(ler)?|grafik(ler)?|sistem( durumu)?)$/i], ["dunya", /^(dünya|yerküre|küre|saat(ler)?)$/i], ["nodes", /^(yetenek(ler)?|araçlar)$/i],
+];
+export const pageOf = (name) => { const n = String(name || "").trim().replace(/\s+(pencere(si)?|panel(i)?|ekran[ıi]?)$/i, ""); return PAGES[n] ? n : NAMES.find(([, re]) => re.test(n))?.[0] || ""; };
 
 // ------------------------------------------------------------------ düzen
-// [sol, üst, en, boy, sıra] (sahnenin yüzdesi). scene: proje önde · gal: bütün projeler · panel: açılan panel önde
-// pop: çizimin üstünde beliren paneller (yeniden eskiye) · peek: arkadan yalnız başlığı görünen paneller
+// [sol, üst, en, boy, sıra] (sahnenin yüzdesi). scene: proje önde · win: bir pencere ya da panel önde · gal: projeler · data: veri
+// real: render sahnesi · pop: çizimin üstünde beliren paneller (yeniden eskiye) · rest: dinlenen son panel bu pencerenin yerini alır
+// ins: öndeki pencerelerin çizimde kapattığı pay [sol, sağ, alttaki satırlarda sağ]
 const LAY = {
-  mini: { scene: { main: [0, 3, 74, 95, 3], ses: [66, 0, 34, 100, 6] }, panel: { panel: [0, 3, 80, 95, 6], ses: [74, 0, 26, 100, 7] }, pop: [[24, 14, 50, 84, 5]], peek: [] },
+  mini: {
+    scene: { main: [0, 0, 100, 100, 1], globe: [74, 3, 25, 94, 6] }, win: { win: [0, 2, 75, 96, 5], globe: [76, 3, 23, 94, 6] }, pop: [[24, 8, 49, 88, 7]], ins: [0, 24, 26],
+  },
   half: {
-    scene: { main: [1, 11, 84, 78, 3], ses: [65, 0, 35, 43, 6], code: [45, 60, 54, 39, 5] },
-    panel: { panel: [1, 14, 98, 85, 6], main: [3, 7, 58, 50, 2], ses: [74, 0, 25, 25, 7] },
-    gal: { main: [1, 9, 98, 90, 3], ses: [76, 0, 24, 24, 7] }, pop: [[37, 45, 62, 54, 9]], peek: [[4, 5.5, 56, 40, 2], [11, 0, 50, 40, 1]],
+    scene: { main: [0, 0, 100, 100, 1], globe: [71, 1, 28, 32, 6], yakin: [58, 55, 41, 44, 5] }, ins: [0, 20, 42],
+    win: { win: [1, 15, 98, 84, 6], main: [0, 0, 100, 100, 1], globe: [77, 0, 22, 23, 8] },
+    gal: { main: [0, 11, 100, 89, 1], globe: [81, 76, 18, 23, 7] }, real: { main: [0, 0, 100, 100, 1], globe: [79, 11.5, 20, 25, 6] },
+    data: { graphs: [0.5, 11, 69, 50, 3], dunya: [24, 47, 75.5, 52.5, 5], globe: [73, 2, 26, 31, 6] }, pop: [[33, 42, 66, 57, 9]],
   },
   full: {
-    scene: { main: [1, 6, 98, 44, 3], ses: [66, 0, 34, 20, 7], parts: [47, 45, 52, 30, 5], code: [0, 47, 56, 27, 4], views: [1, 71, 54, 28, 3], flow: [38, 73, 61, 26, 6] },
-    panel: { panel: [1, 9, 98, 60, 8], main: [3, 4.5, 60, 30, 2], ses: [70, 0, 29, 15, 9], code: [0, 67, 60, 32, 5], flow: [40, 72, 59, 27, 6] },
-    gal: { main: [1, 6, 98, 64, 4], ses: [71, 0, 28, 14, 9], code: [0, 67, 60, 32, 5], flow: [40, 72, 59, 27, 6] },
-    pop: [[23, 44, 76, 32, 10], [1, 58, 74, 32, 9]], peek: [[4, 3, 54, 30, 2], [10, 0, 48, 30, 1]],
+    scene: { main: [0, 0, 100, 50, 1], globe: [71, 0.7, 28, 16.5, 7], code: [0.5, 50.8, 56, 22.5, 4], yakin: [43.5, 49.2, 56, 27, 6], gorunus: [0.5, 71.5, 47, 28, 5], dunya: [38, 74, 61.5, 25.5, 7] }, ins: [0, 16, 0],
+    win: { win: [1, 9.5, 98, 53, 8], globe: [77, 0.5, 22, 12, 9], main: [0, 62.8, 100, 37.2, 1], yakin: [57, 73.5, 42, 24, 5] },
+    gal: { main: [0, 7, 100, 67, 1], globe: [76, 60, 23, 13.5, 8], code: [0.5, 74.5, 55, 25, 5], dunya: [41, 76, 58, 23.5, 6] }, real: { main: [0, 0, 100, 100, 1], globe: [79, 7, 20, 12.5, 6] },
+    data: { graphs: [0.5, 7.5, 70, 27, 4], globe: [72, 1.5, 27, 16, 8], dunya: [19, 30, 80, 28, 5], nodes: [0.5, 52, 58, 23, 6], net: [0, 60, 100, 40, 1] }, pop: [[20, 50.5, 79, 32, 11], [1, 66, 76, 32, 10]], rest: "gorunus",
   },
   wide: {
-    scene: { main: [22, 0, 56, 97, 3], ses: [71, 5, 29, 80, 6], code: [0, 9, 32, 82, 4] },
-    panel: { panel: [21, 2, 60, 96, 6], main: [1, 9, 34, 80, 2], ses: [77, 6, 23, 66, 7] },
-    gal: { main: [0, 0, 82, 98, 3], ses: [78, 6, 22, 62, 7] }, pop: [[0, 26, 41, 72, 9], [56, 36, 43, 62, 8]], peek: [[2, 2, 30, 50, 2], [6, -2, 30, 50, 1]],
+    scene: { main: [0, 0, 100, 100, 1], code: [0.5, 5, 26, 55, 4], gorunus: [4, 50, 21, 49, 5], globe: [81.5, 1, 18, 40, 7], yakin: [71, 42.5, 28.5, 56.5, 6] }, ins: [26, 25, 28],
+    win: { win: [19, 2, 61, 96, 7], main: [0, 0, 100, 100, 1], code: [0.5, 17, 26, 50, 4], globe: [79, 2, 20.5, 47, 8], yakin: [73, 45, 26, 54, 5] },
+    gal: { main: [0, 9, 100, 91, 1], globe: [83, 57, 16.5, 41, 7] }, real: { main: [0, 0, 100, 100, 1], globe: [83.5, 14, 16, 38, 6] },
+    data: { graphs: [0.5, 11, 37, 50, 4], nodes: [3, 52, 33, 46.5, 5], dunya: [31, 5, 47, 62, 6], globe: [79, 2, 20.5, 47, 8], net: [36, 34, 63, 65, 1] }, pop: [[55, 42.5, 44, 56, 10], [16, 32, 43, 66, 9]], rest: "code",
   },
 };
-export const deckKind = (w, h) => (h < 150 ? "mini" : w >= 600 && w > h * 1.45 ? "wide" : h > w * 1.15 ? "full" : "half");
+/** İş sürerken sahnedeki süs pencerelerinin yerine gelenler. */
+const BUSY = { yakin: "proc", gorunus: "term" };
+export const deckKind = (w, h) => (h < 132 ? "mini" : w >= 600 && w > h * 1.75 ? "wide" : h > w * 1.12 ? "full" : "half");
 
 /**
- * Pencerelerin yeri (saf işlev): front: öndeki pencere ya da panel kimliği · panels: [{ id, auto }] eskiden yeniye
- * gallery: bütün projeler gösteriliyor (küre küçülür, beliren paneller arkaya geçer)
- * → { kind, rects: { kimlik: [x, y, w, h, sıra] } }; yeri olmayan pencere görünmez.
+ * Pencerelerin yeri (saf işlev): front: öndeki pencere ya da panel · mode: main | gallery | data · panels: [{ id, auto }] eskiden yeniye
+ * real: render sahnesi · busy: iş sürüyor → { kind, rects: { kimlik: [x, y, w, h, sıra] }, ins }; yeri olmayan pencere görünmez.
  */
-export function deckLayout(w, h, { front = "main", panels = [], gallery = false } = {}) {
-  const kind = deckKind(w, h), L = LAY[kind], open = panels.some((p) => p.id === front), rects = {}; let pop = 0, peek = 0;
-  for (const [k, r] of Object.entries(open ? L.panel : (gallery && L.gal) || L.scene)) if (k !== "panel") rects[k] = [...r];
-  if (!open && front !== "main" && rects[front]) [rects.main, rects[front]] = [rects[front], rects.main];
-  for (const p of [...panels].reverse()) {
-    const r = p.id === front ? L.panel.panel : p.auto && !open && !gallery && pop < L.pop.length ? L.pop[pop++] : L.peek[peek++]; if (r) rects[p.id] = [...r];
+export function deckLayout(w, h, { front = "main", mode = "main", panels = [], real = false, busy = false } = {}) {
+  const kind = deckKind(w, h), L = LAY[kind], open = front !== "main", base = (open && L.win) || (mode === "gallery" && L.gal) || (mode === "data" && L.data) || (real && L.real) || L.scene, rects = {}, P = new Set(panels.map((p) => p.id));
+  for (const [k, r] of Object.entries(base)) { const id = k === "win" ? front : busy && BUSY[k] && base === L.scene ? BUSY[k] : k; if (k === "win" || id !== front || id === "main") rects[id] = [...r]; }
+  if (!open && !(real && base === L.real)) {
+    let pop = 0; const rest = []; for (const p of [...panels].reverse()) { const r = p.auto && mode !== "gallery" ? L.pop[pop] : null; if (r) { rects[p.id] = [...r]; pop++; } else rest.push(p.id); }
+    if (rest.length && L.rest && rects[L.rest] && !busy) { rects[rest[0]] = rects[L.rest]; delete rects[L.rest]; }
   }
-  return { kind, rects };
+  return { kind, rects, open, panel: P.has(front), ins: base === L.scene ? L.ins : [0, 0, 0] };
 }
 
 // ------------------------------------------------------------------ sahne
-const WINS = [["main", "", ""], ["code", "K-02", "KOD"], ["parts", "P-13", "PARÇALAR"], ["views", "P-14", "GÖRÜNÜŞLER"], ["flow", "R-01", "İŞLEMLER"], ["ses", "C-00", "SES"]];
 /** Yatayda kendi kayan içerik (geniş tablo, kod): kaydırma onundur. */
 const scroller = (el, stop) => { for (; el && el !== stop; el = el.parentElement) if (el.scrollWidth > el.clientWidth + 6 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true; return false; };
+/** Çizimin sıklığı: öndeyken ve arkadayken kaç karede bir (30 karelik saatte). */
+const EVERY = { main: [1, 5], globe: [2, 2], yakin: [2, 3], parca: [2, 4], gorunus: [3, 5], net: [1, 2], proc: [2, 3], graphs: [2, 4], dunya: [3, 3], nodes: [2, 4], code: [1, 1], dizin: [1, 1], term: [9, 9] };
 
 export class Deck {
-  /** host: #core-wrap · mic(): dinlemeyi aç/kapat · onSize(boy) */
+  /** host: #core-wrap · mic(): dinlemeyi aç/kapat · onClose(id): panel kapat düğmesi */
   constructor({ host, ws, bench, mic = () => {}, onClose = () => {} }) {
-    Object.assign(this, { host, ws, bench, mic, onClose }); this.pages = new Map(); this.sec = {}; this.front = "main"; this.mode = "main"; this.touched = -1e9; this.hints = [];
+    Object.assign(this, { host, ws, bench, mic, onClose }); this.pages = new Map(); this.sec = {}; this.front = "main"; this.mode = "main"; this.touched = -1e9; this.hints = []; this.acc = {};
     this.size = SIZES.includes(localStorage.getItem(SIZE_KEY)) ? localStorage.getItem(SIZE_KEY) : "half";
   }
   on() { return !this.ws?.on && document.body.classList.contains("film") && !!this.host; }
@@ -74,23 +98,25 @@ export class Deck {
   sync() {
     const on = this.on(); if (!this.host) return; if (on && !this.el) this.build();
     this.host.classList.toggle("deck-on", on); if (on) document.body.dataset.glass ||= localStorage.getItem("jarvis.os.glass") || "2"; this.setSize(this.size, { save: false });
-    if (on && !this.loop) { this.loop = animate((now) => this.tick(now), { fps: 30, el: this.el }); if (!this.bench.prj) this.bench.refresh("", { quiet: true }); this.place(); } else if (!on) { this.loop?.stop(); this.loop = null; }
+    if (on && !this.loop) { this.ws?.watchBattery?.(); this.loop = animate((now, dt) => this.tick(now, dt), { fps: 30, el: this.el }); if (!this.bench.prj) this.bench.refresh("", { quiet: true }); this.place(); } else if (!on) { this.loop?.stop(); this.loop = null; }
   }
 
   build() {
-    const el = (this.el = document.createElement("div")); el.id = "deck";
-    el.innerHTML = `<canvas id="dk-bg"></canvas><canvas id="dk-amb"></canvas><div id="dk-wins">${WINS.map(([id, c, t]) => `<section class="dk" data-id="${id}">${t ? `<header><span>${c}</span><b>${t}</b></header>` : ""}${id === "ses" ? "" : id === "code" ? '<div class="dk-b"></div>' : "<canvas></canvas>"}</section>`).join("")}</div>
-      <nav id="dk-bar"><div class="dk-dots"></div><span class="dk-cap"></span><button data-a="prev" title="Önceki proje">‹</button><button data-a="next" title="Sonraki proje">›</button><button data-a="gal" title="Bütün projeler">⌬</button><button data-a="x" title="Paneli kapat">✕</button><button data-a="size" title="Sahneyi büyüt / küçült">⤢</button></nav>`;
-    this.host.prepend(el); this.wins = el.querySelector("#dk-wins"); this.bar = el.querySelector("#dk-bar"); for (const s of el.querySelectorAll(".dk")) this.sec[s.dataset.id] = s;
-    this.sec.ses.appendChild(this.host.querySelector("#sphere"));
-    // çizimler: proje, parçalar, görünüşler, işlemler; kod gerçek dosyalardan (iş sırasında Jarvis'in yazdığı kod)
-    const b = this.bench, cv = (id) => this.sec[id].querySelector("canvas"), src = codeSource(() => b), scene = (id, paint) => { const c = cv(id), fit = canvasFitter(c, 2); b.bind(c, { rotate: id === "main" }); return (t) => { const { g, W, H, dpr } = fit(); if (W < 40 || H < 40) return; b.tick(t); paint(g, W, H, dpr); }; };
-    this.kod = codeWindow(this.sec.code.querySelector(".dk-b"), src); this.amb = ambient(el.querySelector("#dk-amb"), this.ws || {}, { columns: 4, source: src });
+    const el = (this.el = document.createElement("div")), cv = `<canvas data-sharp="2.5"></canvas>`, dom = { code: 1, dizin: 1, term: 1 }; el.id = "deck";
+    el.innerHTML = `<canvas id="dk-bg"></canvas><canvas id="dk-amb"></canvas><div id="dk-wins"><section class="dk dk-holo" data-id="main">${cv}</section>${[["globe", ["C-00", "SES"]], ...Object.entries(PAGES)].map(([id, [c, t]]) => `<section class="dk${id === "net" ? " dk-holo" : ""} off" data-id="${id}"><header><span>${c}</span><b>${t}</b></header>${dom[id] ? `<div class="dk-b">${id === "term" ? '<pre class="ws-log"></pre>' : ""}</div>` : cv}</section>`).join("")}<div id="dk-hint" aria-hidden="true"></div></div>
+      <canvas id="dk-steps" data-sharp="2.5" aria-hidden="true"></canvas>
+      <nav id="dk-bar"><div class="dk-tabs" role="tablist" aria-label="Pencereler"></div><button data-a="prev" aria-label="Önceki proje" title="Önceki proje">‹</button><button data-a="next" aria-label="Sonraki proje" title="Sonraki proje">›</button><button data-a="x" aria-label="Kapat" title="Kapat">✕</button><button data-a="size" aria-label="Sahneyi büyüt ya da küçült" title="Sahneyi büyüt / küçült">⤢</button></nav>`;
+    this.host.prepend(el); this.wins = el.querySelector("#dk-wins"); this.bar = el.querySelector("#dk-bar"); this.tabs = el.querySelector(".dk-tabs"); this.hint = el.querySelector("#dk-hint"); for (const s of el.querySelectorAll(".dk")) this.sec[s.dataset.id] = s;
+    // çizimler PC'deki sahnelerin aynısı: proje, yakın plan, parçalar, görünüşler, bağlantı, işlemler, telemetri, dünya, yetenekler, ses
+    const b = this.bench, w = this.ws, cvs = (id) => this.sec[id].querySelector("canvas"), body = (id) => this.sec[id].querySelector(".dk-b"), src = codeSource(() => b), scene = (id, paint) => { const c = cvs(id), fit = canvasFitter(c); b.bind(c, { rotate: id === "main" }); return (t) => { const { g, W, H, dpr } = fit(); if (W < 40 || H < 40) return; b.tick(t); paint(g, W, H, dpr); }; };
+    this.kod = codeWindow(body("code"), src); this.amb = ambient(el.querySelector("#dk-amb"), w || {}, { columns: 4, source: src }); this.stepBar = steps(el.querySelector("#dk-steps"), w); const log = body("term").firstElementChild; let seen = null;
     this.draw = {
-      main: scene("main", (g, W, H, dpr) => (this.mode === "gallery" ? b.gallery(g, W, H, dpr, { r: this.rects.main[2] < 90 ? this.cover * W : 0 }) : b.main(g, W, H, dpr, { compact: true, r: this.cover * W }))),
-      parts: scene("parts", (...a) => b.parts(...a)), views: scene("views", (...a) => b.views(...a)), flow: flowBoard(cv("flow"), this.ws),
+      main: scene("main", (g, W, H, dpr) => { const [l, r, rb] = this.ins || [0, 0, 0]; if (this.mode === "gallery" && this.front === "main") b.gallery(g, W, H, dpr); else b.main(g, W, H, dpr, { compact: true, phone: true, l: (l * W) / 100, r: (r * W) / 100, rb: (rb * W) / 100, rt: (this.rt * W) / 100 }); }),
+      yakin: scene("yakin", (...a) => b.closeup(...a)), parca: scene("parca", (...a) => b.parts(...a)), gorunus: scene("gorunus", (...a) => b.views(...a)), globe: voiceScene(cvs("globe"), w), net: linkNet(cvs("net"), w), proc: flowBoard(cvs("proc"), w), graphs: vitals(cvs("graphs"), w), dunya: globeScene(cvs("dunya"), w), nodes: neural(cvs("nodes"), w),
+      code: (t) => this.kod.tick(t), dizin: dirWindow(body("dizin"), w), term: () => { const L = w.lines, last = L.at(-1); if (last === seen && log.childElementCount) return; seen = last; log.innerHTML = logHtml(L, true, 80); log.parentNode.scrollTop = 1e9; },
     };
-    const bg = el.querySelector("#dk-bg"); new ResizeObserver(() => { const d = Math.min(1.5, devicePixelRatio || 1), W = el.clientWidth, H = el.clientHeight, g = bg.getContext("2d"); if (!W || !H) return; bg.width = W * d; bg.height = H * d; g.scale(d, d); ground(g, W, H, 6, { top: 0, bar: BAR }); this.place(); }).observe(el);
+    const bg = el.querySelector("#dk-bg"); new ResizeObserver(() => { const d = Math.min(1.5, devicePixelRatio || 1), W = el.clientWidth, H = el.clientHeight, g = bg.getContext("2d"); if (!W || !H) return; bg.width = W * d; bg.height = H * d; g.scale(d, d); ground(g, W, H, 6, { top: 0, bar: 0 }); this.place(); }).observe(el);
+    const st = () => { if (this.on()) w?.setState?.(this.host.dataset.state || "idle"); }; new MutationObserver(st).observe(this.host, { attributes: true, attributeFilter: ["data-state"] }); st();
     this.bind();
   }
 
@@ -98,26 +124,26 @@ export class Deck {
     let s = null; const main = this.sec.main.querySelector("canvas"), end = () => { s = null; };
     // proje arkadayken dokunuş onu öne alır, döndürmez
     this.sec.main.addEventListener("pointerdown", (e) => { if (this.front !== "main") { e.stopPropagation(); this.scene(); } }, true);
-    this.wins.addEventListener("pointerdown", (e) => { this.touched = performance.now(); s = { x: e.clientX, y: e.clientY, id: e.target.closest(".dk")?.dataset.id, head: !!e.target.closest("header"), hold: (e.target === main && this.mode === "main") || scroller(e.target, this.wins) }; });
+    this.wins.addEventListener("pointerdown", (e) => { this.touched = performance.now(); s = { x: e.clientX, y: e.clientY, id: e.target.closest(".dk")?.dataset.id, hold: (e.target === main && this.mode === "main") || scroller(e.target, this.wins) }; });
     this.wins.addEventListener("pointercancel", end);
     this.wins.addEventListener("pointerup", (e) => {
       const q = s; s = null; if (!q) return; const dx = e.clientX - q.x, dy = e.clientY - q.y; this.touched = performance.now();
       if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.5) { if (!q.hold) this.step(dx < 0 ? 1 : -1); return; }
-      if (Math.hypot(dx, dy) > 8 || !q.id || q.id === this.front) return;
-      if (q.id === "ses") { play("click"); this.mic(); } else if (this.pages.has(q.id) || q.head || q.id !== "parts") this.go(q.id);
+      if (Math.hypot(dx, dy) > 8 || !q.id || q.id === this.front || q.id === "main") return;
+      if (q.id === "globe") { play("click"); this.mic(); } else this.go(q.id);
     });
-    // alt çubuk: düğmeler ve aşağı/yukarı çekerek boy değiştirme
-    let d = null; this.bar.addEventListener("pointerdown", (e) => { d = { y: e.clientY }; this.touched = performance.now(); this.bar.setPointerCapture?.(e.pointerId); });
+    // alt çubuk: sekmeler ve düğmeler; aşağı/yukarı çekerek boy, yana çekerek sekmeler (dokunmatikte tarayıcı kaydırır, farede burada)
+    let d = null; this.bar.addEventListener("pointerdown", (e) => { d = { x: e.clientX, y: e.clientY, l: this.tabs.scrollLeft, mouse: e.pointerType === "mouse" }; this.touched = performance.now(); if (d.mouse) this.bar.setPointerCapture?.(e.pointerId); });
+    this.bar.addEventListener("pointermove", (e) => { if (d?.mouse && Math.abs(e.clientX - d.x) > 5) this.tabs.scrollLeft = d.l - (e.clientX - d.x); });
     this.bar.addEventListener("pointercancel", () => { d = null; });
     this.bar.addEventListener("pointerup", (e) => {
-      const dy = d ? e.clientY - d.y : 0; d = null; if (Math.abs(dy) > 26) { this.setSize(SIZES[Math.max(0, Math.min(2, SIZES.indexOf(this.size) + (dy > 0 ? 1 : -1)))], { user: true }); return; }
+      if (!d) return; const dx = e.clientX - d.x, dy = e.clientY - d.y; d = null; if (Math.abs(dy) > 26 && Math.abs(dy) > Math.abs(dx)) { this.setSize(SIZES[clamp(SIZES.indexOf(this.size) + (dy > 0 ? 1 : -1), 0, 2)], { user: true }); return; } if (Math.abs(dx) > 8) return;
       const t = document.elementFromPoint(e.clientX, e.clientY)?.closest("#dk-bar button"); if (!t) return; play("click");
       switch (t.dataset.a) {
-        case "prev": case "next": this.mode = "main"; this.go("main"); this.bench.next(t.dataset.a === "next" ? 1 : -1); break;
-        case "gal": if (this.mode === "gallery") this.scene(); else this.gallery(); break;
-        case "x": this.onClose(this.front); break;
+        case "prev": case "next": if (this.mode !== "main") this.scene(); this.bench.next(t.dataset.a === "next" ? 1 : -1); break;
+        case "x": if (this.pages.has(this.front)) this.onClose(this.front); else this.scene(); break;
         case "size": this.setSize(this.size === "full" ? "half" : "full", { user: true }); break;
-        default: if (t.dataset.p) this.go(t.dataset.p);
+        default: this.open(t.dataset.p);
       }
     });
   }
@@ -129,29 +155,45 @@ export class Deck {
   }
   max(on = true) { this.setSize(on ? "full" : "half"); }
   /** Canlı Mod (eller serbest): yazmaya gerek yok, sahne tam boy olur; bitince eski boyuna döner. */
-  live(on) { if (on === !!this.isLive) return; this.isLive = on; if (!this.on() || innerWidth > 760) return; if (on) { this.before = this.size; if (localStorage.getItem(LIVE_KEY) !== "0") this.setSize("full", { save: false }); } else if (this.before) { if (this.size === "full") this.setSize(this.before, { save: false }); this.before = ""; } }
+  live(on) { if (on === !!this.isLive) return; this.isLive = on; if (!this.on() || !isPhone()) return; if (on) { this.before = this.size; if (localStorage.getItem(LIVE_KEY) !== "0") this.setSize("full", { save: false }); } else if (this.before) { if (this.size === "full") this.setSize(this.before, { save: false }); this.before = ""; } }
 
+  /** Render ya da iş sürüyor mu: sahnenin düzeni buna göre değişir. */
+  flags() { const b = this.bench, w = this.ws, now = performance.now(), last = w?.procs.at(-1); return { real: !!b.sc && !b.sc.flat && this.mode === "main" && (b.manual?.real ?? (b.v.real > 0.02 ? 1 : 0)) > 0, busy: !!last && (!last.t1 || now - last.t1 < 5000) && now - last.t0 > 500 }; }
   place() {
     if (!this.wins) return; const W = this.wins.clientWidth, H = this.wins.clientHeight; if (!W || !H) return;
-    const { kind, rects } = deckLayout(W, H, { front: this.front, gallery: this.mode === "gallery", panels: [...this.pages].map(([id, w]) => ({ id, auto: w.auto })) }); this.el.dataset.l = kind; this.rects = rects;
-    for (const [id, s] of [...Object.entries(this.sec), ...[...this.pages].map(([k, w]) => [k, w.el])]) { const r = rects[id]; s.classList.toggle("off", !r); s.classList.toggle("front", id === this.front); if (r) ["--x", "--y", "--w", "--h"].forEach((k, i) => s.style.setProperty(k, r[i] + "%")); if (r) s.style.zIndex = r[4]; }
-    const m = rects.main, q = rects.ses; this.cover = m && q && this.front === "main" ? Math.max(0, m[0] + m[2] - q[0]) / m[2] * (kind === "full" ? 0.6 : 1) : 0;
-    if (q) { this.host.style.setProperty("--sx", (q[0] / 100) * W + "px"); this.host.style.setProperty("--sy", (q[1] / 100) * H + "px"); this.host.style.setProperty("--sw", (q[2] / 100) * W + "px"); this.host.style.setProperty("--sh", (q[3] / 100) * H + "px"); }
+    const f = this.flags(), { kind, rects, ins, open, panel } = deckLayout(W, H, { front: this.front, mode: this.mode, ...f, panels: [...this.pages].map(([id, w]) => ({ id, auto: w.auto })) }); this.el.dataset.l = kind; this.rects = rects; this.ins = ins; { const q = rects.globe; this.rt = q && q[1] < 5 && q[0] > 50 ? 100 - q[0] : 0; } this.flag = `${f.real}|${f.busy}`; if (this.ws) this.ws.deckWins = Object.keys(rects).length;
+    this.host.classList.toggle("dk-open", open); this.host.classList.toggle("dk-wide-cap", !open && this.mode !== "main"); this.host.classList.toggle("dk-panel", panel);
+    for (const [id, s] of [...Object.entries(this.sec), ...[...this.pages].map(([k, w]) => [k, w.el])]) { const r = rects[id]; s.classList.toggle("off", !r); s.classList.toggle("front", id === this.front && id !== "main"); if (r) { ["--x", "--y", "--w", "--h"].forEach((k, i) => s.style.setProperty(k, r[i] + "%")); s.style.zIndex = r[4]; } }
+    const q = rects.globe; if (q) { const px = [(q[0] / 100) * W, (q[1] / 100) * H, (q[2] / 100) * W, (q[3] / 100) * H]; ["--sx", "--sy", "--sw", "--sh"].forEach((k, i) => this.host.style.setProperty(k, Math.round(px[i]) + "px")); this.host.classList.toggle("dk-tiny", px[3] < 88); }
+    // altyazı: çizimin sol üstünde; önde kod penceresi varsa onun sağında, render sahnesinde açık şeridin altında
+    this.host.style.setProperty("--cx", Math.round((ins[0] / 100) * W + (open || this.mode !== "main" ? 5 : 34)) + "px"); this.host.style.setProperty("--cy", (open || this.mode !== "main" ? 3 : f.real ? 38 : 20) + "px");
     this.caption();
   }
+  /** Sekmeler: PROJE, açık paneller (beyaz noktalı), pencereler, PROJELER, VERİ. */
   caption() {
-    if (!this.bar) return; const p = this.pages.get(this.front), b = this.bench, n = b.list.length, ids = ["main", ...this.pages.keys()], at = Math.max(0, ids.indexOf(this.front)), show = (a, v) => { this.bar.querySelector(`[data-a="${a}"]`).hidden = !v; };
-    const dots = ids.map((id, i) => `<button data-p="${esc(id)}" class="${i === at ? "on" : ""}" title="${esc(i ? this.pages.get(id)?.title || "" : "Proje")}"><i></i></button>`).join(""), box = this.bar.firstElementChild; if (box.innerHTML !== dots) box.innerHTML = dots;
-    const h = !p && this.hints.length && Math.floor(performance.now() / 7000) % 2 ? this.hints[Math.floor(performance.now() / 14000) % this.hints.length] : "";
-    this.bar.querySelector(".dk-cap").textContent = p ? p.title : this.mode === "gallery" ? `${n} PROJE` : h ? `“${h}” deyin` : b.prj?.sample ? "ÖRNEK PROJE" : b.i < 0 ? "YENİ PROJE" : n ? `PROJE ${b.i + 1} / ${n}` : "SAHNE";
-    show("prev", !p && n > 1); show("next", !p && n > 1); show("gal", !p && n > 0); show("x", !!p); this.bar.querySelector('[data-a="gal"]').classList.toggle("on", this.mode === "gallery"); this.bar.querySelector('[data-a="size"]').textContent = this.size === "full" ? "⤡" : "⤢";
+    if (!this.bar) return; const b = this.bench, n = b.list.length, cur = this.front !== "main" ? this.front : this.mode === "main" ? "main" : this.mode, open = this.front !== "main", show = (a, v) => { this.bar.querySelector(`[data-a="${a}"]`).hidden = !v; };
+    const list = [["main", b.prj?.sample ? "ÖRNEK PROJE" : n > 1 && b.i >= 0 ? `PROJE ${b.i + 1}/${n}` : "PROJE"], ...[...this.pages].map(([id, w]) => [id, w.title, "pn"]), ...Object.entries(PAGES).map(([id, [, , t]]) => [id, t]), ["gallery", "PROJELER"], ["data", "VERİ"]];
+    const html = list.map(([id, t, c]) => `<button role="tab" data-p="${esc(id)}" class="${[c, id === cur && "on"].filter(Boolean).join(" ")}" aria-selected="${id === cur}">${esc(t)}</button>`).join(""); if (this.tabHtml !== html) { this.tabHtml = html; this.tabs.innerHTML = html; const a = this.tabs.querySelector(".on"); if (a && cur !== this.tabAt) { this.tabAt = cur; this.tabs.scrollTo?.({ left: a.offsetLeft - (this.tabs.clientWidth - a.offsetWidth) / 2, behavior: "smooth" }); } }
+    show("prev", !open && n > 1); show("next", !open && n > 1); show("x", open); this.bar.querySelector('[data-a="size"]').textContent = this.size === "full" ? "⤡" : "⤢";
   }
 
   // ------------------------------------------------------------- pencereler
-  go(id) { if (id !== "main" && !this.pages.has(id) && !this.sec[id]) id = "main"; if (id === this.front) return this.place(); this.front = id; if (this.size === "mini" && this.pages.has(id)) this.setSize("half", { save: false }); play("open"); this.place(); }
-  step(d) { const ids = ["main", ...this.pages.keys()], i = Math.max(0, ids.indexOf(this.front)); this.go(ids[(i + d + ids.length) % ids.length]); }
+  order() { return ["main", ...this.pages.keys(), ...Object.keys(PAGES)]; }
+  go(id) { if (id !== "main" && !this.pages.has(id) && !PAGES[id]) id = "main"; if (id === this.front) return this.place(); this.front = id; if (id !== "main" && this.size === "mini") this.setSize("half", { save: false }); play("open"); this.place(); }
+  step(d) { const ids = this.order(), i = Math.max(0, ids.indexOf(this.front)); if (this.mode !== "main") this.mode = "main"; const id = ids[(i + d + ids.length) % ids.length]; this.go(id); return id; }
+  /** Söylenen ad → pencere ya da açık panel kimliği ("" yoksa). */
+  find(q) { const n = up(String(q || "").trim()).replace(/ PANEL[İI]$/, ""); if (/^(PROJE|PROJE SAHNESİ|SAHNE|SES|KÜRE)$/.test(n)) return "main"; const p = n.length > 2 && [...this.pages].reverse().find(([, w]) => w.title === n || w.title.includes(n)); return pageOf(q) || (p ? p[0] : ""); }
+  /** Pencerenin söylenecek adı: "Yakın plan", "Proje sahnesi", panelde kendi başlığı. */
+  name(id) { const s = (id === "main" ? "PROJE SAHNESİ" : PAGES[id]?.[1] || this.pages.get(id)?.title || "PENCERE").toLocaleLowerCase("tr"); return s.charAt(0).toLocaleUpperCase("tr") + s.slice(1); }
   scene() { if (this.mode !== "main") { this.mode = "main"; this.bench.hits.delete(this.sec.main?.querySelector("canvas")); } this.go("main"); }
-  gallery() { this.mode = "gallery"; if (this.size === "mini") this.setSize("half", { save: false }); this.go("main"); }
+  gallery() { this.set("gallery"); }
+  /** VERİ sahnesi (PC'nin 4. masaüstü): ölçümler, dünya, yetenekler, bağlantı. */
+  data() { this.set("data"); }
+  set(mode) { this.mode = mode; if (this.size === "mini") this.setSize("half", { save: false }); this.go("main"); }
+  /** Sekme ya da sesle: pencere, panel, proje sahnesi, projeler, veri. */
+  open(id) { if (id === "gallery") this.gallery(); else if (id === "data") this.data(); else if (id === "main") this.scene(); else this.go(id); }
+  /** PC'nin masaüstleri telefonda sahnedir: 1 ANA, 2 PROJE ATÖLYESİ (tam boy), 3 PROJELER, 4 VERİ. */
+  desk(n) { if (n === 3) this.gallery(); else if (n === 4) this.data(); else { this.scene(); if (n === 2) this.max(true); } return ["proje sahnesi", "proje sahnesi tam boy", "projeler ekranda", "veri ekranı"][clamp(n, 1, 4) - 1]; }
 
   /** Paneli sahneye getirir: auto → çizimin üstünde belirir, değilse öne geçer. */
   show(e, { auto = false, by = "" } = {}) {
@@ -177,13 +219,23 @@ export class Deck {
     if (why === "work" && performance.now() - this.touched > 4000) this.scene(); this.caption();
   }
 
-  /** Beliren panel bir süre sonra çizimin arkasına geçer (başlığı görünür kalır): sahne yine projeye kalır. */
+  /** Beliren panel bir süre sonra kenara çekilir (sekmesi kalır): sahne yine projeye kalır. */
   rest(now) { const ms = this.el.dataset.l === "full" ? 16000 : 9000; for (const w of this.pages.values()) if (w.auto && now - w.t > ms && now - this.touched > 5000) { w.auto = false; this.place(); } }
-
-  tick(now) {
-    const t = now / 1000, n = (this.n = (this.n || 0) + 1), k = perfLevel() === "low" ? 2 : 1, on = (id) => this.rects?.[id]; if (!this.rects) return this.place();
-    if (on("main") && n % (this.front === "main" ? k : 4) === 0) this.draw.main(t);
-    if (on("parts") && n % (3 * k) === 0) this.draw.parts(t); if (on("views") && n % (4 * k) === 1) this.draw.views(t); if (on("flow") && n % (3 * k) === 1) this.draw.flow(t);
-    if (on("code")) this.kod.tick(t); this.amb(t); if (n % 30 === 0) { this.rest(now); this.caption(); }
+  /** Söz yokken solda bir öneri: ne söylenebilir (gerçek ses komutlarından). */
+  tip(now) {
+    const k = Math.floor(now / 1000) % 22, on = this.size !== "mini" && this.front === "main" && this.mode === "main" && k >= 12 && k < 20 && this.hints.length && !document.getElementById("dictation")?.classList.contains("on") && !this.pages.size, h = this.hint; if (on && !h.classList.contains("on")) h.innerHTML = `<small>SÖYLEYEBİLİRSİNİZ</small><span>${esc(up(this.hints[Math.floor(now / 22000) % this.hints.length]))}</span>`; h.classList.toggle("on", !!on);
   }
+
+  tick(now, dt = 0.033) {
+    const t = now / 1000, n = (this.n = (this.n || 0) + 1), low = perfLevel() === "low" ? 2 : 1; if (!this.rects) return this.place(); this.ws?.localTele?.(t, dt); let i = 0;
+    for (const id in this.draw) {
+      i++; if (!this.rects[id]) continue; const ev = EVERY[id][id === this.front ? 0 : 1] * (id === "code" || id === "dizin" ? 1 : low), a = (this.acc[id] = (this.acc[id] || 0) + dt); if (ev > 1 && (n + i) % ev) continue; this.acc[id] = 0;
+      try { this.draw[id](t, Math.min(0.12, a)); } catch (e) { if (this.bad !== id) { this.bad = id; console.error("Sahne çizilemedi:", id, e); } }
+    }
+    this.amb(t); if (n % 4 === 0) this.stepBar(t);
+    if (n % 6 === 0) { const f = this.flags(); if (`${f.real}|${f.busy}` !== this.flag) this.place(); for (const id in this.sec) if (this.rects[id] && id !== "main") this.meter(this.sec[id], this.ws?.meterOf?.(id, this.kod)); for (const w of this.pages.values()) { const e = w.el.querySelector(".dk-b"), room = e.scrollHeight - e.clientHeight; this.meter(w.el, room > 6 ? Math.max(6, (e.scrollTop / room) * 100) : 100); } }
+    if (n % 30 === 0) { this.rest(now); this.caption(); this.tip(now); }
+  }
+  /** Pencerenin altındaki kalın beyaz çubuk: PC'deki gibi pencerenin gerçek ölçüsü. */
+  meter(el, v) { const s = String(Math.round(Number.isFinite(v) ? clamp(v, 0, 100) : 100)); if (el._mp !== s) { el._mp = s; el.style.setProperty("--mp", s); } }
 }

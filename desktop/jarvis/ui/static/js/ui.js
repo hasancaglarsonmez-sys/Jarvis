@@ -342,7 +342,7 @@ export function initUI(app) {
   // PROJE TEZGÂHI: yapılan projelerin canlı teknik çizimi (Jarvis OS'un ve telefonun sahnesi aynı tezgâhı çizer)
   const bench = new Bench({
     projects: () => app.projects(), read: (p, f) => app.readProjectFile(p, f), sound: (n) => { if (ws?.on) play(n); },
-    onChange: (b, why) => { if (why === "project") { ws?.s2Project(); if (ws?.on) ws.code?.fresh(); } deck?.changed(why); screenChanged(); },
+    onChange: (b, why) => { if (why === "project") { ws?.s2Project(); if (ws?.on) ws.code?.fresh(); director.stage(); } deck?.changed(why); screenChanged(); },
   });
   bench.onCmd = (a, arg) => ws?.s2Send({ t: "view", a, arg });
   // TELEFON SAHNESİ: Jarvis OS kapalıyken (telefon, dar pencere) aynı pencereler sohbetin üstünde durur
@@ -364,8 +364,8 @@ export function initUI(app) {
   panels.onClosed = (id) => director.closed(id);
   // dikte bandı 2. monitörde de aynı anda akar
   if (ws) { const own = { ...band }; for (const k of Object.keys(own)) band[k] = (...a) => { own[k](...a); ws.s2Send({ t: "say", k, a }); }; }
-  const screen = screenControl({ ws, bench, panels, director, deck, files: () => openProjects(), handsFree: (on) => app.handsFree(on) });
-  loadRules().then(() => { const h = hintLines(); if (ws) ws.hints = h; if (deck) deck.hints = h; });
+  const screen = screenControl({ ws, bench, panels, director, deck, files: () => openProjects(), tab: (t) => { if (document.body.dataset.tab !== t) setTab(t); }, handsFree: (on) => app.handsFree(on) });
+  loadRules().then(() => { if (ws) ws.hints = hintLines(); if (deck) deck.hints = hintLines(true); });
   // ekran durumu Jarvis'e bildirilir: "bunu parçala", "ekrandaki proje", "paneli kapat" sözlerini anlasın
   let stateT = 0, stateS = "";
   function screenChanged() { clearTimeout(stateT); stateT = setTimeout(sendScreen, 350); }

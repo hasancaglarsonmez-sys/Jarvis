@@ -243,6 +243,8 @@ export class Director {
   /** Kullanıcı dokundu ya da "kalsın" dedi: panel kendiliğinden kapanmaz. */
   keep(id) { if (id) { const w = this.live.get(id); if (w) w.keep = true; return !!w; } for (const w of this.live.values()) w.keep = true; return this.live.size > 0; }
   closed(id) { this.live.delete(id); }
+  /** Sahnede başka bir proje açıldı: boştayken açılıp eskisini anlatan paneller hemen çekilir. */
+  stage() { this.queue = this.queue.filter((q) => !q.idle); for (const [id, w] of [...this.live]) if (w.idle && !w.keep) this.drop(id); }
   clear() { this.queue = []; for (const id of [...this.live.keys()]) this.drop(id); this.idleAt = this.now() + 45000; }
 
   tick() {

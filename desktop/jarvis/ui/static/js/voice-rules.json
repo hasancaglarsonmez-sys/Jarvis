@@ -1,5 +1,5 @@
 {
-  "_": "Sesli ekran komutları: arayüz (js/os-voice.js) ve PC (jarvis/agent/osvoice.py) aynı dosyayı okur. norm: sırayla uygulanan düzeltmeler; vars: {AD} kısaltmaları; windows: söylenen pencere adı → kimlik; rules: tam eşleşen cümle → eylem. need: part/project → ekrandaki projede öyle bir parça/kayıtlı proje varsa; stage → sahnede çizimi olan bir proje varsa; focus → Jarvis penceresi öndeyse. answer: onay sorusuna yanıt.",
+  "_": "Sesli ekran komutları: arayüz (js/os-voice.js) ve PC (jarvis/agent/osvoice.py) aynı dosyayı okur. norm: sırayla uygulanan düzeltmeler; vars: {AD} kısaltmaları; windows: söylenen pencere adı → kimlik; rules: tam eşleşen cümle → eylem. need: part/project → ekrandaki projede öyle bir parça/kayıtlı proje varsa; stage → sahnede çizimi olan bir proje varsa; focus → Jarvis penceresi öndeyse; deck → telefon sahnesi açıksa. answer: onay sorusuna yanıt.",
   "norm": [
     ["[’'`´\"“”]", ""],
     ["(\\d)\\.(?=\\D|$)", "$1#"],
@@ -34,7 +34,7 @@
     ["fizik(?: penceresi(?:ni)?| simülasyonu(?:nu)?| laboratuvarı(?:nı)?)", "fizik"], ["simülatör(?:ü|e)?", "simülatör"], ["web ajanı(?:nı)?", "web ajanı"],
     ["kod penceresi(?:ni)?", "kod"], ["terminal penceresi(?:ni)?", "terminal"], ["sistem penceresi(?:ni)?", "sistem"], ["ekran penceresi(?:ni)?", "ekran"], ["aktivite penceresi(?:ni)?", "aktivite"],
     ["işlemler(?:i| penceresi(?:ni)?)", "işlemler"], ["bağlantı penceresi(?:ni)?", "bağlantı"], ["ses penceresi(?:ni)?", "ses"], ["hızlı komutlar(?:ı)?", "hızlı komut"],
-    ["proje (?:sahnesi|penceresi)(?:ni)?", "proje"], ["parça listesi(?:ni)?|parçalar penceresi(?:ni)?", "parçalar"], ["görünüşler(?:i| penceresi(?:ni)?)", "görünüşler"], ["yakın plan(?:ı| penceresi(?:ni)?)?|detay penceresi(?:ni)?", "yakın plan"], ["(?:dünya|yerküre)(?:yı| penceresi(?:ni)?| haritası(?:nı)?)", "dünya"], ["jarvis ayarları(?:nı)?", "ayarlar"]
+    ["proje (?:sahnesi|penceresi)(?:ni)?|sahneyi", "proje"], ["parça listesi(?:ni)?|parçalar penceresi(?:ni)?", "parçalar"], ["görünüşler(?:i| penceresi(?:ni)?)", "görünüşler"], ["yakın plan(?:ı| penceresi(?:ni)?)?|detay penceresi(?:ni)?", "yakın plan"], ["(?:dünya|yerküre)(?:yı| penceresi(?:ni)?| haritası(?:nı)?)", "dünya"], ["telemetri(?:yi| penceresi(?:ni)?)?", "telemetri"], ["(?:dizin|klasör) penceresi(?:ni)?", "dizin"], ["yetenekler(?:i| penceresi(?:ni)?)", "yetenekler"], ["jarvis ayarları(?:nı)?", "ayarlar"]
   ],
   "rules": [
     { "re": "(?:(?:bütün|tüm|açık|ekrandaki) )*panelleri(?: hepsini)? (?:kapat|temizle|kaldır|topla)|ekranı (?:temizle|boşalt|sadeleştir)", "do": { "action": "clear_screen" }, "say": "Panelleri topladım." },
@@ -57,7 +57,7 @@
     { "re": "{OBJ}(?:parçala|parça(?:lar)?(?:larına|a|ına)? ayır|parçalarına ayır|parçalara ayır|patlat|içini göster|parçalarını (?:göster|ayır))|parçaları (?:ayır|dağıt)|patlatılmış (?:görünüm|görünüş|hal)(?:e|ü|i|ini|üne)?(?: geç| göster)?", "do": { "action": "project_view", "mode": "explode" }, "say": "Parçalarına ayırıyorum." },
     { "re": "{OBJ}(?:birleştir|geri birleştir|monte e[td]|bir araya getir)|{OBJ1}(?:geri )?topla|parçaları birleştir", "do": { "action": "project_view", "mode": "assemble" }, "say": "Birleştiriyorum." },
     { "re": "(?:(?:bunun|projenin|modelin|devrenin) )?(?:render(?:ını|ı)?(?: al| göster| yap)?|gerçek(?:çi)? (?:görünüm|görüntü|hal)(?:ü|e|i|ini|ünü|üne|sünü)?(?: geç| göster)?)|{OBJ}renderla", "do": { "action": "project_view", "mode": "render" }, "say": "Render alıyorum." },
-    { "re": "(?:teknik çizim|çizgi(?:sel)? görünüm|tel kafes)(?:i|e|ü|ini|ine)?(?: dön| göster| geç| aç)?", "do": { "action": "project_view", "mode": "lines" }, "say": "Teknik çizime döndüm." },
+    { "re": "(?:teknik çizim|çizgi(?:sel)? görünüm|tel kafes)(?:i|e|ü|ini|ine)?(?: dön| göster| geç| aç)?|çizime (?:geri )?(?:dön|geç)|render(?:ı|dan) (?:kapat|bırak|çık)", "do": { "action": "project_view", "mode": "lines" }, "say": "Teknik çizime döndüm." },
     { "re": "{OBJ}(?:döndür|çevir|kendi etrafında döndür)", "do": { "action": "project_view", "mode": "spin" }, "say": "Döndürüyorum." },
     { "re": "(?:döndürmeyi|dönmeyi|çevirmeyi) (?:durdur|bırak|kes)|dönmesin|{OBJ}sabit (?:tut|dur|kalsın)", "do": { "action": "project_view", "mode": "stop" }, "say": "Durdurdum." },
     { "re": "{OBJ}{AZ}(?:yaklaş|yakınlaş|yakınlaştır|yaklaştır|zoom yap)", "do": { "action": "project_view", "mode": "zoom_in" }, "say": "Yaklaştırıyorum." },
@@ -80,6 +80,11 @@
     { "re": "{W} (?:büyüt|genişlet|tam ekran yap)", "do": { "action": "maximize_window", "target": "$w" }, "say": "Büyüttüm." },
     { "re": "{W} küçült", "do": { "action": "restore_window", "target": "$w" }, "say": "Küçülttüm." },
     { "re": "{W} (sağa|sola|ortaya|yukarı|aşağı) (?:al|taşı|koy|yasla|çek)", "do": { "action": "snap_window", "target": "$w", "mode": "$1" }, "say": "Taşıdım." },
+
+    { "re": "(terminal|kod|dizin|sistem|ölçümler|bağlantılar|parçalar)(?:i|u)? (?:{SHOW}|öne al|öne getir)", "do": { "action": "open_app", "target": "$1" }, "say": "Ekranda.", "need": "deck" },
+    { "re": "(?:bir )?(?:sonraki|sıradaki|diğer|öbür) (?:pencere|panel)(?:ye|yi|e|i)?(?: geç| bak| {SHOW})?", "do": { "action": "focus_window", "target": "next" } },
+    { "re": "(?:bir )?önceki (?:pencere|panel)(?:ye|yi|e|i)?(?: geç| dön| {SHOW})?", "do": { "action": "focus_window", "target": "prev" } },
+    { "re": "veri (?:ekranı|sahnesi|masaüstü)(?:nı|ne|na)?(?: geç| git| {SHOW})?", "do": { "action": "switch_desktop", "n": "4" }, "say": "Veri ekranı." },
 
     { "re": "(\\d)\\. masaüstü(?:ne|nü)?(?: geç| git| {SHOW})?", "do": { "action": "switch_desktop", "n": "$1" }, "say": "Masaüstü $1." },
     { "re": "ana (?:ekrana|masaüstüne|sahneye) (?:dön|geç|git)", "do": { "action": "switch_desktop", "n": "1" }, "say": "Ana masaüstü." },
@@ -116,7 +121,7 @@
     ["Projeler", ["Projelerimi göster", "Mesafe radarı projesini aç", "Sonraki proje", "Son projeyi göster"]],
     ["Proje çizimi", ["Parçalarına ayır", "Birleştir", "Render al", "Döndür", "Yaklaştır", "Üstten göster", "Servoyu göster", "Bunu altın yap", "Biraz kırmızı ekle", "Gerçek rengine dön"]],
     ["Paneller", ["Paneli büyüt", "Paneli sağa al", "Panel kalsın", "Paneli kapat", "Ekranı temizle", "Otomatik panelleri kapat"]],
-    ["Pencereler", ["Haritayı aç", "Sohbeti büyüt", "2. masaüstüne geç", "Pencereleri düzenle", "İkinci monitörü aç", "Tam ekran"]],
+    ["Pencereler", ["Haritayı aç", "Yakın planı aç", "Sonraki pencere", "Dünyayı göster", "Sohbeti büyüt", "2. masaüstüne geç", "Pencereleri düzenle", "İkinci monitörü aç", "Tam ekran"]],
     ["Konuşma", ["Canlı moda geç", "Eller serbest modu aç", "Dur", "Evet / hayır (onay)", "Bana bir mesafe radarı yap", "Hava nasıl?"]]
   ]
 }

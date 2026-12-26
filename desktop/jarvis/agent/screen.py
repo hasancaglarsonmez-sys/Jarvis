@@ -64,12 +64,17 @@ def _clean(s: Any) -> dict:
     except (TypeError, ValueError):
         desk = 0
     return {
-        "os": bool(s.get("os")), "desk": desk, "auto": t(s.get("auto"), 8),
+        "os": bool(s.get("os")), "deck": bool(s.get("deck")), "desk": desk, "auto": t(s.get("auto"), 8),
         "focus": s.get("focus") is not False, "visible": s.get("visible") is not False,
         "project": {"name": t(p.get("name"), 60), "summary": t(p.get("summary"), 260),
                     "parts": many(p.get("parts"), 24, 40)} if t(p.get("name"), 60) else None,
         "projects": many(s.get("projects"), 30, 60), "panels": many(s.get("panels"), 8, 60),
     }
+
+
+DECK = ("Telefon sahnesi açık: os_control open_app ile yakın plan, parçalar, görünüşler, kod, bağlantı, işlemler, terminal, "
+        "dizin, telemetri, dünya ya da yetenekler penceresi öne gelir; fullscreen sahneyi büyütür, switch_desktop n=3 "
+        "projeler, n=4 veri ekranı")
 
 
 class Screens:
@@ -100,6 +105,7 @@ class Screens:
             "part": lambda q: any(match(q, n, 1.0) > 0.45 for n in parts),
             "stage": lambda _q: bool(parts),   # sahnede parçaları olan (boyanabilir, çizilmiş) bir proje var
             "focus": lambda _q: s.get("focus", True),
+            "deck": lambda _q: bool(s.get("deck")),   # telefon sahnesi: "terminali aç" oradaki penceredir
         }
 
     def prompt(self, kind: str) -> str:
@@ -109,7 +115,7 @@ class Screens:
             return ""
         desk = {1: "ana sahne", 2: "proje atölyesi", 3: "projeler", 4: "veri"}.get(s["desk"], "")
         out = ["## Ekranda şu an", "- " + ("Jarvis OS açık" + (f", masaüstü {s['desk']} ({desk})" if desk else "")
-               if s["os"] else "Jarvis arayüzü açık (pencere düzeni yok)")]
+               if s["os"] else DECK if s["deck"] else "Jarvis arayüzü açık (pencere düzeni yok)")]
         if s["project"]:
             p = s["project"]
             out.append(f"- Sahnedeki proje çizimi: \"{p['name']}\"" + (f" — {p['summary']}" if p["summary"] else "")

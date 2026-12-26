@@ -56,13 +56,25 @@ def _cli(args: list[str], timeout: int = 600) -> tuple[int, str]:
     return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
 
 
+_FOLD = str.maketrans("çğıöşüâîûÇĞİÖŞÜÂÎÛ", "cgiosuaiuCGIOSUAIU")
+
+
+def _sketch_name(name: str) -> str:
+    """Taslağın klasör ve dosya adı: "Akıllı Sera" → Akilli_Sera. Eskiden "Ak_ll__Sera" gibi açılmış klasör varsa o kullanılır."""
+    old = re.sub(r"[^A-Za-z0-9_]", "_", name).strip("_")
+    if old and (files.workspace() / "arduino" / old).is_dir():
+        return old
+    return re.sub(r"[^A-Za-z0-9_]", "_", name.translate(_FOLD)).strip("_") or "proje"
+
+
 def _project_dir(project: str) -> Path:
     p = Path(project)
     if p.is_absolute() and p.exists():
         return p if p.is_dir() else p.parent
-    cand = files.workspace() / "arduino" / project
-    if cand.exists():
-        return cand
+    for name in (project, _sketch_name(project)):
+        cand = files.workspace() / "arduino" / name
+        if cand.exists():
+            return cand
     return files.resolve(project)
 
 
@@ -137,7 +149,7 @@ def arduino_project(name: str, board: str, code: str, description: str = "",
     components = components or []
     connections = connections or []
     libraries = libraries or []
-    safe = re.sub(r"[^A-Za-z0-9_]", "_", name).strip("_") or "proje"
+    safe = _sketch_name(name)
     root = files.workspace() / "arduino" / safe
     root.mkdir(parents=True, exist_ok=True)
     (root / f"{safe}.ino").write_text(code, encoding="utf-8", newline="\n")

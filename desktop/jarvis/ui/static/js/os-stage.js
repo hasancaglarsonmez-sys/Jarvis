@@ -128,7 +128,7 @@ export function linkNet(c, ws) {
     g.fillStyle = "#fff"; for (const s of [-1, 1]) { g.beginPath(); g.arc(hx + s * R, hy, 3 * dpr, 0, TAU); g.fill(); } g.font = `600 ${Math.round(clamp(pr * 0.44, 6.5 * dpr, 13 * dpr))}px ${COND}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("JARVIS", hx, hy + dpr * 0.5); g.textAlign = "left"; g.textBaseline = "alphabetic";
     // gümüş levha: çalışan (ya da son) araç
     const name = act ? toolLabel(act.name) : busy ? "DÜŞÜNÜYOR" : ws.state === "listening" ? "DİNLİYOR" : ws.state === "speaking" ? "KONUŞUYOR" : last ? toolLabel(last.name) : "JARVIS HAZIR"; if (name !== big) { big = name; bigT = time; }
-    const bad = last?.ok === false && !act && !busy, y = Y + H - lab, strip = clamp(lab * 0.19, 10 * dpr, 13 * dpr), two = W > 330 * dpr, pw = two ? W * 0.56 : W; plate(g, X, y, dpr, { text: big, head: "BAĞLANTI", tail: act ? "SÜRÜYOR · " + secs(now - act.t0) : bad ? "HATA" : last ? "TAMAM · " + secs((last.t1 || now) - last.t0) : `${ws.wins?.size || 0} PENCERE`, h: lab - strip - 14 * dpr, strip, min: pw * 0.72, fit: pw, bad, chars: Math.ceil((time - bigT) * 26) });
+    const bad = last?.ok === false && !act && !busy, y = Y + H - lab, strip = clamp(lab * 0.19, 10 * dpr, 13 * dpr), two = W > 330 * dpr, pw = two ? W * 0.56 : W; plate(g, X, y, dpr, { text: big, head: "BAĞLANTI", tail: act ? "SÜRÜYOR · " + secs(now - act.t0) : bad ? "HATA" : last ? "TAMAM · " + secs((last.t1 || now) - last.t0) : `${(ws.on ? ws.wins?.size : ws.deckWins) || 0} PENCERE`, h: lab - strip - 14 * dpr, strip, min: pw * 0.72, fit: pw, bad, chars: Math.ceil((time - bigT) * 26) });
     segBar(g, X, y + lab - 7 * dpr, pw, 5 * dpr, act || busy ? (ws.planF ?? null) : 1, time, { dpr, color: bad ? "214,90,76" : undefined });
     if (two) {   // adres kutusu
       const x = X + W * 0.62, w = W * 0.38, h = lab, warn = off || bad, yb = y + 9 * dpr, hb = h - 25 * dpr; g.fillStyle = "rgba(74,96,106,.62)"; g.fillRect(x, y - 1 * dpr, w, 9 * dpr); g.fillStyle = "rgba(190,210,216,.5)"; for (const u of [0.12, 0.62]) g.fillRect(x + w * u, y - dpr, dpr, 9 * dpr); g.fillStyle = "rgba(4,8,12,.86)"; g.fillRect(x + 3 * dpr, yb, w - 6 * dpr, hb); g.strokeStyle = "rgba(150,180,190,.4)"; g.lineWidth = dpr; g.strokeRect(x + 3 * dpr + 0.5, yb + 0.5, w - 6 * dpr - 1, hb - 1);
@@ -272,7 +272,8 @@ export function steps(c, ws) {
       const old = at.get(key) ?? 0, k = old + ((Number.isFinite(v) ? clamp(v / 100, 0, 1) : 0) - old) * 0.2, lw = Math.min(74 * dpr, w * 0.4); at.set(key, k); g.fillStyle = "rgba(8,20,27,.95)"; g.fillRect(x, y, lw, th); g.strokeStyle = "rgba(120,170,184,.35)"; g.lineWidth = dpr; g.strokeRect(x + 0.5, y + 0.5, lw - 1, th - 1);
       g.font = `500 ${Math.round(th * 0.84)}px ${COND}`; g.textBaseline = "middle"; g.fillStyle = "rgba(170,204,214,.95)"; g.textAlign = "left"; g.fillText(name, x + 4 * dpr, y + th / 2 + dpr * 0.5, lw * 0.6); g.textAlign = "right"; g.fillStyle = "#eef6f8"; g.fillText(txt ?? (Number.isFinite(v) ? "%" + Math.round(v) : "—"), x + lw - 4 * dpr, y + th / 2 + dpr * 0.5); g.textAlign = "left"; whiteBar(g, x + lw + 2 * dpr, y, w - lw - 2 * dpr, th, k);
     };
-    if (two) {
+    if (W < 620 * dpr) { seg("a", 0, y1, W * 0.36, ...A); seg("s", W * 0.38, y1, W * 0.27, "SES", clamp(lv * 240, 0, 100)); seg("j", W * 0.67, y1, W * 0.33, job ? "GÖREV" : "İŞLEM", job ? (ws.planF ?? ((time * 0.3) % 1)) * 100 : all ? (done / all) * 100 : 100, job ? (ws.planF != null ? undefined : "SÜRER") : `${done}/${all}`); }
+    else if (two) {
       seg("a", W * 0.075, y1, W * 0.255, ...A); seg("b", W * 0.004, y2, W * 0.178, ...B); g.fillStyle = "rgba(230,239,241,.95)"; g.fillRect(W * 0.262, y2, W * 0.085, th);
       seg("s", W * 0.545, y1, W * 0.17, "SES", clamp(lv * 240, 0, 100)); seg("j", W * 0.735, y1, W * 0.25, job ? "GÖREV" : "İŞLEM", job ? (ws.planF ?? ((time * 0.3) % 1)) * 100 : all ? (done / all) * 100 : 100, job ? (ws.planF != null ? undefined : "SÜRÜYOR") : `${done}/${all}`); seg("d", W * 0.66, y2, W * 0.336, ...D);
     } else { seg("a", W * 0.004, y1, W * 0.19, ...A); seg("b", W * 0.205, y1, W * 0.17, ...B); seg("s", W * 0.56, y1, W * 0.15, "SES", clamp(lv * 240, 0, 100)); seg("d", W * 0.725, y1, W * 0.27, ...D); }
@@ -285,10 +286,14 @@ const CATS = [
   ["DEVRE", /^(arduino|serial|simulate|micropython)/], ["PI", /^pi_/], ["3D", /^(design_3d|make_3d|open_3d)/], ["WEB", /^(web|read_url|fetch_url|browser)/], ["YOL", /^(find_places|show_map|get_directions|start_nav|where_am|weather)/], ["OYUN", /^game/], ["MEDYA", /^(camera|ad_|show_media)/],
   ["EKRAN", /^(show_panel|close_panel|os_control|show_plan|update_plan|load_tools)/], ["HAFIZA", /^(remember|recall|forget|conversation|home_profile)/], ["SİSTEM", /./],
 ];
+/** Bu oturumda kullanılan araçlar, kümelere göre (pencere kapalıyken de sayılır). */
+export function skillStats() {
+  const S = CATS.map(([name]) => ({ name, heat: 0, tools: new Map() })), of = (t) => S[CATS.findIndex(([, re]) => re.test(t))] || S.at(-1);
+  return { list: S, used: () => S.reduce((a, n) => a + n.tools.size, 0), fire(t) { const n = of(t), k = n.tools.get(t) || { n: 0, ok: true }; k.n++; k.heat = 1; n.heat = 1; n.tools.set(t, k); }, done(t, ok) { const k = of(t).tools.get(t); if (k) k.ok = ok; } };
+}
 /** Yetenek haritası: merkezden kümelere, kümelerden bu oturumda gerçekten kullanılan araçlara (sayılarıyla) giden ışınlar. */
 export function neural(c, ws) {
-  const fit = canvasFitter(c), S = CATS.map(([name]) => ({ name, heat: 0, tools: new Map() })), of = (t) => S[CATS.findIndex(([, re]) => re.test(t))] || S.at(-1);
-  ws.nodes = { used: () => S.reduce((a, n) => a + n.tools.size, 0), fire(t) { const n = of(t), k = n.tools.get(t) || { n: 0, ok: true }; k.n++; k.heat = 1; n.heat = 1; n.tools.set(t, k); }, done(t, ok) { const k = of(t).tools.get(t); if (k) k.ok = ok; } };
+  const fit = canvasFitter(c), S = ws.nodes.list;
   return (time, dt) => {
     const { g, W, H, dpr } = fit(); g.clearRect(0, 0, W, H); if (W < 80 || H < 60) return; const cx = W * 0.5, cy = H * 0.52, R = Math.min(W * 0.36, H * 0.4), total = S.reduce((a, n) => a + [...n.tools.values()].reduce((x, k) => x + k.n, 0), 0), wide = W > H;
     g.strokeStyle = "rgba(117,164,173,.22)"; g.lineWidth = dpr; for (const k of [0.55, 1]) { g.beginPath(); g.ellipse(cx, cy, R * k * (wide ? 1.5 : 1), R * k, 0, 0, TAU); g.stroke(); }

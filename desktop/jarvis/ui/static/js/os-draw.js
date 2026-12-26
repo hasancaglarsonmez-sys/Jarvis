@@ -27,15 +27,16 @@ export function eyeMark(g, x, y, r, dpr, a = 0.95) {
 }
 
 /**
- * Kalın dikey cetvel (sağ kenar): açık gri çubuk, solda çentikler ve soluk sayılar, gösterilen değerde saydam yeşil daire.
+ * Kalın dikey cetvel: açık gri çubuk, yanında çentikler ve soluk sayılar, gösterilen değerde saydam yeşil daire.
  * px: bir birimin piksel boyu, zero: sıfırın y'si; [y0, y1] boyunca sürer. mark: birim cinsinden değer (yoksa null).
+ * flip: çentikler ve sayılar çubuğun sağında (cetvel sol kenardaysa) · k: ölçek (telefonda küçük).
  */
-export function ruler(g, x, y0, y1, dpr, { px, zero, mark = null, unit = "", a = 1 } = {}) {
-  const st = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find((v) => v * px >= 17 * dpr) || 1000, lo = Math.ceil((zero - y1) / px / st), hi = Math.floor((zero - y0) / px / st);
-  g.save(); g.globalAlpha = a; g.fillStyle = `rgba(${INK.steel},.95)`; g.fillRect(x, y0, 4 * dpr, y1 - y0); g.fillStyle = "rgba(220,228,234,.5)"; g.fillRect(x + 3 * dpr, y0, dpr, y1 - y0);
-  g.font = `500 ${Math.round(10.5 * dpr)}px ${COND}`; g.textBaseline = "middle"; g.textAlign = "right"; g.fillStyle = `rgba(${INK.steel},.9)`;
-  const md = Number.isFinite(mark) ? mark : null; for (let i = lo; i <= hi && i - lo < 400; i++) { const y = zero - i * st * px, big = i % 5 === 0; g.fillRect(x - (big ? 16 : 8) * dpr, y - 0.6 * dpr, (big ? 16 : 8) * dpr, 1.2 * dpr); if (big && i >= 0 && (md === null || Math.abs(y - (zero - md * px)) > 15 * dpr)) { g.globalAlpha = a * 0.62; g.fillText(String(Math.round(i * st * 10) / 10), x - 22 * dpr, y + 0.5 * dpr); g.globalAlpha = a; } }
-  if (md !== null) { const y = clamp(zero - md * px, y0 + 14 * dpr, y1 - 14 * dpr); g.fillStyle = "rgba(96,170,120,.34)"; g.beginPath(); g.arc(x - 30 * dpr, y, 15 * dpr, 0, TAU); g.fill(); g.fillStyle = "rgba(206,240,214,.98)"; g.font = `600 ${Math.round(11.5 * dpr)}px ${COND}`; g.textAlign = "center"; g.fillText(String(Math.round(md)), x - 30 * dpr, y + 0.5 * dpr); if (unit) { g.font = `500 ${Math.round(8 * dpr)}px ${COND}`; g.fillStyle = "rgba(160,206,172,.9)"; g.fillText(unit, x - 30 * dpr, y + 21 * dpr); } g.fillStyle = "#fff"; g.fillRect(x - 12 * dpr, y - dpr, 12 * dpr, 2 * dpr); }
+export function ruler(g, x, y0, y1, dpr, { px, zero, mark = null, unit = "", a = 1, flip = false, k = 1 } = {}) {
+  const d = dpr * k, sd = flip ? 1 : -1, ed = flip ? x + 4 * d : x, bar = (len, y, h) => g.fillRect(flip ? ed : ed - len, y - h / 2, len, h), st = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find((v) => v * px >= 17 * d) || 1000, lo = Math.ceil((zero - y1) / px / st), hi = Math.floor((zero - y0) / px / st);
+  g.save(); g.globalAlpha = a; g.fillStyle = `rgba(${INK.steel},.95)`; g.fillRect(x, y0, 4 * d, y1 - y0); g.fillStyle = "rgba(220,228,234,.5)"; g.fillRect(x + 3 * d, y0, d, y1 - y0);
+  g.font = `500 ${Math.round(10.5 * d)}px ${COND}`; g.textBaseline = "middle"; g.textAlign = flip ? "left" : "right"; g.fillStyle = `rgba(${INK.steel},.9)`;
+  const md = Number.isFinite(mark) ? mark : null; for (let i = lo; i <= hi && i - lo < 400; i++) { const y = zero - i * st * px, big = i % 5 === 0; bar((big ? 16 : 8) * d, y, 1.2 * d); if (big && i >= 0 && (md === null || Math.abs(y - (zero - md * px)) > 15 * d)) { g.globalAlpha = a * 0.62; g.fillText(String(Math.round(i * st * 10) / 10), ed + sd * 22 * d, y + 0.5 * d); g.globalAlpha = a; } }
+  if (md !== null) { const y = clamp(zero - md * px, y0 + 14 * d, y1 - 14 * d), X = ed + sd * 30 * d; g.fillStyle = "rgba(96,170,120,.34)"; g.beginPath(); g.arc(X, y, 15 * d, 0, TAU); g.fill(); g.fillStyle = "rgba(206,240,214,.98)"; g.font = `600 ${Math.round(11.5 * d)}px ${COND}`; g.textAlign = "center"; g.fillText(String(Math.round(md)), X, y + 0.5 * d); if (unit) { g.font = `500 ${Math.round(8 * d)}px ${COND}`; g.fillStyle = "rgba(160,206,172,.9)"; g.fillText(unit, X, y + 21 * d); } g.fillStyle = "#fff"; bar(12 * d, y, 2 * d); }
   g.restore();
 }
 

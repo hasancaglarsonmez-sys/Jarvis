@@ -124,12 +124,17 @@ export function animate(fn, { fps = 30, el = null, decor = true } = {}) {
   };
 }
 
-/** Tuval boyutu: her karede düzen okumak yerine ResizeObserver ile; kalite düzeyinin DPR sınırı. */
+/** Küçük sahnelerde (telefon) çözünürlük piksel bütçesinden seçilir: az yer kaplayan tuval her düzeyde keskin kalır. */
+const BUDGET = { low: 0.26e6, mid: 0.5e6, high: 0.9e6 };
+/**
+ * Tuval boyutu: her karede düzen okumak yerine ResizeObserver ile; kalite düzeyinin DPR sınırı.
+ * data-sharp="2.5" olan tuvalde sınır bütçedir (en çok 2.5 kat): yüksek çözünürlüklü telefon ekranında yazılar bulanıklaşmaz.
+ */
 export function canvasFitter(canvas, maxDpr = 2) {
-  let cw = canvas.clientWidth || 1, ch = canvas.clientHeight || 1;
+  let cw = canvas.clientWidth || 1, ch = canvas.clientHeight || 1; const sharp = +(canvas.dataset?.sharp || 0);
   if (typeof ResizeObserver === "function") new ResizeObserver(([e]) => { cw = e.contentRect.width || cw; ch = e.contentRect.height || ch; }).observe(canvas);
   return () => {
-    const dpr = Math.min(maxDpr, PROFILE[level].dpr, window.devicePixelRatio || 1);
+    const real = window.devicePixelRatio || 1, dpr = sharp ? Math.min(sharp, real, Math.max(PROFILE[level].dpr, Math.sqrt(BUDGET[level] / (cw * ch)))) : Math.min(maxDpr, PROFILE[level].dpr, real);
     const W = Math.max(1, Math.round(cw * dpr)), H = Math.max(1, Math.round(ch * dpr));
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
     return { g: canvas.getContext("2d"), W, H, dpr };
