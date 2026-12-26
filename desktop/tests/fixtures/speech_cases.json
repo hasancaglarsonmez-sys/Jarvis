@@ -1,0 +1,106 @@
+{
+ "chunks": [
+  [
+   [
+    "Hazırım efendim. ",
+    "Bugün hava 12 derece; ",
+    "yağmur bekleniyor, şemsiyenizi alın."
+   ],
+   [
+    "Hazırım efendim.",
+    "Bugün hava 12 derece; yağmur bekleniyor, şemsiyenizi alın."
+   ]
+  ],
+  [
+   [
+    "Elbette efendim, projenizi hazırlamaya başladım, birkaç dakika sürebilir. Bitince ",
+    "haber veririm!"
+   ],
+   [
+    "Elbette efendim, projenizi hazırlamaya başladım, birkaç dakika sürebilir.",
+    "Bitince haber veririm!"
+   ]
+  ],
+  [
+   [
+    "1. madde önemli. Dr. Kaya aradı. ",
+    "Saat 3. toplantı var mı?"
+   ],
+   [
+    "1. madde önemli.",
+    "Dr. Kaya aradı.",
+    "Saat 3. toplantı var mı?"
+   ]
+  ],
+  [
+   [
+    "Kısa"
+   ],
+   [
+    "Kısa"
+   ]
+  ],
+  [
+   [
+    "Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle "
+   ],
+   [
+    "Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle",
+    "Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle Uzun bir cümle"
+   ]
+  ],
+  [
+   [
+    "İlk satır\nikinci satır\n\nüçüncü"
+   ],
+   [
+    "İlk satır",
+    "ikinci satır",
+    "üçüncü"
+   ]
+  ],
+  [
+   [
+    "Şöyle: ",
+    "bir, iki, ",
+    "üç ve dört derken sonunda bu ilk söz virgülden sonra bölünür, kalanı gelir."
+   ],
+   [
+    "Şöyle: bir, iki, üç ve dört derken sonunda bu ilk söz virgülden sonra bölünür,",
+    "kalanı gelir."
+   ]
+  ]
+ ],
+ "speakable": [
+  [
+   "**Merhaba** `kod` ve [bağlantı](https://x.y/z) https://a.b/c",
+   "Merhaba kod ve [bağlantı](bağlantı bağlantı"
+  ],
+  [
+   "```python\nprint(1)\n```",
+   "Kodu ekranda gösterdim."
+  ],
+  [
+   "- bir\n- iki",
+   "bir iki"
+  ]
+ ],
+ "lang": [
+  [
+   "Good evening sir, I have it ready for you.",
+   "en"
+  ],
+  [
+   "Merhaba efendim",
+   "tr"
+  ],
+  [
+   "OK",
+   "tr"
+  ],
+  [
+   "Status report",
+   "tr"
+  ]
+ ]
+}

@@ -9,12 +9,12 @@ import { isPhone } from "./os-deck.js";
 
 const VIEWS = ["top", "front", "side", "iso"];
 /** Ekran eylemlerinin Türkçe adı (aktivite ve günlük için). */
-export const ACTION_TR = { open_app: "aç", close_window: "kapat", minimize_window: "küçült", restore_window: "geri getir", focus_window: "öne al", maximize_window: "büyüt", snap_window: "taşı", minimize_all: "hepsini küçült", arrange: "düzenle", switch_desktop: "masaüstü", move_to_desktop: "masaüstüne taşı", notify: "bildirim", notes: "bildirimler", fullscreen: "tam ekran", reset_layout: "yerleşimi sıfırla", second_screen: "2. monitör", glass: "saydamlık", projects: "projeler", project_open: "proje aç", project_view: "görünüm", project_part: "parça göster", project_paint: "boya", clear_screen: "temizle", keep_panels: "paneli tut", auto_panels: "otomatik panel", voice_help: "sesli komutlar", hands_free: "eller serbest" };
+export const ACTION_TR = { open_app: "aç", close_window: "kapat", minimize_window: "küçült", restore_window: "geri getir", focus_window: "öne al", maximize_window: "büyüt", snap_window: "taşı", minimize_all: "hepsini küçült", arrange: "düzenle", switch_desktop: "masaüstü", move_to_desktop: "masaüstüne taşı", notify: "bildirim", notes: "bildirimler", fullscreen: "tam ekran", reset_layout: "yerleşimi sıfırla", second_screen: "2. monitör", glass: "saydamlık", projects: "projeler", project_open: "proje aç", project_view: "görünüm", project_part: "parça göster", project_paint: "boya", clear_screen: "temizle", keep_panels: "paneli tut", auto_panels: "otomatik panel", voice_help: "sesli komutlar", hands_free: "eller serbest", voice: "ses" };
 const fail = (t) => { throw new Error(t); };
 const isPanel = (t) => !t || /^(son |bu |açık )?panel(i|e)?$/i.test(t);
 
 /**
- * d: { ws, bench, panels, director, deck, files(), tab(ad), handsFree(açık) }
+ * d: { ws, bench, panels, director, deck, files(), tab(ad), handsFree(açık), voice(iş) }
  *  deck: Jarvis OS kapalıyken telefon sahnesi (os-deck.js) · files: o da kapalıysa (klasik görünüm) proje listesi · tab: telefonun alt sekmesi.
  */
 export function screenControl(d) {
@@ -73,9 +73,17 @@ export function screenControl(d) {
   /** Her komut için söz: önce sahne/panel, sonra pencereler. */
   const run = async (ev) => String((await (control(ev) ?? ws.control(ev))) ?? "tamam");
 
+  /** "Cartesia'ya geç", "klon sesimi kullan", "daha yavaş konuş": bu cihazdaki Jarvis'in sesi (voice-control.js). */
+  async function voice(c) {
+    const [action, engine = ""] = c.mode.split(":"), t = c.target || "", r = await d.voice?.({ action, engine, voice: action === "speed" ? "" : t, speed: action === "speed" ? t : "", where: c.n === 1 ? "live" : "" });
+    // öyle bir ses yok: söz belki başka bir şey istiyordu, yapay zekâ yanıtlasın
+    return !r || (!r.ok && action === "use" && !engine && /bulamadım/.test(r.text) && !/klon/.test(t)) ? null : { text: r.text, cmd: c, ok: r.ok };
+  }
+
   /** Söylenen/yazılan cümle ekran komutuysa uygular → { text, cmd }; değilse null (istek yapay zekâya gider). */
   async function say(text) {
     const c = parseVoice(text, { project: (q) => findProject(bench.list, q) >= 0, part: (q) => !!bench.findPart(q), stage: () => !!bench.sc, focus: () => true, deck: () => !!deck() }); if (!c) return null;
+    if (c.action === "voice") return voice(c);
     try { const r = await run(c); return { text: c.say || cap(r), cmd: c, ok: true }; } catch (e) { return { text: cap(e.message), cmd: c, ok: false }; }
   }
 

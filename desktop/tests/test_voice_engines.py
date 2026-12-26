@@ -528,6 +528,15 @@ async def test_voice_api_streams_pc_voice_to_the_phone(tmp_path, monkeypatch):
             r = await cl.post("/api/voice/synth", json={"text": "Deneme", "engine": "cartesia", "voice": "yok"}, headers=h)
             assert r.status_code == 502 and "bulunamadı" in r.json()["detail"]
             assert (await cl.get("/api/voice/voices?engine=fish", headers=h)).status_code == 502
+            # telefon PC'nin sesiyle konuşuyorsa hız ve klon ses telefondan değişir
+            ctl = lambda **b: cl.post("/api/voice/control", json=b, headers=h)
+            r = (await ctl(action="speed", speed="slower")).json()
+            assert r["ok"] and "0,9" in r["text"] and core.cfg.voice.cartesia.speed == 0.9
+            r = (await ctl(action="use", engine="cartesia", voice="own-klon-2")).json()
+            assert r["ok"] and core.cfg.voice.cartesia.voice_id == "own-klon-2"
+            r = (await ctl(action="use", engine="fish")).json()
+            assert not r["ok"] and "API anahtarını girin" in r["text"] and not r["text"].startswith("HATA")
+            assert (await ctl(action="sil")).status_code == 400
         await core.refresh_voice()
 
 

@@ -532,6 +532,16 @@ def create_app(core: "JarvisCore") -> FastAPI:
             log.info("ses listesi alınamadı (%s): %s", engine, e)
             raise HTTPException(502, f"Ses listesi alınamadı ({type(e).__name__})") from e
 
+    @app.post("/api/voice/control", dependencies=[Depends(auth)])
+    async def voice_control(body: dict[str, Any]):
+        """PC'deki sesi değiştirir (telefon PC'nin sesiyle konuşuyorsa hız ve klon ses buradan ayarlanır)."""
+        from ..tools.voice_tools import apply
+        if body.get("action") not in ("status", "list", "use", "speed", "timbre"):
+            raise HTTPException(400, "Bilinmeyen ses işi")
+        arg = {k: str(body.get(k) or "")[:80] for k in ("engine", "voice", "speed", "where")}
+        res = await apply(core.cfg, core.bus, core.media, core.agent, action=body["action"], prefer="host", **arg)
+        return {"ok": res.ok, "text": res.text.removeprefix("HATA: ")}
+
     @app.post("/api/voice/synth", dependencies=[Depends(auth)])
     async def voice_synth(body: dict[str, Any]):
         """Metni PC'nin ses motoruyla söyler ve sesi akıtır (PCM16, 24 kHz, tek kanal). Telefon ve Jarvis

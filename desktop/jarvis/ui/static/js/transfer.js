@@ -3,6 +3,7 @@
 import { memory, pcCache, fs, saveSettings, profileOf, applyProfile, profileEmpty, histKey } from "./store.js";
 
 export const KIND = "jarvis-backup";
+const VOICES = ["cartesia", "fish"];     // ses hesapları: anahtar + seçili (klon) ses
 const PROJECT_LIMIT = 4 * 1024 * 1024;   // yedek dosyasına en çok 4 MB proje
 
 /** Bu cihazın paketi. keys: API anahtarları da; projects: Projeler'deki dosyalar da; pcCopy: telefonda saklanan
@@ -15,7 +16,10 @@ export async function exportBundle(settings, { keys = false, projects = false, p
     profile: profileOf(settings),
   };
   if (pcCopy) out.pc = { history: pcCache.history(), facts: pcCache.facts() };
-  if (keys) out.keys = (settings.providers || []).filter((p) => p.apiKey).map((p) => ({ name: p.name, api_key: p.apiKey, base_url: p.baseURL || "" }));
+  if (keys) {
+    out.keys = (settings.providers || []).filter((p) => p.apiKey).map((p) => ({ name: p.name, api_key: p.apiKey, base_url: p.baseURL || "" }));
+    out.voices = VOICES.filter((e) => settings.voice?.[e]?.apiKey).map((e) => { const v = settings.voice[e]; return { engine: e, api_key: v.apiKey, voice_id: v.voiceId || "", voice_name: v.voiceName || "", model: v.model || "", speed: v.speed || 1 }; });
+  }
   if (projects) {
     let size = 0;
     out.projects = [];
@@ -60,6 +64,12 @@ export async function importBundle(settings, data, { replaceProfile = false } = 
       if (p.kind === "openai" && !p.baseURL && /^https:\/\//.test(k.base_url || "")) p.baseURL = k.base_url;
       res.keys.push(p.name);
     }
+  }
+  for (const x of data.voices || []) {
+    const v = VOICES.includes(x?.engine) ? settings.voice?.[x.engine] : null;
+    if (!v || v.apiKey || !String(x.api_key || "").trim()) continue;
+    Object.assign(v, { apiKey: String(x.api_key).trim(), voiceId: String(x.voice_id || ""), voiceName: String(x.voice_name || ""), speed: +x.speed || 1, ...(x.model ? { model: String(x.model) } : {}) });
+    res.keys.push(x.engine);
   }
   for (const f of data.projects || []) {
     if (!f?.path || (await fs.read(f.path)) !== null) continue;   // var olan dosyanın üzerine yazmaz

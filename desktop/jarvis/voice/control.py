@@ -127,7 +127,7 @@ def describe(cfg) -> str:
     live = cfg.live.voice_engine
     who = "aynı ses" if live == "auto" and c["engine"] in ("cartesia", "fish") else LABELS.get(
         "model" if live == "auto" else live, live)
-    return (f"Şu an {LABELS[c['engine']]}{' · ' + c['voice'] if c['voice'] else ''} sesiyle konuşuyorum (hız {c['speed']}). "
+    return (f"Şu an {LABELS[c['engine']]}{' · ' + c['voice'] if c['voice'] else ''} sesiyle konuşuyorum (hız {str(c['speed']).removesuffix('.0').replace('.', ',')}). "
             f"Canlı Mod'da konuşan: {who}. Hazır motorlar: {', '.join(ready)}. Tını: {cfg.voice.timbre}.")
 
 

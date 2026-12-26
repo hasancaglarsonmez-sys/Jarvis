@@ -3,6 +3,8 @@
 // değilse PC bağlıysa PC ekranı (PC araçlarıyla telefondan yönetim). Kamera oturum içinde aç/kapa/çevir.
 import { functionDeclarations } from "./llm.js";
 import { EchoGate, SpokenLog, isEcho, isHallucination } from "./echo.js";
+import { timbreNode } from "./timbre.js";
+import { LABELS, VoiceError, VoiceLine } from "./voices.js";
 
 // öğrenilen hoparlör→mikrofon yankı oranı oturumdan oturuma saklanır (her seferinde sıfırdan öğrenip
 // ilk cümlelerde kendi sesine takılmasın)
@@ -62,6 +64,7 @@ const NO_THINK_KEY = "jarvis.live.nothink";
 export const noThinkLive = () => { try { return JSON.parse(localStorage.getItem(NO_THINK_KEY) || "[]"); } catch { return []; } };
 const markNoThinkLive = (m) => { try { localStorage.setItem(NO_THINK_KEY, JSON.stringify([...new Set([...noThinkLive(), m])].slice(-20))); } catch { /* */ } };
 export const RESUME_CUT = "[sistem notu] Az önce duyduğun söz senin kendi sesinin yankısıydı, kullanıcı bir şey söylemedi; onu yok say. Kesilen cevabını kaldığın yerden kısaca tamamla, baştan başlama.";
+const SPARE_MAX = 24000 * 2 * 40;   // dış ses konuşurken modelin kendi sesinden saklanan en çok (40 sn)
 const STALL_MS = 3000;       // bu kadar mikrofon parçası gelmezse ses kesilmiş say (iPhone: arama, Siri, kulaklık…)
 
 const b64 = (buf) => { const u = new Uint8Array(buf); let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
@@ -70,7 +73,8 @@ const unb64 = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length)
 export class WebLive {
   /**
    * @param {object} o  {apiKey, model, voice, tools: [{name,description,parameters,run}], pc: PCBackend|null,
-   *                     camera: bool, cameraFacing: "user"|"environment", camComment: bool, systemPrompt, emit(ev)}
+   *                     camera: bool, cameraFacing: "user"|"environment", camComment: bool, systemPrompt, emit(ev),
+   *                     speech(): dış ses motoru (Cartesia, Fish, PC) ya da null (modelin sesi), timbre(): tını}
    */
   constructor(o) {
     Object.assign(this, o); this.state = "off"; this.handle = null; this.stopping = false; this.sources = []; this.userText = ""; this.botText = "";
@@ -80,6 +84,8 @@ export class WebLive {
     this.muteTurn = false; this.muteAt = 0; this.lastChunk = 0; this.lastRecover = 0;
     this.camera_ = new LiveCam(); this.watch = new SceneWatch(); this.camComment = o.camComment !== false;
     this.lastUserAt = 0; this.camNudges = 0;
+    // dış ses: modelin yazısı seçilen motorla söylenir; modelin kendi sesi yedekte tutulur
+    this.line = null; this.lineOff = false; this.turnOver = true; this.spare = []; this.spareLen = 0;
   }
   get camOn() { return this.camera_.on; }
   get active() { return this.state !== "off"; }
@@ -92,6 +98,7 @@ export class WebLive {
     this.setState("connecting");
     try {
       await this.setupAudio();
+      this.line = this.makeLine();
       if (!this.pc && this.camera) await this.setCamera(true, this.cameraFacing || "user").catch((e) => this.note("📷 Kamera açılamadı: " + (e.message || e)));
       this.pcTools = new Set();
       if (this.pc) {
@@ -145,8 +152,9 @@ export class WebLive {
     // web_search yerine yerleşik googleSearch; PC bağlıyken pc_task yerine PC'nin delegate_task'ı kullanılır.
     const skip = new Set(["web_search", "read_url", ...(this.pcTools.size ? ["pc_task"] : [])]);
     // noLive: ses modeli büyük JSON tarif yazamaz (ör. design_3d); onun yerine sade 'liveOnly' sürümü verilir
-    const local = this.tools.filter((t) => !skip.has(t.name) && !this.pcTools.has(t.name) && !t.noLive);
-    const specs = [...(this.pcSpecs || []), ...local.map(({ name, description, parameters }) => ({ name, description, parameters })),
+    // own: işi bu cihazda olan araç (ör. telefonun sesi) PC'deki adaşının yerine geçer
+    const local = this.tools.filter((t) => !skip.has(t.name) && (t.own || !this.pcTools.has(t.name)) && !t.noLive), own = new Set(local.filter((t) => t.own).map((t) => t.name));
+    const specs = [...(this.pcSpecs || []).filter((s) => !own.has(s.name)), ...local.map(({ name, description, parameters }) => ({ name, description, parameters })),
       { name: "end_live", description: "Canlı modu kapatır.", parameters: { type: "object", properties: { reason: { type: "string", description: "Sebep" } } } }];
     return functionDeclarations(specs);
   }
@@ -203,6 +211,7 @@ export class WebLive {
       if (this.state === "off" || this.state === "connecting") { this.emit({ type: "live_level", mic: level * 9000 }); return; }
       const playing = this.isPlaying();
       let chunks = this.gate.process(pcm, level * 32767, this.outNow(), playing);
+      if (this.gate.justOpened && this.lateVoice()) this.bargeLate();   // dış ses sürerken kullanıcı araya girdi
       // kapı kapalı ve Jarvis susuyor: gürültü yerine sessizlik (sunucu konuşma algılayıcısı doğru çalışsın)
       if (!chunks.length && this.gate.vad && !playing && !this.gate.guarded()) chunks = [new ArrayBuffer(pcm.byteLength)];
       for (const c of chunks) this.send({ realtimeInput: { audio: { data: b64(c), mimeType: "audio/pcm;rate=16000" } } });
@@ -227,7 +236,8 @@ export class WebLive {
     // parçanın seviyesi o an çalınanı göstermez — yankı eşiği yanlış hesaplanıp kendi sesi geçiyordu)
     try {
       this.outBus = this.ctx.createGain(); this.outMeter = this.ctx.createAnalyser(); this.outMeter.fftSize = 1024;
-      this.outBus.connect(this.outMeter); this.outBus.connect(this.ctx.destination);
+      this.tone = timbreNode(this.ctx, this.timbre?.() || "jarvis"); this.outBus.connect(this.tone.input);
+      this.tone.output.connect(this.outMeter); this.tone.output.connect(this.ctx.destination);
       this.meterBuf = new Float32Array(this.outMeter.fftSize);
     } catch { this.outBus = this.outMeter = null; }
     await this.openMic();
@@ -292,7 +302,7 @@ export class WebLive {
     s.start(t); this.playAt = t + buf.duration;
     this.sources.push(s);
     this.outLevel = 0.6 * this.outLevel + 0.4 * Math.sqrt(sum / n) * 32767;
-    s.onended = () => { this.sources = this.sources.filter((x) => x !== s); if (!this.sources.length && this.state === "speaking") this.setState("listening"); };
+    s.onended = () => { this.sources = this.sources.filter((x) => x !== s); if (!this.sources.length && this.state === "speaking" && !this.line?.busy) this.setState("listening"); };
     this.emit({ type: "live_level", out: Math.sqrt(sum / n) * 9000 });
   }
   /** Ses hâlâ duyuluyor mu? Kaynak bitse de çıkış gecikmesi (Bluetooth'ta 0,2 sn+) kadar sürer. */
@@ -315,7 +325,41 @@ export class WebLive {
     this.gate.lastPlay = Math.max(this.gate.lastPlay, performance.now() + ms);
     this.botLog.add(text);
   }
-  hush() { for (const s of this.sources) { try { s.stop(); } catch { /* */ } } this.sources = []; this.playAt = 0; this.outLevel = 0; }
+  // ------------------------------------------------------ dış ses (Cartesia, Fish Audio, PC)
+  makeLine() {
+    const engine = this.lineOff ? null : this.speech?.();
+    if (!engine) return null;
+    const line = new VoiceLine({ engine, fail: (e) => this.lineFailed(e), first: () => { this.spare = []; this.spareLen = 0; },
+      feed: (pcm) => { if (!this.ctx) return; this.play(pcm); if (this.state === "listening") this.setState("speaking"); } });
+    engine.warm?.().catch((e) => { if (this.line === line && !line.dead) { line.close(); this.lineFailed(e); } });
+    return line;
+  }
+  /** Dış ses konuşamadı: bu oturumda modelin kendi sesine dön; susmuş olma. */
+  lineFailed(e) {
+    const name = LABELS[this.line?.engine.name] || "Seçilen ses", spare = this.spare;
+    this.line = null; this.lineOff = true; this.spare = []; this.spareLen = 0;
+    console.info("Canlı Mod dış sesi kullanılamadı:", e);
+    if (this.ctx) for (const p of spare) this.play(p);
+    this.emit({ type: "llm_notice", text: `${name} kullanılamadı (${e instanceof VoiceError ? e.message : e?.name || "hata"}); bu oturumda modelin kendi sesiyle konuşuyorum.` });
+  }
+  /** Ses ayarı değişti: konuşma kesilmeden yeni sesle sürer; modelin kendi sesi değiştiyse bağlantı yenilenir. */
+  refreshVoice(voice = this.voice) {
+    this.tone?.setMode(this.timbre?.() || "jarvis");
+    if (!this.active) { this.voice = voice; return; }
+    this.lineOff = false; const old = this.line; this.line = this.makeLine(); old?.close();
+    if (voice !== this.voice) { this.voice = voice; if (!this.line) { try { this.ws?.close(); } catch { /* */ } } }
+  }
+  /** Sunucuya göre yanıt bitti ama dış ses hâlâ konuşuyor mu? (o zaman sunucu "kesildi" demez) */
+  lateVoice() { return !!(this.line && this.turnOver && (this.line.busy || this.sources.length)); }
+  bargeLate() { this.cutAt = performance.now(); this.hush(); this.setState("listening"); }
+  /** Yanıt bitti: dış sesin son cümlesi de çalınınca dinlemeye dön. */
+  async idleSoon() {
+    const turn = (this.turnNo = (this.turnNo || 0) + 1);
+    while (this.ctx && (this.line?.busy || this.isPlaying())) await new Promise((r) => setTimeout(r, 120));
+    if (turn !== this.turnNo || !this.turnOver) return;
+    this.spare = []; this.spareLen = 0; if (this.state === "speaking") this.setState("listening");
+  }
+  hush() { this.line?.cancel(); this.spare = []; this.spareLen = 0; for (const s of this.sources) { try { s.stop(); } catch { /* */ } } this.sources = []; this.playAt = 0; this.outLevel = 0; }
 
   // ------------------------------------------------------------- görüntü
   /** Kamerayı aç/kapat ya da çevir (oturum sırasında da). Açıkken görüntü kaynağı kameradır. */
@@ -370,7 +414,7 @@ export class WebLive {
     if (sc.interrupted) {
       // sözü kesen ses Jarvis konuşurken geldi: yazısı yankı denetiminde öyle sayılır
       if (this.sources.length || this.gate.guarded()) { this.cutAt = performance.now(); if (this.userText.trim()) this.userInGuard = true; }
-      this.muteTurn = false; this.turnJunk = this.turnOk = false; this.hush(); this.flushBot(true); this.setState("listening");
+      this.muteTurn = false; this.turnJunk = this.turnOk = false; this.turnOver = true; this.hush(); this.flushBot(true); this.setState("listening");
     }
     if (this.muteTurn && performance.now() - this.muteAt > MUTE_MAX_MS) this.muteTurn = this.resumeCut = false;
     const it = stripCtrl(sc.inputTranscription?.text);
@@ -384,27 +428,35 @@ export class WebLive {
       for (const p of sc.modelTurn.parts || []) {
         if (this.muteTurn) continue;   // gürültüden uydurulmuş söze verilen yanıt seslendirilmez
         if (hasCtrl(p.text)) this.turnJunk = true;
-        if (p.inlineData && String(p.inlineData.mimeType).startsWith("audio/")) { this.turnOk = true; this.play(unb64(p.inlineData.data)); if (this.state !== "acting") this.setState("speaking"); }
+        if (p.inlineData && String(p.inlineData.mimeType).startsWith("audio/")) {
+          this.turnOk = true; this.turnOver = false; const pcm = unb64(p.inlineData.data);
+          if (!this.line) this.play(pcm); else if (this.spareLen < SPARE_MAX) { this.spare.push(pcm); this.spareLen += pcm.length; }
+          if (this.state !== "acting") this.setState("speaking");
+        }
         else if (stripCtrl(p.text).trim() && !p.thought) { const t = stripCtrl(p.text); this.turnOk = true; this.botText += t; this.emit({ type: "live_transcript", role: "assistant", text: t }); }
       }
     }
     if (hasCtrl(sc.outputTranscription?.text) && !this.muteTurn) this.turnJunk = true;
     const ot = stripCtrl(sc.outputTranscription?.text);
+    if (ot.trim() && this.line && this.userText.trim()) this.flushUser();   // söz yankı/uydurma çıkarsa yanıtı dış sesle de söylenmesin
     if (ot.trim() && !this.muteTurn) this.turnOk = true;
-    if (ot && !this.muteTurn) { this.botText += ot; this.emit({ type: "live_transcript", role: "assistant", text: ot }); }
+    if (ot && !this.muteTurn) { this.botText += ot; if (this.line) { this.turnOver = false; this.line.push(ot); } this.emit({ type: "live_transcript", role: "assistant", text: ot }); }
+    if (sc.generationComplete) this.line?.written();   // sunucu, sesin çalınması bitene kadar turnComplete yollamaz
     if (sc.turnComplete) {
       if (this.userText.trim()) this.flushUser();
       if (this.muteTurn) {
         this.muteTurn = false; this.botText = ""; this.setState("listening");
         if (this.resumeCut) { this.resumeCut = false; this.send({ realtimeInput: { text: RESUME_CUT } }); }   // yankı sözünü kesmişti: tamamlasın
       } else {
+        this.line?.end();
         this.flushBot();
         if (this.turnJunk && !this.turnOk && !this.blankRetried) {
           console.info("Canlı Mod: yanıt yalnızca iç belirteçti, yeniden isteniyor");
           this.blankRetried = true; this.send({ realtimeInput: { text: BLANK_RETRY } });
         }
       }
-      this.turnJunk = this.turnOk = false;
+      this.turnJunk = this.turnOk = false; this.turnOver = true;
+      if (this.line) this.idleSoon();
     }
   }
   flushUser() {
@@ -433,7 +485,7 @@ export class WebLive {
       let text = "", ok = true;
       try {
         if (c.name === "end_live") { text = "Kapanıyor."; setTimeout(() => this.stop(), 3500); }
-        else if (this.pcTools.has(c.name)) { const r = await this.pc.callTool(c.name, c.args || {}); text = r.text; ok = r.ok !== false; }
+        else if (this.pcTools.has(c.name) && !this.tools.some((t) => t.own && t.name === c.name)) { const r = await this.pc.callTool(c.name, c.args || {}); text = r.text; ok = r.ok !== false; }
         else {
           const tool = this.tools.find((t) => t.name === c.name);
           if (!tool) throw new Error("araç yok: " + c.name);
@@ -453,7 +505,7 @@ export class WebLive {
 
   cleanup() {
     saveCoupling(this.gate.coupling);
-    this.stopVideo(); this.hush();
+    this.stopVideo(); this.hush(); this.line?.close(); this.line = null;
     clearInterval(this.audioTimer); this.audioTimer = null;
     if (this.onVisible) document.removeEventListener("visibilitychange", this.onVisible);
     if (this.tapHandler) document.removeEventListener("pointerdown", this.tapHandler, true);
@@ -465,7 +517,7 @@ export class WebLive {
     this.camera_.stop();
     if (hadCam) this.emit({ type: "live_camera", on: false });
     try { this.ctx?.close(); } catch { /* */ }
-    this.ctx = this.stream = this.node = this.src = this.outBus = this.outMeter = null;
+    this.ctx = this.stream = this.node = this.src = this.outBus = this.outMeter = this.tone = null;
     if (this.state !== "off") this.setState("off");
   }
 }

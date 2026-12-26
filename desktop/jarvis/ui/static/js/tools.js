@@ -509,6 +509,13 @@ export function buildTools() {
       });
     });
 
+  add("voice_control", "Jarvis'in KENDİ SESİNİ değiştirir (konuşma sesi; cihazın ses seviyesi DEĞİL). action: status = şu anki ses; list = kullanılabilir sesler (önce kullanıcının klonladıkları; voice verilirse kitaplıkta arar); use = engine ve/veya voice adıyla sese geç (voice=\"klon\": kullanıcının klon sesi); speed = konuşma hızı (0.6-1.5, faster, slower, normal); timbre = J.A.R.V.I.S. tınısı (voice: jarvis | oda | kapalı). engine: cartesia, fish, pc (PC'deki ses), device (cihazın sesi), model (Canlı Mod'da modelin kendi sesi). where=\"live\" yalnız Canlı Mod'da konuşan sesi seçer. Değişiklik hemen geçerlidir: yanıtını yeni sesinle verirsin.",
+    S({ action: P("string", "yapılacak iş", { enum: ["status", "list", "use", "speed", "timbre"] }), engine: P("string", "ses motoru (boş: seçili olan)", { enum: ["cartesia", "fish", "pc", "edge", "device", "model"] }), voice: P("string", "ses adı, 'klon' ya da arama sözü"), speed: P("string", "hız: sayı, faster, slower, normal"), where: P("string", "live: yalnız Canlı Mod sesi", { enum: ["live"] }) }, ["action"]),
+    (a, ctx) => new Promise((ok, no) => {
+      const t = setTimeout(() => no(new Error("Ses ayarı yanıt vermedi.")), 30000); t.unref?.();
+      ctx.emit({ type: "voice_control", action: String(a.action || "status"), engine: String(a.engine || ""), voice: String(a.voice || "").slice(0, 80), speed: String(a.speed || ""), where: String(a.where || ""), done: (text, good) => { clearTimeout(t); good === false ? no(new Error(text)) : ok(text); } });
+    }), { own: true });
+
   // ------------------------------------------------------- kendini geliştirme (PC'siz)
   add("upgrade_self", "KENDİNİ GELİŞTİR: kullanıcının istediği yeni özelliği (arayüz widget'ı) yazar, bu cihazda testlerini çalıştırır, canlı önizleme gösterir ve \"Kurayım mı?\" diye sorar; ONAYSIZ ASLA kurmaz. Örnek: \"arayüze pomodoro sayacı ekle\", \"sağ üste alışkanlık takipçisi koy\". KURULU bir uzantıyı değiştirmek için upgrade_list'teki slug'ı ver: mevcut kod güncellenir, veriler korunur. Arka planda çalışır; hemen döner.",
     S({ request: P("string", "İsteğin ayrıntılı tarifi (konum, görünüm, davranış)"), slug: P("string", "Kısa ad; kurulu uzantıyı güncellemek için onun slug'ı") }, ["request"]), (a) => {

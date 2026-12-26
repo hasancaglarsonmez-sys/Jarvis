@@ -380,6 +380,17 @@ details.more > summary { cursor: pointer; font: 11px var(--mono); letter-spacing
 .act.upgrade.ok .name { color: var(--ok); }
 .ext-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--line, #5ad8ff22); }
 .ext-row .prov-actions { margin-left: auto; }
+/* Jarvis'in sesi: motor kartları ve ses listesi */
+.voice-find { flex-wrap: wrap; }
+.voice-find input { flex: 1 1 130px; min-width: 0; font: inherit; font-size: 12px; padding: 4px 8px; background: rgba(2, 8, 12, .7); color: var(--ice, #dff6ff); border: 1px solid var(--line); }
+.voice-find input:focus-visible { outline: none; border-color: var(--cy); }
+.voice-now { color: var(--ice, #dff6ff); font-weight: 600; overflow-wrap: anywhere; }
+.voice-list { max-height: 264px; overflow: auto; margin-top: 6px; overscroll-behavior: contain; }
+.voice-row { display: flex; gap: 8px; align-items: center; padding: 6px 4px 6px 8px; border-bottom: 1px solid var(--line, #5ad8ff22); border-left: 2px solid transparent; }
+.voice-row > div { flex: 1; min-width: 0; }
+.voice-row small { display: block; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-row .prov-actions { margin: 0; flex: none; }
+.voice-row.on { border-left-color: var(--ok); background: rgba(var(--cy-rgb), .06); }
 #ext-req { flex: 1; min-width: 200px; }
 
 /* ---------------------------------------------------- kamera + reklam stüdyosu */

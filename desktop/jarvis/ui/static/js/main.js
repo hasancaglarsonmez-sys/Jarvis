@@ -19,6 +19,9 @@ import { LiveCam, SceneWatch } from "./livecam.js";
 import { exportBundle, importBundle, saveFile, pickFile, backupName, summary as xferSummary } from "./transfer.js";
 import { compose } from "./attach.js";
 import { confirmAnswer, confirmQuestion, loadRules } from "./os-voice.js";
+import { liveEngine, makeEngine, order, PcVoice } from "./voices.js";
+import { pcSide, run as runVoice, voicesPanel } from "./voice-control.js";
+import { trialText } from "./voice-ui.js";
 
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 const YES_SETTLE_MS = 700;   // "yap" + "ma" gibi parça parça gelen sözün devamı beklenir; "hayır" beklemez
@@ -91,7 +94,22 @@ async function start() {
       if (!st.follow) return; st.follow = false;
       setTimeout(() => { if (!st.live?.active && !voice.listening && !voice.speaking && !document.hidden) voice.listen({ auto: true }); }, 350);
     },
+    // Jarvis'in sesi: Cartesia/Fish Audio (bu cihazdaki anahtarla) → PC'deki ses → cihazın kendi sesi
+    engines: () => order(settings.voice, pcSpeaks()).map((id) => makeEngine(id, settings.voice, st.pc)).filter(Boolean),
+    timbre: () => settings.voice.timbre || "jarvis", rate: () => settings.voice.rate || 1,
+    notice: (t) => ui.handle({ type: "llm_notice", text: t }),
   });
+  /** PC bağlı ve ses uçlarını tanıyor mu? (eski PC sürümünde null) */
+  const pcSpeaks = () => (st.mode === "device" && st.pc?.connected ? pcSide(st.pcVoice) : null);
+  const loadPcVoice = () => st.pc?.api("/api/voice/config", { timeout: 8000 }).then((c) => { st.pcVoice = c; }, () => { st.pcVoice = null; });
+  const liveVoice = () => { const id = liveEngine(settings.voice, settings.live.voiceEngine || "auto", pcSpeaks()); return id ? makeEngine(id, settings.voice, st.pc) : null; };
+  /** Ses işi (araç, sesli komut, PC'den istek): bu cihazdaki Jarvis'in sesini değiştirir. */
+  async function voiceRun(o) {
+    const pc = st.pc?.connected ? st.pc : null;
+    const r = await runVoice({ s: settings, save: () => app.saveSettings(settings), pc, pcVoice: st.pcVoice }, o.action, o).catch((e) => ({ ok: false, text: "Ses değiştirilemedi: " + (e.message || e) }));
+    if (r.rows) ui.handle({ type: "panel_show", panel: voicesPanel(r.rows), here: true });
+    return r;
+  }
   const followOn = () => settings.voice.follow !== false && voice.sttAvailable;
   /** Onay penceresi açıkken "evet/hayır": yanıt odur. false: söz bir yanıt değil. */
   function answerConfirm(text, aloud = false) {
@@ -179,6 +197,7 @@ async function start() {
         apiKey: gem?.apiKey || "", model: settings.live.model, voice: settings.live.voice, camera: settings.live.camera, cameraFacing: settings.live.cameraFacing || "user", camComment: settings.live.camComment !== false, speechGate: settings.live.speechGate !== false, micSensitivity: settings.live.micSensitivity || "normal",
         tools: st.local.allTools || st.local.tools, pc,
         systemPrompt: livePrompt(!!pc, pctx), extraPrompt: settings.userName ? `Kullanıcının adı: ${settings.userName}` : "",
+        speech: liveVoice, timbre: () => settings.voice.timbre || "jarvis",
         toolCtx: { router: st.local.router, emit: (e) => route(e, "live"), settings, pc, state: {} },
         confirm: (title, detail) => st.local.requestConfirm(title, detail),
         emit: (e) => route(e, "live"),
@@ -290,7 +309,8 @@ async function start() {
     saveSettings(s) {
       const pcChanged = s.mode !== settings.mode;
       settings = s; saveSettings(s);
-      voice.lang = s.voice.lang; voice._voice = null;
+      voice.lang = s.voice.lang; voice.changed();
+      st.live?.refreshVoice(s.live.voice);
       st.local?.reload(s);
       if (pcChanged) chooseActive();
     },
@@ -303,6 +323,19 @@ async function start() {
       if (ev.session === "screen") return;   // ekran komutunun yanıtı: süren görevin seslendirmesine karışmaz
       if (st.voiceTurn && speakOn() && st.mode !== "host" && ev.provider !== "gemini-live") { st.follow = followOn(); voice.flush(ev.text); }
       st.voiceTurn = false;
+    },
+    // ------------------------------------------------------ Jarvis'in sesi (ayarlar, sesli komut)
+    voiceRun,
+    /** Ayarlardaki ses listesi. v: formdaki (henüz kaydedilmemiş) ses ayarları; anahtar yalnız PC'deyse PC'den. */
+    voiceList(engine, o, v = settings.voice) {
+      if (st.mode === "host") return new PcVoice(st.pc, engine).voices(o);
+      if (String(v[engine]?.apiKey || "").trim()) return makeEngine(engine, v).voices(o);
+      if (!pcSpeaks()) return Promise.reject(new Error("Önce API anahtarını girin."));
+      return new PcVoice(st.pc, engine).voices(o);
+    },
+    voicePreview(engine, id, v = settings.voice) {
+      const own = st.mode !== "host" && String(v[engine]?.apiKey || "").trim();
+      return voice.preview(own ? makeEngine(engine, { ...v, [engine]: { ...v[engine], voiceId: id } }) : new PcVoice(st.pc, engine, id), trialText(st.mode === "host" ? "efendim" : settings.address));
     },
     /** "Eller serbest modu aç": PC'de "Hey Jarvis" kesintisiz konuşmayı (Canlı Mod) açar; telefonda Canlı Mod başlar. */
     async handsFree(on) {
@@ -339,7 +372,16 @@ async function start() {
       memory.add(`Kendime eklediğim özellik (${new Date().toLocaleDateString("tr-TR")}): ${String(ev.request || ev.slug).slice(0, 180)} [${ev.slug || ""}]`);
     }
   }
+  /** voice_control: bu cihazın sesi değişir. PC'den gelen istek yalnız telefondan konuşuluyorsa bu cihaz içindir. */
+  async function voiceEvent(ev, from) {
+    if (from === "pc" && (st.mode !== "device" || ev.prefer !== "remote" || !(app.sentRecently() || st.live?.active))) return;
+    const r = await voiceRun({ action: ev.action, engine: ev.engine || "", voice: ev.voice || "", speed: ev.speed || "", where: ev.where || "" });
+    if (ev.id && from === "pc") app.mediaResult(ev.id, { ok: r.ok, text: r.text });
+    ev.done?.(r.text, r.ok);
+  }
   function route(ev, from) {
+    if (ev.type === "voice_control") { voiceEvent(ev, from); return; }
+    if (ev.type === "voice_changed" && from === "pc") { st.pcVoice = ev.voice; if (st.mode === "device") { voice.changed(); st.live?.refreshVoice(); } return; }
     try { journal(ev, from); } catch { /* kota vb. */ }
     if (from !== "pc" && !ev.prefer) ev.here = true;   // işi bu cihazdaki Jarvis yapıyor: panel ve komutlar burada açılır
     if (from !== "pc" && (ev.type === "user_message" || (ev.type === "assistant_message" && ev.final))) scheduleSync();
@@ -428,7 +470,7 @@ async function start() {
     if (ev.type === "online") {
       st.local.pc = st.pc;
       syncProfile();
-      syncFailAt = 0; syncHistory();
+      syncFailAt = 0; syncHistory(); loadPcVoice();
       st.pc.api("/api/memory", { timeout: 8000 }).then((f) => Array.isArray(f) && pcCache.setFacts(f), () => {});
       if (settings.mode !== "local" && st.active !== st.pc && !st.local.busy) { activate(st.pc); ui.sys(`⇄ ${settings.pc.name || "PC"} bağlandı — PC üzerinden çalışıyorum`); }
       else showConn();

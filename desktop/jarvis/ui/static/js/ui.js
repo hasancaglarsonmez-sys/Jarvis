@@ -27,6 +27,7 @@ import { webAgentPanel } from "./webagent-ui.js";
 import { camPip } from "./livecam.js";
 import { summary as xferSummary } from "./transfer.js";
 import { readAttachment, splitFiles, MAX_FILES } from "./attach.js";
+import { bindVoice, voiceFields } from "./voice-ui.js";
 
 const model3d = () => import("./model3d/viewer.js");  // three.js yalnızca 3D açılınca yüklenir
 const BINARY = /\.(png|jpe?g|gif|webp|stl|glb|mp4|webm|zip|bin|hex|elf)$/i;
@@ -364,7 +365,7 @@ export function initUI(app) {
   panels.onClosed = (id) => director.closed(id);
   // dikte bandı 2. monitörde de aynı anda akar
   if (ws) { const own = { ...band }; for (const k of Object.keys(own)) band[k] = (...a) => { own[k](...a); ws.s2Send({ t: "say", k, a }); }; }
-  const screen = screenControl({ ws, bench, panels, director, deck, files: () => openProjects(), tab: (t) => { if (document.body.dataset.tab !== t) setTab(t); }, handsFree: (on) => app.handsFree(on) });
+  const screen = screenControl({ ws, bench, panels, director, deck, files: () => openProjects(), tab: (t) => { if (document.body.dataset.tab !== t) setTab(t); }, handsFree: (on) => app.handsFree(on), voice: (o) => app.voiceRun(o) });
   loadRules().then(() => { if (ws) ws.hints = hintLines(); if (deck) deck.hints = hintLines(true); });
   // ekran durumu Jarvis'e bildirilir: "bunu parçala", "ekrandaki proje", "paneli kapat" sözlerini anlasın
   let stateT = 0, stateS = "";
@@ -1275,7 +1276,7 @@ export function initUI(app) {
     $$("[data-path]", root).forEach((el) => {
       const path = el.dataset.path.split(".");
       let val = el.type === "checkbox" ? el.checked : el.value;
-      if (el.type === "number") val = val === "" ? 0 : Number(val);
+      if (el.type === "number" || el.type === "range") val = val === "" ? 0 : Number(val);
       let o = out;
       for (let i = 0; i < path.length - 1; i++) o = o[path[i]] = o[path[i]] ?? (/^\d+$/.test(path[i + 1]) ? [] : {});
       o[path[path.length - 1]] = val;
@@ -1409,16 +1410,13 @@ export function initUI(app) {
       ${fld("Açılışta başlat", chk("live.auto_start", lv.auto_start))}
       ${fld("“Hey Jarvis” deyince", sel("live.wake_opens", lv.wake_opens ? "true" : "false", [["false", "Tek komut dinle"], ["true", "Eller serbest: Canlı Mod'u aç"]]), "Eller serbest: ilk sözünüzle Canlı Mod açılır, uyandırma kelimesi gerekmeden konuşmaya devam edersiniz. Sesle: “eller serbest modu aç”.")}
       ${fld("Sessizlikte kapat (dk)", txt("live.idle_minutes", lv.idle_minutes ?? 3, "number"), "“Hey Jarvis” ile açılan Canlı Mod bu kadar sessizlikten sonra kapanır, yine “Hey Jarvis” beklenir (0: kapanmaz).")}
-    </fieldset><fieldset><legend>Ses</legend>
+    </fieldset>${voiceFields(true, s, { fld, txt, chk, sel, esc })}<fieldset><legend>Dinleme ve konuşma</legend>
       ${fld("Ses etkin", chk("voice.enabled", s.voice.enabled))}
       ${fld("Uyandırma", sel("voice.wake_engine", s.voice.wake_engine, ["openwakeword", "none"]))}
       ${fld("Hassasiyet (0-1)", txt("voice.wake_threshold", s.voice.wake_threshold, "number"))}
       ${fld("Konuşma tanıma", sel("voice.stt_engine", s.voice.stt_engine, ["auto", "whisper", "gemini"]))}
       ${fld("Whisper modeli", sel("voice.whisper_model", s.voice.whisper_model, ["base", "small", "medium", "large-v3-turbo"]))}
       ${fld("Dil", sel("voice.language", s.voice.language, ["tr", "en", "auto"]))}
-      ${fld("Seslendirme", sel("voice.tts_engine", s.voice.tts_engine, ["edge", "sapi", "none"]))}
-      ${fld("Ses", txt("voice.tts_voice", s.voice.tts_voice), "ör. tr-TR-AhmetNeural, en-GB-RyanNeural")}
-      ${fld("Hız", txt("voice.tts_rate", s.voice.tts_rate))}
       ${fld("Takip dinlemesi (sn)", txt("voice.follow_up_seconds", s.voice.follow_up_seconds, "number"), "Yanıttan sonra “Hey Jarvis” demeden devam edebileceğiniz süre.")}
       ${fld("Ne zaman konuşsun", sel("voice.speak_mode", s.voice.speak_mode, [["voice_only", "sesli komutta"], ["always", "her zaman"], ["never", "asla"]]))}
     </fieldset><fieldset><legend>PC kontrolü</legend>
@@ -1521,6 +1519,13 @@ export function initUI(app) {
     }));
     $("#settings-save").onclick = () => saveHost(true);
     bindInterview(b, () => saveHost(false));
+    // ses bölümü: anahtar yazıldıysa listelemeden önce kaydedilir; "Seç" hemen geçerli olur
+    const put = (body) => app.api("/api/settings", { method: "PUT", body }).then((r) => { hostSettings = r; });
+    const keep = async (n) => { const i = $(`[data-path="voice.${n}.api_key"]`, b), key = i?.value.trim(); if (key) { await put({ voice: { [n]: { api_key: key } } }); i.value = ""; i.placeholder = hostSettings.voice[n].api_key; } };
+    bindVoice(b, {
+      esc, list: async (n, o) => { await keep(n); return app.voiceList(n, o); }, play: (n, id) => app.voicePreview(n, id),
+      choose: (r) => put({ voice: { tts_engine: r.engine, ...(r.engine === "edge" ? { tts_voice: r.id } : { [r.engine]: { voice_id: r.id, voice_name: r.name } }) }, live: { voice_engine: ["cartesia", "fish"].includes(r.engine) ? "auto" : hostSettings.live.voice_engine } }),
+    });
   }
   async function saveHost(close) {
     const c = collect($("#settings-body"), hostSettings);
@@ -1528,6 +1533,7 @@ export function initUI(app) {
     if (c._primary) c.llm.order = [c._primary, ...c.llm.order.filter((n) => n !== c._primary)];
     delete c._primary;
     c.llm.providers = c.llm.providers.map((p) => { const o = { ...p }; if (!o.api_key) delete o.api_key; delete o.api_key_set; return o; });
+    for (const n of ["cartesia", "fish"]) { if (!c.voice?.[n]?.api_key) delete c.voice?.[n]?.api_key; delete c.voice?.[n]?.api_key_set; }   // boş: kayıtlı anahtar kalsın
     delete c.server.devices;
     try {
       hostSettings = await app.api("/api/settings", { method: "PUT", body: c });
@@ -1579,7 +1585,7 @@ export function initUI(app) {
       ${fld("Kendiliğinden yorum", chk("live.camComment", s.live.camComment !== false), "Kamera açıkken sahnede yeni bir şey olunca (siz sessizken) Jarvis ara sıra kısa bir yorum yapar.")}
       ${fld("Konuşma kapısı", chk("live.speechGate", s.live.speechGate !== false), "Kimse konuşmuyorken ortam sesi gönderilmez; Jarvis gürültüden/TV'den hayali cümleler duymaz.")}
       ${fld("Mikrofon hassasiyeti", sel("live.micSensitivity", s.live.micSensitivity || "normal", [["high", "Yüksek — kısık sesle de duysun"], ["normal", "Normal"], ["low", "Düşük — gürültülü ortam"]]), "Jarvis bazen sizi duymuyorsa Yüksek; TV'den/gürültüden söz uyduruyorsa Düşük. Konuşurken üstte 'DUYUYORUM' yazar.")}
-    </fieldset><fieldset><legend>Ses</legend>
+    </fieldset>${voiceFields(false, s, { fld, txt, chk, sel, esc }, { pc: app.pcConnected() })}<fieldset><legend>Dinleme ve konuşma</legend>
       ${fld("Yanıtları seslendir", chk("voice.speak", s.voice.speak))}
       ${fld("Yanıttan sonra yeniden dinle", chk("voice.follow", s.voice.follow !== false), "Sesle sorduysanız Jarvis yanıtını bitirince mikrofon kendiliğinden açılır; düğmeye yeniden basmanız gerekmez.")}
       ${fld("Dil", sel("voice.lang", s.voice.lang, [["tr-TR", "Türkçe"], ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["de-DE", "Deutsch"]]))}
@@ -1651,6 +1657,15 @@ export function initUI(app) {
       sys("Ayarlar kaydedildi");
     };
     bindInterview(b, saveDevice);
+    const form = () => collect(b, app.settings).voice;
+    bindVoice(b, {
+      esc, list: (n, o) => app.voiceList(n, o, form()), play: (n, id) => app.voicePreview(n, id, form()),
+      choose: async (r) => {
+        const v = form(), c = v[r.engine]; Object.assign(c, { voiceId: r.id, voiceName: r.name }); v.engine = r.engine;
+        app.settings.voice = v; app.settings.live.voiceEngine = "auto"; app.saveSettings(app.settings);
+        if (!c.apiKey) { const x = await app.voiceRun({ action: "use", engine: r.engine, voice: r.id }); if (!x.ok) throw new Error(x.text); }   // anahtar PC'de: ses orada seçilir
+      },
+    });
   }
 
   return {

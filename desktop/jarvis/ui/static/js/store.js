@@ -13,8 +13,14 @@ const DEFAULTS = {
   pc: { url: "", token: "", name: "" },
   providers: DEFAULT_PROVIDERS,
   pi: { url: "", token: "" },
-  voice: { speak: true, lang: "tr-TR", autoSend: true, follow: true },
-  live: { model: "gemini-live-1", voice: "Charon", camera: false, cameraFacing: "user", camComment: true, speechGate: true, micSensitivity: "normal", autoStart: false },
+  voice: {
+    speak: true, lang: "tr-TR", autoSend: true, follow: true,
+    engine: "auto",                   // auto | cartesia | fish | pc (PC'de seçili ses) | edge (PC üzerinden Microsoft) | device
+    timbre: "jarvis", rate: 1,        // tını: jarvis | oda | kapalı · rate: cihazın kendi sesinin hızı
+    cartesia: { apiKey: "", voiceId: "", voiceName: "", model: "sonic-3.6", speed: 1, volume: 1, emotion: "" },
+    fish: { apiKey: "", voiceId: "", voiceName: "", model: "s3-pro", speed: 1, latency: "balanced" },
+  },
+  live: { model: "gemini-live-1", voice: "Charon", voiceEngine: "auto", camera: false, cameraFacing: "user", camComment: true, speechGate: true, micSensitivity: "normal", autoStart: false },
   userName: "",
   address: "efendim",                 // Jarvis'in hitabı
   wit: "orta",                        // mizah dozu: az | orta | çok
