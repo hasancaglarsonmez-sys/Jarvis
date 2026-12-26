@@ -1,0 +1,190 @@
+/* Jarvis OS · film monitörü görünümü. Renkler film karelerinden ölçüldü: siyaha yakın zemin, petrol başlık bantları,
+   ince beyaz/turkuaz çizgiler, pencere kenarlarında beyaz bölmeli şeritler. Çizimler özgündür.
+   En son yüklenir; film teması (telefon dâhil), Jarvis OS masaüstü ve 2. monitör bu renkleri kullanır. */
+
+body.film, body.s2-page {
+  --cy-rgb: 127, 176, 186;
+  --bg0: #0a0f14; --bg1: #0c151c;
+  --cy: #9fd0da; --cy2: #c6dfe4; --cy-dim: rgba(127, 176, 186, .62); --cy-faint: rgba(127, 176, 186, .13);
+  --ice: #f2f8f9; --text: #c9d8dc; --muted: #7f979e;
+  --gold: #f0c277; --ok: #8fd6a4;
+  --panel: rgba(8, 14, 19, .92); --line: rgba(116, 164, 176, .34);
+  --petrol: #1d5264; --petrol2: #123845; --petrol-hi: #3f8292;
+  --chrome: linear-gradient(180deg, #24606f, #174352);
+  --chrome-ink: #e6f3f5;
+  --glow: 0 0 5px rgba(150, 205, 216, .35), 0 0 14px rgba(150, 205, 216, .14);
+  --ws-blue: radial-gradient(ellipse 58% 62% at 43% 40%, rgba(24, 58, 78, .5), transparent 72%), linear-gradient(180deg, #0b1218, #080c10);
+}
+
+/* ================================================================= masaüstü */
+body.film.workshop #ws-desk { background: var(--ws-blue); }
+body.film.workshop #top { background: linear-gradient(180deg, #1b4c5b, #12333f 78%, #0e2831); border-bottom: 1px solid rgba(140, 184, 194, .5); box-shadow: 0 2px 12px rgba(0, 0, 0, .5); }
+#ws-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 8000; }
+#ws-wall { display: flex; align-items: baseline; gap: 1.6vmin; font: 200 15vmin/1 var(--cond, var(--sans)); right: auto; left: 27.8%; bottom: 1%; color: rgba(200, 222, 228, .05); }
+#ws-wall span { font-size: .22em; letter-spacing: .5em; }
+body.film.workshop #ws-wall { color: rgba(200, 222, 228, .05); }
+
+/* pencereler: ince turkuaz çerçeve, içte ikinci çizgi, köşelerde beyaz noktalar, sağda beyaz bölmeli şerit */
+body.film .ws-win, body.film.workshop .ws-win, body.s2-page .ws-win {
+  background: rgba(6, 11, 15, .92); border: 1px solid rgba(116, 164, 176, .42); backdrop-filter: none;
+  box-shadow: inset 0 0 0 2px rgba(6, 11, 15, .9), inset 0 0 0 3px rgba(116, 164, 176, .1), 0 0 0 1px rgba(0, 0, 0, .7), 0 12px 26px rgba(0, 0, 0, .5); }
+body.film .ws-win.focus, body.film.workshop .ws-win.focus, body.s2-page .ws-win.focus {
+  border-color: rgba(206, 226, 231, .82);
+  box-shadow: inset 0 0 0 2px rgba(6, 11, 15, .9), inset 0 0 0 3px rgba(150, 200, 211, .16), 0 0 0 1px rgba(0, 0, 0, .7), 0 0 20px rgba(110, 165, 178, .2), 0 14px 30px rgba(0, 0, 0, .55); }
+body.film.workshop .ws-win.ws-pn, body.film .ws-win.ws-pn { background: rgba(6, 11, 15, .96); }
+body.film .ws-head, body.film.workshop .ws-head, body.s2-page .ws-head {
+  height: 20px; background: linear-gradient(180deg, #19424f, #112f3a); color: #cfe3e7; border-bottom: 1px solid rgba(116, 164, 176, .42);
+  font: 700 10.5px/1 var(--cond); letter-spacing: .15em; text-shadow: none; transition: background .25s, color .25s; }
+body.film .ws-win.focus > .ws-head, body.film.workshop .ws-win.focus > .ws-head, body.s2-page .s2-main > .ws-head { background: linear-gradient(180deg, #4e94a3, #2b6a7a); color: #fff; }
+body.film .ws-code, body.film.workshop .ws-code, body.s2-page .ws-code { color: rgba(214, 232, 236, .62); letter-spacing: .08em; }
+body.film .ws-win.ws-pn .ws-head .ws-code, body.film.workshop .ws-win.ws-pn .ws-head .ws-code { color: #e9f6f8; padding: 2px 5px; margin-left: -6px; background: rgba(4, 9, 12, .5); }
+body.film .ws-tick, body.film.workshop .ws-tick, body.s2-page .ws-tick { color: rgba(214, 232, 236, .72); }
+body.film .ws-b, body.film.workshop .ws-b, body.s2-page .ws-b { color: rgba(226, 240, 243, .78); height: 16px; }
+body.film .ws-b:hover, body.film.workshop .ws-b:hover, body.s2-page .ws-b:hover { border-color: rgba(226, 240, 243, .55); color: #fff; }
+body.film .ws-c, body.film.workshop .ws-c, body.s2-page .ws-c { display: block; width: 3px; height: 3px; border: 0; background: #e8f3f5; }
+body.film.workshop .ws-win.focus > .ws-c, body.s2-page .ws-win.focus > .ws-c { animation: none; width: 5px; height: 5px; background: #fff; }
+.ws-c.tl { top: -2px; left: -2px; } .ws-c.tr { top: -2px; right: -2px; } .ws-c.bl { bottom: -2px; left: -2px; } .ws-c.br { bottom: -2px; right: -2px; }
+/* pencerenin sağındaki dikey beyaz bölmeler: üstteki uzun parça ağır ağır iner */
+.ws-side { display: none; }
+body.film.workshop .ws-win:not(.ws-holo) > .ws-side, body.s2-page .ws-win > .ws-side { display: block; position: absolute; z-index: 3; right: 2px; top: 25px; bottom: 16px; width: 3px; pointer-events: none; opacity: .8;
+  background: linear-gradient(180deg, #e6f1f3 0 26px, transparent 26px 30px, rgba(200, 222, 228, .85) 30px 40px, transparent 40px 44px, rgba(127, 176, 186, .55) 44px 49px, transparent 49px) no-repeat,
+              repeating-linear-gradient(180deg, rgba(127, 176, 186, .2) 0 4px, transparent 4px 7px);
+  background-size: 3px 60px, 3px 100%; animation: wsseg calc(16s + var(--n, 0) * 1.7s) steps(24) calc(var(--n, 0) * -2.3s) infinite alternate; }
+@keyframes wsseg { from { background-position: 0 0, 0 0; } to { background-position: 0 calc(100% - 4px), 0 0; } }
+body.film .ws-win::after, body.film.workshop .ws-win::after { left: 6px; right: 24px; bottom: 4px; height: 2px; background: linear-gradient(90deg, rgba(222, 236, 240, .8) 0 var(--p), rgba(60, 100, 112, .5) var(--p)); }
+.ws-win.focus > .ws-c { animation: none; }
+body.film.workshop .ws-win > .ws-sweep { inset: 21px 0 0 0; }
+
+/* çerçevesiz sahneler */
+body.film .ws-win.ws-holo, body.film.workshop .ws-win.ws-holo, body.film.workshop .ws-win.ws-holo.focus { background: none; border-color: transparent; box-shadow: none; }
+body.film.workshop .ws-win.ws-holo > .ws-head { position: absolute; left: 0; right: 0; top: 0; z-index: 5; background: rgba(14, 40, 49, .86); }
+body.film.workshop .ws-win.ws-holo:hover { outline: 1px dashed rgba(200, 222, 228, .16); }
+.ws-win[data-id="proje"] > .ws-body, .ws-win[data-id="atolye"] > .ws-body { pointer-events: auto; cursor: grab; }
+.ws-win[data-id="proje"] > .ws-body:active, .ws-win[data-id="atolye"] > .ws-body:active { cursor: grabbing; }
+.ws-win:is([data-id="proc"], [data-id="net"], [data-id="graphs"], [data-id="nodes"], [data-id="parca"], [data-id="gorunus"], [data-id="galeri"], [data-id="globe"]) > .ws-body { padding: 0; overflow: hidden; }
+.ws-win:is([data-id="parca"], [data-id="gorunus"], [data-id="galeri"]) canvas { cursor: pointer; }
+
+/* bildik kutular (sistem, sohbet, hızlı komut…) pencerede sade durur */
+body.film.workshop .ws-win .hud-box { background: none; border: 0; box-shadow: none; padding: 0; }
+body.film.workshop .ws-win .hud-box > h3 { margin: 0 0 6px; padding: 3px 6px; min-height: 16px; background: rgba(62, 82, 83, .55); color: #c4d3cf; border-left: 3px solid #dbe9ec; font-size: 9.5px; }
+body.film.workshop .ws-win .hud-box::before, body.film.workshop .ws-win .hud-box::after { display: none; }
+body.film.workshop .hud-box > h3 .mini, body.film.workshop .hud-box > h3 .badge { color: #dbe9ec; border-color: rgba(200, 222, 228, .35); background: rgba(4, 9, 12, .4); }
+.ws-win[data-id="sys"] > .ws-body { flex-direction: row; gap: 12px; padding: 8px 12px 12px 8px; overflow: hidden; }
+.ws-win[data-id="sys"] > .ws-body > * { flex: 1 1 0; min-width: 0; overflow: auto; scrollbar-width: none; }
+.ws-win[data-id="quick"] > .ws-body { padding: 6px 12px 8px 8px; overflow: hidden; }
+body.film.workshop #quick { display: flex; flex-wrap: wrap; gap: 4px; }
+body.film.workshop #quick button { flex: 1 1 auto; min-width: 0; padding: 4px 9px; font-size: 11px; background: #102a35; border: 1px solid rgba(116, 164, 176, .3); border-left: 3px solid #7fb0ba; color: #d7e6e9; }
+body.film.workshop #quick button:hover { background: #1d5264; border-left-color: #fff; color: #fff; }
+
+/* ==================================================== ses penceresi ve dikte bandı */
+body.film.workshop .ws-win[data-id="globe"] #core-wrap { inset: 0; height: auto; background: none; pointer-events: none; display: block; }
+body.film.workshop .ws-win[data-id="globe"] #core-wrap > :is(#core, #sphere, #flank-l) { display: none !important; }
+body.film.workshop .ws-win[data-id="globe"] #core-label { position: absolute; left: 0; right: 0; bottom: calc(min(24%, 92px) + 12px); text-align: center; }
+body.film.workshop #status-text { font: 700 12px var(--cond); letter-spacing: .5em; color: #f2f8f9; }
+body.film.workshop #status-sub { font: 600 10px var(--cond); letter-spacing: .12em; color: #9fc1c9; }
+#ws-wins > #flank-r, body.film.workshop #ws-wins > #flank-r { display: block; position: absolute; left: 27.9%; right: auto; top: auto; bottom: 21.2%; width: 29.8%; max-height: 40%; z-index: 7000; padding: 0; margin: 0; pointer-events: none; background: none; border: 0; box-shadow: none; overflow: hidden; }
+body.film.workshop #ws-wins > #flank-r > h3, body.film.workshop #ws-wins > #flank-r::before, body.film.workshop #ws-wins > #flank-r::after { display: none; }
+body.film.workshop #ws-wins > #flank-r:not(:has(#dictation.on)) { display: none; }
+#ws-desk[data-desk="3"] #ws-wins > #flank-r, #ws-desk[data-desk="4"] #ws-wins > #flank-r { bottom: 2%; }
+body.film #dictation.on { padding: 9px 12px 10px; background: linear-gradient(180deg, rgba(41, 100, 118, .95), rgba(24, 91, 110, .92)); border-top: 1px solid rgba(178, 233, 240, .5); border-bottom: 1px solid rgba(178, 233, 240, .3); gap: 5px; animation: dlin .3s ease-out; }
+body.film.workshop #dictation { display: block; min-height: 0; } body.film.workshop #dictation .dl + .dl { margin-top: 5px; }
+@keyframes dlin { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
+body.film #dictation .dl, body.film #dictation .dl.cmd, body.film #dictation .dl.step { padding: 0; background: none; border: 0; font: 700 16px/1.62 var(--cond); letter-spacing: .06em; color: #f2f9fb; }
+body.film #dictation .dl > span { background: #0f1f2b; padding: 2px 8px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+body.film #dictation .dl.cmd::before { content: none; }
+body.film #dictation .dl.ai { font-size: 13.5px; color: #d2ebf4; } body.film #dictation .dl.ai > span { background: rgba(10, 24, 33, .82); }
+body.film #dictation .dl.step { font: 600 10.5px/1.6 ui-monospace, Consolas, monospace; letter-spacing: .02em; color: #cfe6ec; } body.film #dictation .dl.step > span { background: none; padding: 0 2px; }
+body.film #dictation .dl.old { opacity: .5; font-size: 12px; }
+body.film #dictation .dl.live > span::after { content: "▮"; margin-left: 4px; animation: wsblink 1s steps(1) infinite; }
+body.film.workshop #dictation:empty::before { content: none; }
+
+/* ======================================================= terminal, kod, dizin */
+body.film.workshop .ws-term, body.film.workshop .wsk, .s2-code .wsk { background: #050c10; }
+.ws-win:is([data-id="term"], [data-id="code"], [data-id="dizin"]) > .ws-body { background: #050c10; padding: 0; overflow: hidden; }
+body.film.workshop .ws-hex { color: rgba(133, 148, 150, .38); border-right-color: rgba(116, 164, 176, .16); }
+body.film.workshop .ws-term .ws-log { color: #859496; padding-right: 12px; }
+.ws-log .ps { color: #b9d6dc; } .ws-log .cm { color: #fff; } .ws-log .ar { color: #d9e7ea; } .ws-log .out { color: #93a5a8; }
+.ws-cli { background: #08141a; border-top-color: rgba(116, 164, 176, .3); padding-right: 12px; } .ws-cli label { color: #b9d6dc; }
+.ws-cli input { caret-color: #fff; } .ws-cli:focus-within { box-shadow: inset 0 1px 0 rgba(200, 222, 228, .6); }
+.wsk-tab { background: #0d2029; border-bottom-color: rgba(116, 164, 176, .3); padding-right: 12px; } .wsk-st.on { color: #fff; }
+.wsk-pre { color: #b4c5c9; } .wsk-pre .sep { color: #8ec3ce; } .wsk-pre i.s, .pn-code .s { color: #d9c08a; } .wsk-pre i.n, .pn-code .n { color: #a9d8b4; } .wsk-pre i.k { color: #9fd0da; }
+.wsd { position: absolute; inset: 0; margin: 0; padding: 6px 14px 12px 10px; overflow: hidden; background: #050c10; color: #859496; font: 10.5px/1.45 var(--mono); white-space: pre; }
+.wsd .d-k { color: #b9d6dc; } .wsd .d-h { color: #dbe9ec; } .wsd .d-d { color: #9fd0da; } .wsd .d-f { color: #a9babd; } .wsd .d-s { color: #6f8a92; }
+
+/* ================================================================= görev çubuğu */
+body.film.workshop #ws-bar { background: linear-gradient(180deg, #102a34, #0a1920); border-top: 1px solid rgba(140, 184, 194, .5); font-family: var(--cond); }
+#ws-bar::before { background: linear-gradient(90deg, transparent, rgba(226, 240, 243, .8) 18%, rgba(226, 240, 243, .12) 60%, transparent); }
+body.film .wsb-start { background: linear-gradient(180deg, #4e94a3, #2b6a7a); color: #fff; font: 700 12px var(--cond); } body.film .wsb-start i { color: #fff; }
+body.film .wsb-start:hover, body.film .wsb-start.on { background: linear-gradient(180deg, #63aab9, #378091); } body.film .wsb-start:hover i, body.film .wsb-start.on i { color: #fff; }
+body.film .wsb-t { font: 600 10px var(--cond); letter-spacing: .1em; border-color: rgba(116, 164, 176, .16); background: rgba(6, 11, 15, .5); }
+body.film .wsb-t.on::after { background: rgba(200, 222, 228, .5); } body.film .wsb-t.cur { background: #1d5264; color: #fff; } body.film .wsb-t.cur::after { background: #fff; box-shadow: none; }
+body.film .wsb-t.pn b { color: #c4e4ea; } body.film .wsb-t.ap b { color: #f0c277; }
+body.film .wsb-vd { font: 700 11px var(--cond); } body.film .wsb-vd.cur { background: #dbe9ec; border-color: #dbe9ec; color: #0c1c23; box-shadow: none; }
+body.film .wsb-b { font: 600 10px var(--cond); } body.film .wsb-st { font: 700 10.5px var(--cond); letter-spacing: .16em; }
+.wsb-b[data-x="s2"].on { color: #fff; border-color: #dbe9ec; background: #1d5264; }
+body.film.workshop .ws-menu, body.film.workshop #ws-notes, body.film.workshop .ws-toast { background: rgb(8, 14, 19); border-color: rgba(140, 184, 194, .5); }
+body.film .wsm-head, body.film .wsn-head { background: linear-gradient(180deg, #24606f, #174352); } body.film .wsm-head b { font-family: var(--cond); }
+body.film .wsm-app, body.film .wsm-win { background: #0c1b22; }
+
+/* ================================================================= paneller */
+body.film .pn-table th, body.film.workshop .pn-table th { background: #1a4452; color: #e6f3f5; border-bottom-color: rgba(140, 184, 194, .5); font-family: var(--cond); font-size: 10px; }
+body.film .pn-head { background: linear-gradient(180deg, #24606f, #174352); color: #e6f3f5; border-bottom-color: rgba(116, 164, 176, .5); }
+body.film .pn-id, body.film.workshop .pn-id { color: #fff; }
+body.film .pn-card { background: rgba(6, 11, 15, .96); border-color: rgba(116, 164, 176, .45); }
+body.film .pn-stat { background: rgba(8, 15, 20, .97); }
+body.film .pn-stats { background: rgba(116, 164, 176, .22); }
+body.film .pn-say { font: 700 15px/1.5 var(--cond); letter-spacing: .06em; text-shadow: none; }
+body.film .pn-sub { background: #122a34; color: #bfd6db; }
+body.film .pn-gauge .fg { filter: none; }
+/* kendiliğinden açılan paneller: daha küçük, sessiz; hata bildirenin başlığı kızarır */
+.ws-win.pn-bad > .ws-head, body.film.workshop .ws-win.pn-bad > .ws-head, body.film .pn-card.bad > .pn-head { background: linear-gradient(180deg, #8d3b34, #5f2621); color: #ffe9e6; }
+body.film.workshop .ws-win.pn-bad { border-color: rgba(214, 120, 108, .75); }
+.ws-win.pn-auto .ws-body { font-size: 95%; }
+.msg.panel-chip, body.film .msg.panel-chip { padding: 0; background: none; border: 0; } body.film .msg.panel-chip::before { display: none; }
+.panel-chip button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 11px; text-align: left; border: 1px solid rgba(var(--cy-rgb), .4); border-left: 3px solid var(--cy); background: rgba(var(--cy-rgb), .08); color: var(--text); font: 600 12px var(--cond, var(--sans)); letter-spacing: .06em; }
+.panel-chip b { color: var(--ice); font-weight: 700; } .panel-chip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .panel-chip i { font-style: normal; font-size: 10px; letter-spacing: .14em; color: var(--muted); }
+
+/* ================================================================= sohbet, üst çubuk, kutular (telefon dâhil) */
+body.film #bg { background: radial-gradient(ellipse 70% 50% at 50% 26%, rgba(24, 58, 78, .55), transparent 72%), linear-gradient(180deg, #0b1218, #070b0f); }
+body.film #top { background: linear-gradient(180deg, #1b4c5b, #12333f 78%, #0e2831); border-bottom: 1px solid rgba(140, 184, 194, .45); }
+body.film .brand .logo { color: #f2f8f9; } body.film .brand .sub { color: #a9c6cd; }
+body.film .chip { background: rgba(4, 9, 12, .38); }
+body.film .icon { border-color: rgba(140, 184, 194, .45); background: rgba(6, 14, 18, .55); color: #dbe9ec; } body.film .icon:hover, body.film .icon.on { background: #2b6a7a; }
+body.film .hud-box { background: rgba(7, 12, 17, .92); border-color: rgba(116, 164, 176, .38); }
+body.film .hud-box::before { border-color: #dbe9ec; background: radial-gradient(circle, #dbe9ec 0 1.6px, transparent 2.2px); }
+body.film .hud-box::after { background: linear-gradient(90deg, rgba(222, 236, 240, .8) 0 var(--p), rgba(60, 100, 112, .5) var(--p)); }
+body.film .hud-box > h3 .mini, body.film .hud-box > h3 .badge { color: #dbe9ec; border-color: rgba(200, 222, 228, .4); background: rgba(4, 9, 12, .35); }
+body.film .hud-box > h3::after { background: rgba(200, 222, 228, .18); }
+body.film .btn { border-color: rgba(140, 184, 194, .5); background: rgba(16, 42, 53, .85); } body.film .btn:hover { background: #1d5264; }
+body.film .btn.primary { background: linear-gradient(180deg, #e6f1f3, #bcd2d8); color: #0c1c23; border-color: #e6f1f3; } body.film .btn.primary:hover { background: #fff; }
+body.film .mini { border-color: rgba(140, 184, 194, .5); }
+body.film #quick button { background: #102a35; border-color: rgba(116, 164, 176, .35); }
+body.film .tele .bar { background: #16303a; } body.film .tele .bar i { background: #dbe9ec; }
+body.film .msg.user { background: linear-gradient(90deg, rgba(41, 100, 118, .62), rgba(24, 91, 110, .28)); border-left: 3px solid #dbe9ec; color: #f2f8f9; }
+body.film .msg.assistant { background: rgba(8, 15, 20, .9); border: 1px solid rgba(116, 164, 176, .3); }
+body.film .msg.assistant::before { background: linear-gradient(180deg, #24606f, #174352); color: #e6f3f5; }
+body.film .msg pre { background: #050c10; border-color: rgba(116, 164, 176, .35); }
+body.film #composer .bar { border-color: rgba(140, 184, 194, .5); background: rgba(6, 12, 16, .95); }
+body.film .send { background: linear-gradient(180deg, #4e94a3, #2b6a7a); color: #fff; }
+body.film .act { border-left-color: rgba(116, 164, 176, .5); background: rgba(16, 42, 53, .35); } body.film .act.run { border-left-color: #fff; }
+body.film .drawer .inner { background: #0a1217; border-left-color: rgba(140, 184, 194, .45); } body.film .drawer header .icon { color: #e6f3f5; border-color: rgba(200, 222, 228, .4); background: rgba(4, 9, 12, .3); }
+body.film fieldset { border-color: rgba(116, 164, 176, .35); }
+body.film .gem-key label a { color: #fff; }
+body.film #confirm .hud-box > h2 { color: #1f1505; }
+
+/* ================================================================= 2. monitör */
+body.s2-page { background: #0a0f14; }
+.s2-top { background: linear-gradient(180deg, #1b4c5b, #12333f); border-bottom-color: rgba(140, 184, 194, .5); }
+#s2-link { color: #a9d8b4; } #s2-link.off { color: #f0c277; } #s2-st { border-color: rgba(200, 222, 228, .5); } #s2[data-state="speaking"] #s2-st { color: #fff; }
+#s2 .s2-code { left: .6%; top: 8.4%; width: 22.6%; height: 50.6%; } #s2 .s2-view { left: .6%; top: 60.4%; width: 22.6%; height: 38.6%; }
+#s2 .s2-main { left: 23.8%; top: 8.4%; width: 52.4%; height: 66.6%; } .s2-thumbs { left: 23.8%; top: 76.4%; width: 52.4%; height: 22.6%; }
+#s2 .s2-parts { left: 76.8%; top: 8.4%; width: 22.6%; height: 52%; } #s2 .s2-log { left: 76.8%; top: 61.8%; width: 22.6%; height: 37.2%; }
+#s2 :is(.s2-view, .s2-parts) .ws-body { padding: 0; overflow: hidden; } #s2 .s2-log .ws-body { background: #050c10; }
+.s2-logpre .k { color: #9fd0da; } .s2-logpre .k-tool { color: #fff; } .s2-logpre .k-ok { color: #a9d8b4; }
+.s2-thumbs:empty::before { content: "JARVIS'İN AÇTIĞI PANELLER BURADA SIRALANIR"; }
+.s2-th span { color: #9fd0da; } .s2-th.on { border-color: #fff; box-shadow: none; }
+@media (max-width: 900px) { #s2 :is(.s2-code, .s2-view) { display: none; } #s2 .s2-main, .s2-thumbs { left: 1%; width: 74%; } #s2 :is(.s2-parts, .s2-log) { left: 76.5%; width: 22.5%; } }
+
+@media (prefers-reduced-motion: reduce) {
+  body.film.workshop .ws-win > .ws-side, body.s2-page .ws-win > .ws-side, body.film #dictation.on, body.film #dictation .dl.live > span::after, body.film .hud-box::after, body.film .ws-win::after { animation: none !important; }
+}

@@ -73,3 +73,32 @@ export function collageRects(n, area = [0, 0, 100, 100], seed = 7) {
     return [nx, ny, nw, nh].map((v) => Math.round(v * 10) / 10);
   });
 }
+
+/**
+ * Jarvis OS açılış düzeni: pencere kimliği → [x, y, w, h] (yüzde) ve masaüstü. w, h: çalışma alanı (piksel).
+ * 1 ANA (konuşma, proje sahnesi, kod, ses, bağlantı) · 2 PROJE ATÖLYESİ · 3 PROJELER · 4 VERİ.
+ * Sohbet (vd 0) her masaüstünde aynı yerdedir ve üstüne hiçbir pencere gelmez.
+ */
+export function deskLayout(w = 1920, h = 986) {
+  const r1 = (v) => Math.round(v * 10) / 10, px = (v) => (v / Math.max(320, h)) * 100, wide = w >= 1500, o = {};
+  const put = (id, x, y, ww, hh, vd = 1) => { o[id] = { rect: [x, y, ww, hh].map(r1), vd }; };
+  const top = 0.8, end = 99.4;
+  if (wide) {
+    const L = 26.6, sysH = Math.min(34, Math.max(21, px(232))), qY = top + sysH + 0.8, qH = Math.min(12, px(66)), cY = qY + qH + 0.8;
+    put("sys", 0.4, top, L, sysH); put("quick", 0.4, qY, L, qH); put("comms", 0.4, cY, L, end - cY, 0);
+    put("proje", 27.4, 0, 30.6, 79.6); put("proc", 27.8, 80.4, 29.8, end - 80.4);
+    put("code", 58.2, top, 20.2, 43.4); put("term", 58.2, 45, 20.2, end - 45); put("globe", 78.8, top, 20.9, 57.4); put("net", 78.8, 59, 20.9, end - 59);
+    put("dizin", 0.4, top, L, cY - 1.6, 2); put("atolye", 27.4, 0, 51, 99.6, 2); put("gorunus", 78.8, top, 20.9, 45, 2); put("parca", 78.8, 46.6, 20.9, end - 46.6, 2);
+    put("graphs", 0.4, top, L, cY - 1.6, 3); put("galeri", 27.4, top, 72.3, end - top, 3);
+    put("nodes", 0.4, top, L, cY - 1.6, 4); put("screen", 27.6, top, 44, 60, 4); put("activity", 72, top, 27.7, end - top, 4); put("game", 27.6, 61.6, 44, end - 61.6, 4);
+  } else {
+    const L = 35, sysH = Math.min(32, Math.max(21, px(206))), cY = top + sysH + 0.9;
+    put("sys", 0.4, top, L, sysH); put("comms", 0.4, cY, L, end - cY, 0);
+    put("proje", 35.6, 0, 31, 72); put("proc", 36, 72.8, 30.2, end - 72.8); put("globe", 66.8, top, 32.8, 48.6); put("term", 66.8, 50.2, 32.8, end - 50.2);
+    put("quick", 0.4, top, L, 11, 2); put("dizin", 0.4, 12.6, L, cY - 13.4, 2); put("atolye", 35.6, 0, 42.4, 99.6, 2); put("gorunus", 78.2, top, 21.4, 42, 2); put("parca", 78.2, 43.6, 21.4, end - 43.6, 2);
+    put("graphs", 0.4, top, L, sysH, 3); put("galeri", 35.8, top, 63.8, end - top, 3);
+    put("nodes", 0.4, top, L, sysH, 4); put("net", 35.8, top, 31.6, 50, 4); put("code", 67.8, top, 31.8, 50, 4); put("screen", 35.8, 51.6, 31.6, end - 51.6, 4); put("activity", 67.8, 51.6, 31.8, end - 51.6, 4); put("game", 50, 30, 30, 40, 4);
+  }
+  return o;
+}
+export const DESK_NAMES = ["", "ANA", "PROJE ATÖLYESİ", "PROJELER", "VERİ"];

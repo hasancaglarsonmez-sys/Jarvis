@@ -3,7 +3,7 @@
 /* arkadaki sohbet/karşılama yazısı pencereden sızmasın */
 #chem .m3-box, #phys .m3-box { background: linear-gradient(180deg, rgba(6, 20, 32, .97), rgba(3, 11, 19, .98)); }
 .ch-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
-.ch-labels span { position: absolute; left: 0; top: 0; margin: -7px 0 0 -5px; font: 600 11px var(--mono); color: #eaffff; text-shadow: 0 0 4px #000, 0 0 8px rgba(90, 216, 255, .6); }
+.ch-labels span { position: absolute; left: 0; top: 0; margin: -7px 0 0 -5px; font: 600 11px var(--mono); color: #eaffff; text-shadow: 0 0 4px #000, 0 0 8px rgba(var(--cy-rgb), .6); }
 .ch-labels span.h { font-size: 9px; opacity: .7; }
 .ch-search { display: flex; gap: 4px; }
 .ch-search input { flex: 1; min-width: 0; font: 12px var(--mono); }
@@ -17,7 +17,7 @@
 .ch-row em { font: normal 11px var(--mono); color: var(--gold); }
 .ch-row u { position: absolute; left: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, var(--cy), transparent); text-decoration: none; }
 .ch-eq { font: 600 14px var(--mono); padding: 6px 8px; border-radius: 3px; border: 1px solid var(--line); word-break: break-word; }
-.ch-eq.ok { color: var(--ice); border-color: rgba(90, 216, 255, .45); box-shadow: inset 0 0 10px rgba(90, 216, 255, .12); }
+.ch-eq.ok { color: var(--ice); border-color: rgba(var(--cy-rgb), .45); box-shadow: inset 0 0 10px rgba(var(--cy-rgb), .12); }
 .ch-eq.err { color: var(--gold); border-style: dashed; font-weight: 400; font-size: 12px; }
 .ch-eq-out .muted { font-size: 10.5px; margin-top: 3px; }
 /* fizik */
@@ -27,7 +27,7 @@
 .ph-ctl output { font: 11px var(--mono); color: var(--gold); text-align: right; }
 .ph-ctl input[type=range] { grid-column: 1 / span 2; width: 100%; accent-color: var(--cy); margin: 0 0 4px; }
 .ph-res { font: 11.5px/1.6 var(--mono); color: var(--ice); }
-.ph-res div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dotted rgba(90, 216, 255, .15); }
+.ph-res div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dotted rgba(var(--cy-rgb), .15); }
 .ph-res div span { color: var(--muted); }
 .ph-res div b { font-weight: 600; color: var(--ice); }
 .ph-res div.chk b { color: #8dffb0; }

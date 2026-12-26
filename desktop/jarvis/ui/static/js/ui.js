@@ -13,7 +13,11 @@ import { Workshop } from "./workshop.js";
 import { PanelHost } from "./panels.js";
 import { presetSpec } from "./panel-spec.js";
 import { qrSvg, pairLink, parsePairLink, scanQR } from "./phone.js";
-import { spectralSphere, blueprint, dictation, filmTheme, setFilmTheme } from "./film.js";
+import { spectralSphere, dictation, filmTheme, setFilmTheme } from "./film.js";
+import { Bench, BENCH_TOOLS } from "./os-bench.js";
+import { Director, toolLabel, autoMode, setAutoMode } from "./os-director.js";
+import { screenControl } from "./os-control.js";
+import { loadRules } from "./os-voice.js";
 import { perfMode, setPerfMode } from "./perf.js";
 import { openSimulator } from "./sim/panel.js";
 import { simulate, formatSummary, pickSimFile } from "./sim/index.js";
@@ -111,14 +115,11 @@ export function initUI(app) {
   setFilmTheme(filmTheme());
   const reactor = buildCore($("#core"));
   const sphere = spectralSphere($("#sphere"), { compact: matchMedia("(max-width: 760px)").matches });
-  const bp = blueprint($("#bp"));
   const band = dictation($("#dictation"), { onType: () => play("type") });
   const core = {
     setLevel(v) { reactor.setLevel(v); sphere.setLevel(v); },
-    setMode(m) { reactor.setMode(m); sphere.setMode(m); bp.setMode(m); },
+    setMode(m) { reactor.setMode(m); sphere.setMode(m); },
   };
-  /** Şema penceresinde bir proje göster (ör. simülasyondaki pinler); null → varsayılan çizim. */
-  function showBlueprint(spec) { bp.show(spec); $("#bp-title").textContent = spec?.title ? String(spec.title).toUpperCase().slice(0, 22) : "JRV-07"; }
   const S = { status: "idle", voice: "idle", live: null, conn: "connecting", current: null, step: -1, attachments: [],
     confirm: null, livePartial: { user: null, assistant: null }, screenOn: false, plan: null, lastFrame: 0 };
   // arayüz sesleri: mikrofon açıkken (Canlı Mod / dinleme) sus, Jarvis konuşurken yalnızca kısa ve kısık
@@ -253,22 +254,22 @@ export function initUI(app) {
   // ----------------------------------------------------------- aktivite
   function actStart(ev) {
     const a0 = Object.values(ev.args || {}).find((v) => typeof v === "string") || "";
-    band.line(`› ${ev.name}${a0 ? ": " + a0.slice(0, 48) : ""}`);
+    band.line(`› ${toolLabel(ev.name)}${a0 && a0.length < 200 ? ": " + a0.slice(0, 48) : ""}`);
     const el = document.createElement("div");
     el.className = "act run";
     el.id = "act-" + ev.id;
-    const args = Object.entries(ev.args || {}).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n");
+    const args = Object.entries(ev.args || {}).map(([k, v]) => { const x = typeof v === "string" ? v : JSON.stringify(v); return `${k}: ${x.length > 300 ? x.slice(0, 300) + "…" : x}`; }).join("\n");
     el.innerHTML = `<div class="name">${esc(ev.name)}<span class="t"></span></div><div class="args">${esc(args)}</div>`;
     activity.prepend(el);
     while (activity.children.length > 80) activity.lastChild.remove();
-    sub("› " + ev.name.replace(/_/g, " "));
+    sub("› " + toolLabel(ev.name).toLocaleLowerCase("tr"));
   }
   function actEnd(ev) {
     const el = document.getElementById("act-" + ev.id);
     if (!el) return;
     el.className = "act " + (ev.ok ? "ok" : "fail");
     el.querySelector(".name").innerHTML = `${ev.ok ? "✓" : "✗"} ${esc(ev.name)}<span class="t">${ev.elapsed ?? ""}s</span>`;
-    el.title = ev.result || "";
+    el.title = String(ev.result || "").slice(0, 600);
     if (!ev.ok) blip(220, .09, .035, "square");
   }
 
@@ -285,19 +286,20 @@ export function initUI(app) {
     if (p.steps.every((s) => ["done", "skipped", "failed"].includes(s.status))) setTimeout(() => { if (S.plan === p) box.classList.add("hidden"); }, 12000);
   }
 
-  // İsteği kim yaptıysa onun cihazı çeker: telefondan yazıldıysa telefon, PC'den/sesle ise PC penceresi
-  /** os_control: Jarvis kendi masaüstünü yönetir (uygulama aç, pencere düzenle, masaüstü değiştir, bildirim). */
-  function osControl(ev) {
-    if (!ws) return;
-    try {
-      const r = ws.control(ev);
-      ws.log("sys", "OS · " + (ev.action || "") + " · " + r);
-    } catch (e) {
-      if (!ws.on && ev.action === "notify") sys("✦ " + [ev.title, ev.text].filter(Boolean).join(": "));
-      else sys("◇ Jarvis OS: " + e.message);
-    }
+  /** os_control: Jarvis ekranı yönetir (proje sahnesi, paneller, pencereler, masaüstleri). Sonucu isteyene geri bildirir. */
+  async function osControl(ev) {
+    let text = "", ok = true;
+    try { text = await screen.run(ev); } catch (e) { ok = false; text = e.message || String(e); }
+    ws?.log(ok ? "sys" : "err", "OS · " + (ev.action || "") + " · " + text);
+    if (!ok && ev.action === "notify" && !ws?.on) { ok = true; text = "bildirim sohbete yazıldı"; sys("✦ " + [ev.title, ev.text].filter(Boolean).join(": ")); }
+    else if (!ok && !ev.id) sys("◇ " + text);
+    if (ev.id) app.mediaResult(ev.id, { text, ok });
+    ev.done?.(text, ok);
+    screenChanged();
   }
+  // İsteği kim yaptıysa onun cihazı çeker: telefondan yazıldıysa telefon, PC'den/sesle ise PC penceresi
   function mediaMine(ev) {
+    if (ev.here) return true;   // bu cihazın kendi Jarvis'i istedi
     return ev.prefer === "remote" ? app.isRemote() && app.sentRecently() : !app.isRemote();
   }
 
@@ -327,8 +329,41 @@ export function initUI(app) {
 
   // ----------------------------------------------------- ATÖLYE (tam ekran)
   const ws = typeof document !== "undefined" ? new Workshop({ onExit: () => $("#btn-ws")?.classList.remove("on") }) : null;
-  // Jarvis'in kendi açtığı paneller: Jarvis OS'ta pencere, değilse sohbette kart
-  const panels = new PanelHost({ workshop: ws, addCard: (el) => { $("#welcome").classList.add("hidden"); messages.appendChild(el); while (messages.children.length > 200) messages.firstChild.remove(); scroll(); } });
+  const addCard = (el) => { $("#welcome").classList.add("hidden"); messages.appendChild(el); while (messages.children.length > 200) messages.firstChild.remove(); scroll(); };
+  // PROJE TEZGÂHI: yapılan projelerin canlı teknik çizimi (Jarvis OS'un ve telefonun sahnesi aynı tezgâhı çizer)
+  const bench = new Bench({
+    projects: () => app.projects(), read: (p, f) => app.readProjectFile(p, f), sound: (n) => { if (ws?.on) play(n); },
+    onChange: (b, why) => { if (why === "project") ws?.s2Project(); deck?.changed(why); screenChanged(); },
+  });
+  bench.onCmd = (a, arg) => ws?.s2Send({ t: "view", a, arg });
+  const deck = null;
+  // Jarvis'in kendi açtığı paneller: Jarvis OS'ta pencere, telefonda sahne, klasik temada sohbet kartı
+  const panels = new PanelHost({ workshop: ws, addCard, deck });
+  const working = () => S.status === "thinking" || S.status === "acting" || S.tools > 0 || ["thinking", "acting"].includes(S.live?.active ? S.live.state : "");
+  // OTOMATİK PANEL YÖNETMENİ: göreve göre (ve boştayken) panelleri Jarvis kendisi açar, iş bitince toplar
+  const director = new Director({
+    show: (p, { from }) => panels.show(p, { auto: true, from: ws?.on ? ws.sourceOf(from) : "" }),
+    close: (id) => panels.close(id),
+    max: () => (ws?.on ? (innerWidth >= 1500 ? 4 : 2) : 2),
+    ctx: () => ({
+      phone: !ws?.on, busy: working(), bench, tele: ws?.tele, procs: ws?.procs,
+      idleOk: !document.hidden && !input.value && !S.confirm && (ws?.on ? ws.vd === 1 && !ws.desk?.querySelector(".ws-app:not(.hidden)") : !!deck?.idleOk()),
+    }),
+  });
+  panels.onClosed = (id) => director.closed(id);
+  const screen = screenControl({ ws, bench, panels, director, gallery: () => (deck?.on() ? deck.gallery() : openProjects()), scene: (n) => (deck?.on() ? deck.scene(n) : openProjects()) });
+  loadRules().then(() => deck?.changed("rules"));
+  // ekran durumu Jarvis'e bildirilir: "bunu parçala", "ekrandaki proje", "paneli kapat" sözlerini anlasın
+  let stateT = 0, stateS = "";
+  function screenChanged() { clearTimeout(stateT); stateT = setTimeout(() => { const st = screen.state(), sig = JSON.stringify(st); if (sig === stateS) return; stateS = sig; app.screenState?.(st); }, 350); }
+  /** Görev olayları: proje araçları sahnede kurulur, yönetmen panelleri açar. */
+  function stageEvents(ev) {
+    if (app.isRemote() && !app.sentRecently()) return;   // telefonda yalnız telefondan verilen görevler sahneye gelir
+    if (ev.type === "tool_start") { S.tools = (S.tools || 0) + 1; if (BENCH_TOOLS[ev.name]) bench.startWork(ev.name, ev.args || {}); }
+    else if (ev.type === "tool_end") { S.tools = Math.max(0, (S.tools || 0) - 1); if (bench.work?.tool === ev.name) bench.endWork(ev.ok !== false); }
+    else if (ev.type === "user_message" || (ev.type === "assistant_message" && ev.final)) S.tools = 0;
+    director.handle(ev);
+  }
   if (ws) {
     const wsBtn = $("#btn-ws");
     const toggleWs = () => { if (!ws.on && !Workshop.fits()) return sys("Atölye için daha geniş bir ekran gerekir (PC ya da iPad yatay)."); ws.toggle(); wsBtn?.classList.toggle("on", ws.on); };
@@ -350,12 +385,14 @@ export function initUI(app) {
       { id: "phys", title: "FİZİK", icon: "⚛", open: () => openScience({ type: "phys_show" }) },
       { id: "sim", title: "SİMÜLATÖR", icon: "⌁", open: () => simOpen({ name: "Örnek · LED", kind: "arduino", board: "uno", code: "void setup() {\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(13, HIGH);\n  delay(500);\n  digitalWrite(13, LOW);\n  delay(500);\n}\n" }) },
       { id: "web", title: "WEB AJANI", icon: "⊕", open: () => web.open() },
-      { id: "projects", title: "PROJELER", icon: "⌬", open: () => openProjects() },
+      { id: "projects", title: "PROJELER", icon: "⌬", open: () => { if (ws.on) { ws.setDesk(3); ws.show("galeri", true); } else openProjects(); } },
+      { id: "files", title: "PROJE DOSYALARI", icon: "≣", open: () => openProjects() },
       { id: "screen", title: "EKRAN", icon: "▣", open: () => ws.show("screen", true) },
       { id: "pair", title: "EŞLEŞTİR", icon: "⇄", open: () => openPair() },
       { id: "settings", title: "AYARLAR", icon: "⚙", open: () => openSettings() },
     ]);
-    ws.onCommand = (text) => app.send(text);
+    ws.bench = bench; ws.extra = screen.control;
+    ws.onCommand = (text) => submit(text);
     ws.audioTap = () => app.liveSpectrum?.() || null;
     ws.onDemo = () => panels.demo();
     // PC penceresinde (pywebview) ⛶ gerçek tam ekran yapar, 2. monitörde ikinci pencere açar; tarayıcıda sayfa
@@ -363,12 +400,15 @@ export function initUI(app) {
     const winCmd = (action) => !!window.pywebview && app.mode === "host" && (app.api("/api/app/window", { method: "POST", body: { action } }).catch(() => {}), true);
     ws.nativeFull = () => winCmd("fullscreen");
     ws.nativeScreen2 = () => winCmd("screen2");
-    ws.onPanelClose = (id) => panels.close(id);
+    ws.onPanelClose = (id) => { panels.close(id); director.closed(id); };
+    ws.onPanelTouch = (id) => director.keep(id.replace(/^pn-/, ""));
+    ws.onPanelsClosed = () => director.clear();
     // F11: tam ekran (PC uygulamasında pencere, tarayıcıda sayfa) — Jarvis OS açık olsun olmasın
     addEventListener("keydown", (e) => { if (e.key === "F11" && !e.repeat) { e.preventDefault(); ws.fullscreen(); } });
-    ws.on_("enter", () => panels.mount()).on_("exit", () => panels.unmount());
+    ws.on_("enter", () => { deck?.sync(); panels.mount(); if (!bench.prj) bench.refresh("", { quiet: true }); }).on_("exit", () => { panels.unmount(); setTimeout(() => deck?.sync(), 0); });
     if (Workshop.wanted() && Workshop.fits()) setTimeout(() => { ws.enter(); wsBtn?.classList.add("on"); }, 60);
   }
+  director.start();
 
   // ---------------------------------------------------------- oyun modu
   function renderGame(g) {
@@ -383,6 +423,7 @@ export function initUI(app) {
       : g.end_reason ? `Son oyun: ${g.end_reason}` : g.supported === false ? "Oyun modu Windows PC'de çalışır (PC'ye bağlanın)." : "Jarvis oyunu sizin yerinize oynar: oyunu açın, hedefi yazın.";
     $("#game-meta").textContent = g.active ? `#${g.step} · ${g.latency_ms} ms${g.held?.length ? " · ⬇" + g.held.join("+") : ""}` : "";
     document.body.classList.toggle("gaming", !!g.active && !g.paused);
+    ws?.guest("game", !!g.active, [24, 34]);
   }
   function gameStep(ev) {
     const t = $("#game-thought");
@@ -435,6 +476,7 @@ export function initUI(app) {
     const b = $("#brain");
     b.textContent = last ? `${last} · ${lastModel || ""}` : on.length ? on.map((p) => p.name).join(" › ") : "YAPAY ZEKÂ YOK";
     b.className = "chip " + (on.length ? "" : "warn");
+    const cur = on.find((p) => p.name === last) || on[0]; setLink({ brain: cur ? BRAINS[cur.name] || cur.name : "", model: (last === cur?.name && lastModel) || cur?.model || cur?.models?.fast || "" });
     return on.length;
   }
 
@@ -449,6 +491,7 @@ export function initUI(app) {
     S.conn = state;
     const c = $("#conn");
     c.textContent = label || { online: "ÇEVRİMİÇİ", offline: "ÇEVRİMDIŞI", connecting: "BAĞLANIYOR" }[state] || state;
+    { const [w, h] = c.textContent.split(" · "); setLink({ where: app.mode === "host" ? "BU PC" : w, host: h || location.host }); }
     c.className = "chip click " + (state === "online" ? "ok" : state === "offline" ? "bad" : "warn");
     refreshCore();
     if (S.connShown !== state && (state === "online" || state === "offline")) {
@@ -458,10 +501,19 @@ export function initUI(app) {
   }
   $("#conn").onclick = () => openPair();
 
+  const setLink = (o) => { if (ws) Object.assign(ws.link, o); };
+  const BRAINS = { gemini: "Gemini", claude: "Claude", openai: "ChatGPT", chatgpt: "ChatGPT", abacus: "Abacus", freellm: "FreeLLMAPI", freellmapi: "FreeLLMAPI", "gemini-live": "Gemini Canlı" };
+  /** Yanıtın ekrana altyazı gibi yazılacak ilk cümlesi. */
+  function spokenLine(t) {
+    const x = String(t || "").replace(/```[\s\S]*?```/g, " ").replace(/^\s*\|.*$/gm, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+    const m = /^(.{24,170}?[.!?…])(?=\s|$)/.exec(x); return m ? m[1] : x.slice(0, 170);
+  }
+
   // ---------------------------------------------------------- olaylar
   function handle(ev) {
     ext?.broadcast(ev);
     ws?.handle(ev);
+    stageEvents(ev);
     switch (ev.type) {
       case "extensions_changed": ext?.reload(); break;
       case "upgrade_test_request":
@@ -499,6 +551,8 @@ export function initUI(app) {
       case "hello":
         setTimeout(() => ext?.reload(), 300);
         if (ev.version && $("#ver")) $("#ver").textContent = "v" + ev.version;
+        setLink({ version: ev.version || ($("#ver")?.textContent || "").replace(/^v/, "") });
+        if (ws?.on || deck?.on()) bench.refresh("", { quiet: !!bench.prj });
         {
           // Yeniden bağlanma/arka uç değişimi ekranı SİLMEZ: yalnızca eksik kalan son mesajlar eklenir
           // (kartlar, görseller, harita listeleri yerinde kalır). Ekran boşsa ya da bambaşka bir
@@ -524,8 +578,8 @@ export function initUI(app) {
       case "providers": renderProviders(ev.providers); break;
       case "user_message":
         S.current = null; S.step = -1;
-        if (ev.source === "live" || ev.session === "live") liveFinal("user", ev);
-        else addMsg("user", ev.text + (ev.queued ? "\n\n_(sırada — görev sürerken eklendi)_" : ""), { source: ev.source });
+        if (ev.source === "live" || ev.session === "live") { liveFinal("user", ev); band.final("user", ev.text); break; }
+        addMsg("user", ev.text + (ev.queued ? "\n\n_(sırada — görev sürerken eklendi)_" : ""), { source: ev.source });
         if (ev.text) { const f = splitFiles(ev.text); band.say([f.text, ...f.files.map((x) => "📎 " + x.name)].filter(Boolean).join("  ")); }
         break;
       case "text_delta": {
@@ -552,6 +606,8 @@ export function initUI(app) {
         if (meta.textContent) el.appendChild(meta);
         S.current = null; S.step = -1;
         if (ev.provider && ev.provider !== "gemini-live") { const b = $("#brain"); b.textContent = `${ev.provider} · ${ev.model || ""}`; }
+        if (ev.provider) setLink({ brain: BRAINS[ev.provider] || ev.provider, model: ev.model || "", ...(ev.elapsed != null && !ev.fast ? { ms: ev.elapsed * 1000 } : {}) });
+        if (ev.session !== "webagent") band.final("assistant", spokenLine(ev.text));
         app.onFinal?.(ev);
         break;
       }
@@ -640,7 +696,7 @@ export function initUI(app) {
         break;
       case "model3d_progress":  // tasarım motoru tarifi yazarken: kaç parça yazıldı
         if (ev.prefer && (ev.prefer === "remote") !== app.isRemote()) break;
-        sub(`› 3D tasarım · ${ev.parts | 0} parça`);
+        sub(`› 3D tasarım · ${ev.parts | 0} parça`); bench.progress(1 - Math.exp(-(ev.parts | 0) / 9));
         break;
       case "model3d_show":
         if (ev.prefer && (ev.prefer === "remote") !== app.isRemote()) break;  // isteyen cihazda aç
@@ -648,8 +704,11 @@ export function initUI(app) {
         if (ev.show !== false) open3d(ev);
         panels.model(ev.spec, { name: ev.name });
         break;
-      case "files_changed": if (!$("#projects").classList.contains("hidden")) openProjects(); break;
-      case "panel_show": if (mediaMine(ev)) { panels.show(ev.panel || ev); if (!ws?.on) play("build"); } break;
+      case "files_changed":
+        if (!$("#projects").classList.contains("hidden")) openProjects();
+        clearTimeout(S.filesT); S.filesT = setTimeout(() => { if (!bench.work) bench.refresh("", { quiet: true }); }, 900);
+        break;
+      case "panel_show": if (mediaMine(ev)) { panels.show(ev.panel || ev, { from: ws?.on ? "net" : "" }); if (!ws?.on) play("build"); } break;
       case "os_control": if (mediaMine(ev)) osControl(ev); break;
       case "panel_close": panels.close(ev.id || "all"); break;
       case "profile_changed":
@@ -664,13 +723,14 @@ export function initUI(app) {
         if (!was && ev.active) { sweepSound(true); sys("◉ Canlı Mod açıldı — konuşabilirsiniz" + (ev.where === "device" ? "" : "; ekranınızı canlı görüyorum")); }
         if (was && !ev.active) { sweepSound(false); sys("○ Canlı Mod kapandı"); S.livePartial = { user: null, assistant: null }; S.liveHear = false; }
         if (ev.note) sub(ev.note);
+        setLink({ live: !!ev.active });
         refreshCore();
         break;
       }
-      case "live_transcript": livePartial(ev.role === "user" ? "user" : "assistant", ev.text); break;
+      case "live_transcript": { const r = ev.role === "user" ? "user" : "assistant"; livePartial(r, ev.text); band.partial(r, ev.text); break; }
       case "live_drop": {   // yankı/gürültü sanılan söz: ekrandaki yarım balon da kalksın
         const r = ev.role === "assistant" ? "assistant" : "user", el = S.livePartial[r];
-        S.livePartial[r] = null;
+        S.livePartial[r] = null; band.drop(r);
         if (el?.classList.contains("live-partial")) el.remove();
         break;
       }
@@ -695,6 +755,14 @@ export function initUI(app) {
       case "offline": setConn("offline", ev.label); break;
       case "unauthorized": setConn("offline", "EŞLEŞTİRME GEREKLİ"); break;
     }
+  }
+
+  /** Söz bir ekran komutuysa ("parçalarına ayır", "paneli kapat") yapay zekâya gitmeden uygulanır → söylenecek yanıt; değilse "". */
+  async function screenCommand(text, via = "ui") {
+    const r = await screen.say(text); if (!r) return "";
+    handle({ type: "user_message", text, source: via === "voice" ? "voice" : "ui", screen: true });
+    handle({ type: "assistant_message", text: r.text, final: true, fast: true, session: "screen" });
+    return r.text;
   }
 
   // ------------------------------------------------------------ yazma
@@ -797,7 +865,7 @@ export function initUI(app) {
   function toggleScreen(on = !S.screenOn) {
     if (on && !app.canScreen()) { sys("Ekran için PC bağlantısı gerekli"); return; }
     S.screenOn = on;
-    app.screen(on);
+    app.screen(on); ws?.guest("screen", on);
     $("#btn-screen").textContent = on ? "KAPAT" : "AÇ";
     if (!on) { img.removeAttribute("src"); $("#screen-hint").classList.remove("hidden"); $("#screen-hint").innerHTML = "PC ekranı burada canlı görünür.<br>Dokun = tıkla · basılı tut = sağ tık · iki parmak = kaydır"; }
     else $("#screen-hint").textContent = "Görüntü bekleniyor…";
@@ -1105,10 +1173,11 @@ export function initUI(app) {
   function simOpen(ev) {
     $("#projects").classList.add("hidden");
     setTab("chat");
+    bench.startWork("simulate_project", { project: ev.name || "" });
     openSimulator({
       name: ev.name, kind: ev.kind, code: ev.code, board: ev.board, diagram: ev.diagram, file: ev.file,
-      onPins: (pins) => showBlueprint({ title: ev.name || "SİMÜLASYON", board: ev.board, pins }),
-      onClose: () => showBlueprint(null),
+      onPins: (pins) => bench.livePins(pins),
+      onClose: () => { bench.livePins(null); if (bench.work?.tool === "simulate_project") bench.endWork(true); },
     });
   }
   async function simProject(p) {
@@ -1543,7 +1612,7 @@ export function initUI(app) {
   }
 
   return {
-    handle, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen, showBlueprint, simOpen,
+    handle, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen, simOpen, screenCommand,
     setStepBtn, setSpeakBtn, core, state: S, ext, web,
     setPartial(t) { sub(t ? "“" + t + "”" : ""); },
     setVoice(v) { S.voice = v; refreshCore(); },

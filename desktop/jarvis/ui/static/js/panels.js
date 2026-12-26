@@ -1,6 +1,6 @@
 // Jarvis'in kendi açtığı film tarzı paneller — çizim (DOM/tuval) ve yönetici (PanelHost).
-// Jarvis OS (atölye) açıkken her panel taşınabilir bir penceredir; değilse (telefon, klasik görünüm) sohbette
-// film tarzı bir karttır ve ⤢ ile tam ekran açılır. Tarifler panel-spec.js'te doğrulanır. Tamamen özgün tasarım.
+// Jarvis OS (atölye) açıkken her panel taşınabilir bir penceredir; telefonda sahnede açılır ve sohbette tek satırla anılır;
+// klasik temada sohbet kartıdır. ⤢ ile tam ekran açılır. Tarifler panel-spec.js'te doğrulanır. Tamamen özgün tasarım.
 
 import { animate, canvasFitter } from "./perf.js";
 import { KINDS, MAX_PANELS, normalizePanel, layoutGraph, wireModel, presetSpec, panelSize, shapeFor } from "./panel-spec.js";
@@ -505,30 +505,41 @@ export function renderPanel(root, p, { compact = false } = {}) {
 const STORE = "jarvis.panels.v1";
 
 /**
- * Panelleri yönetir: Jarvis OS açıksa pencere, değilse sohbet kartı. Aynı id ile gelen panel günceller.
- * workshop: Workshop örneği (panelWindow / removeWindow / on). addCard(el): kartı sohbete ekler.
+ * Panelleri yönetir. Jarvis OS açıksa her panel bir penceredir; telefonda (ve film temalı klasik görünümde) sahnedeki
+ * sayfa + sohbette küçük bir satırdır; klasik temada sohbet kartıdır. Aynı id ile gelen panel günceller.
+ * workshop: Workshop · addCard(el): sohbete ekler · deck: telefon sahnesi (os-deck.js)
  */
 export class PanelHost {
-  constructor({ workshop = null, addCard = null } = {}) {
+  constructor({ workshop = null, addCard = null, deck = null } = {}) {
     this.ws = workshop;
     this.addCard = addCard;
+    this.deck = deck;
     this.panels = new Map();
-    this.seq = 0;
+    this.seq = 0; this.autoSeq = 0;
     this.lastModel = null;
     try { for (const p of JSON.parse(localStorage.getItem(STORE) || "[]")) if (p?.id) this.panels.set(p.id, { p, restored: true }); } catch { /* */ }
     this.seq = this.panels.size;
     this.codeSeq = Math.max(0, ...[...this.panels.values()].map((e) => parseInt(String(e.p.code || "").slice(2), 10) || 0));
   }
 
+  /** Jarvis'in kendiliğinden açtığı paneller geçicidir: saklanmaz. */
   save() {
-    const keep = [...this.panels.values()].filter((e) => !e.closed).slice(-MAX_PANELS).map((e) => {
+    const keep = [...this.panels.values()].filter((e) => !e.closed && !e.p.auto).slice(-MAX_PANELS).map((e) => {
       const { spec, ...rest } = e.p;   // 3D tarif büyük olabilir: yalnız küçükse sakla
       return spec && JSON.stringify(spec).length < 60000 ? e.p : rest;
     });
     try { localStorage.setItem(STORE, JSON.stringify(keep)); } catch { /* kota */ }
   }
 
-  show(raw) {
+  /** Şu an ekranda duran paneller (en yeni en sonda) ve sonuncusu. */
+  open() { return [...this.panels.values()].filter((e) => !e.closed && !e.restored); }
+  last() { return this.open().at(-1) || null; }
+
+  /**
+   * Paneli gösterir. o.auto: Jarvis görev sürerken ya da boşta kendisi açtı (sohbete yazılmaz, odağı çalmaz)
+   * o.from: kablonun çıktığı pencere
+   */
+  show(raw, { auto = false, from = "" } = {}) {
     const p = normalizePanel(raw);
     if (p.kind === "blueprint" && p.shape === "model" && !p.spec) {
       if (this.lastModel) p.spec = this.lastModel;
@@ -536,50 +547,70 @@ export class PanelHost {
     }
     if (!p.id) p.id = "p" + (++this.seq) + "-" + Date.now().toString(36).slice(-3);
     const prev = this.panels.get(p.id);
-    p.code = prev?.p.code || "P-" + pad2(++this.codeSeq);
+    p.code = prev?.p.code || (auto ? "J-" + pad2((this.autoSeq = (this.autoSeq % 99) + 1)) : "P-" + pad2(++this.codeSeq));
+    if (raw?.bad) p.bad = true;
+    // 2. monitör açıkken bilgi panelleri oraya, işin kendisi ana ekrana
+    if (auto) { p.auto = true; if (!p.screen) p.screen = raw.work ? 1 : 2; }
     const e = prev || {};
-    e.p = p; e.closed = false; e.restored = false;
+    e.p = p; e.closed = false; e.restored = false; e.from = from;
     this.panels.delete(p.id); this.panels.set(p.id, e);   // en sona (en yeni)
-    // 2. monitör açıksa medya (ya da screen=2 istenen) paneller orada açılır
     if (this.ws?.toScreen2?.(p)) { e.s2 = true; if (e.win) { this.ws.removeWindow("pn-" + p.id); e.win = false; } this.save(); return p; }
     e.s2 = false;
     if (this.ws?.on) this.toWindow(e);
-    else this.toCard(e);
-    // çok panel: en eskiler kapanır
-    const live = [...this.panels.values()].filter((x) => !x.closed);
-    for (const old of live.slice(0, Math.max(0, live.length - MAX_PANELS))) this.close(old.p.id, { soft: true });
+    else if (this.deck?.on()) this.toDeck(e);
+    else if (!auto) this.toCard(e);
+    // çok panel: önce Jarvis'in kendiliğinden açtıkları, sonra en eskiler kapanır
+    const live = this.open().sort((a, b) => !!b.p.auto - !!a.p.auto);
+    for (const old of live.slice(0, Math.max(0, live.length - MAX_PANELS))) if (old !== e) this.close(old.p.id, { soft: true });
     this.save();
     return p;
   }
 
-  /** Jarvis'in kapattığı (ya da kullanıcının ✕'ladığı) panel; "all" hepsini kapatır. soft: kart sohbette kalır. */
+  /** Jarvis'in kapattığı (ya da kullanıcının ✕'ladığı) panel; "all" hepsini kapatır. soft: sohbetteki satır/kart kalır. */
   close(id, { soft = false } = {}) {
-    const ids = !id || id === "all" ? [...this.panels.keys()] : [id];
-    this.ws?.s2Close?.(!id || id === "all" ? "all" : id);
+    const all = !id || id === "all", ids = all ? [...this.panels.keys()] : [id];
+    this.ws?.s2Close?.(all ? "all" : id);
     for (const i of ids) {
       const e = this.panels.get(i);
       if (!e) continue;
       e.winCtrl?.destroy(); e.winCtrl = null;
       if (e.win) this.ws?.removeWindow("pn-" + i);
       e.win = false;
-      if (!soft) { e.cardCtrl?.destroy(); e.card?.remove(); e.card = null; this.panels.delete(i); }
+      this.deck?.remove(i);
+      if (this.fullOf === i) this.exitFull();
+      if (e.p.auto) this.panels.delete(i);
+      else if (!soft) { e.cardCtrl?.destroy(); e.cardCtrl = null; e.card?.remove(); e.card = null; this.panels.delete(i); }
       else e.closed = true;
     }
     this.save();
+  }
+  /** "Ekranı temizle": ekrandaki bütün paneller kapanır (sohbetteki satırları kalır) → kaç panel. */
+  closeAll() { const l = this.open(); for (const e of l) this.close(e.p.id, { soft: true }); return l.length; }
+
+  frame(p, buttons) {
+    return `<div class="pn-card${p.bad ? " bad" : ""}" data-kind="${p.kind}"><header class="pn-head"><span class="pn-id">${esc(p.code)}</span><span class="pn-title">${esc(upper(p.title))}</span><span class="pn-kind">${KINDS[p.kind]}</span>
+      ${buttons}</header>${p.subtitle ? `<div class="pn-sub">${esc(p.subtitle)}</div>` : ""}<div class="pn-body"></div>${p.note ? `<footer class="pn-foot">${esc(p.note)}</footer>` : ""}</div>`;
+  }
+
+  /** Telefon: panel sahnede açılır; Jarvis'in bilerek açtıkları sohbette tek satırla anılır (dokununca geri gelir). */
+  toDeck(e) {
+    const p = e.p; this.deck.show(e, { auto: !!p.auto }); if (p.auto) return;
+    let el = e.card; if (el?.classList.contains("panel")) { e.cardCtrl?.destroy(); e.cardCtrl = null; el.remove(); el = null; }
+    if (!el?.isConnected) { el = document.createElement("div"); el.className = "msg panel-chip"; e.card = el; this.addCard?.(el); }
+    el.innerHTML = `<button type="button"><b>${esc(p.code)}</b><span>${esc(upper(p.title))}</span><i>${KINDS[p.kind]}</i></button>`;
+    el.firstElementChild.onclick = () => { if (!this.panels.has(p.id)) this.panels.set(p.id, e); e.closed = false; if (this.ws?.on) this.toWindow(e); else if (this.deck.on()) this.deck.show(e, { by: "user" }); else this.fullscreen(e); };
   }
 
   toCard(e) {
     const p = e.p;
     let el = e.card;
-    if (!el || !el.isConnected) {
-      el = document.createElement("div");
+    if (!el || !el.isConnected || !el.classList.contains("panel")) {
+      el?.remove(); el = document.createElement("div");
       el.className = "msg panel";
       e.card = el;
       this.addCard?.(el);
     }
-    el.innerHTML = `<div class="pn-card" data-kind="${p.kind}"><header class="pn-head"><span class="pn-id">${esc(p.code)}</span><span class="pn-title">${esc(upper(p.title))}</span><span class="pn-kind">${KINDS[p.kind]}</span>
-      <button class="pn-b" data-a="full" title="Büyüt" aria-label="Büyüt">⤢</button><button class="pn-b" data-a="x" title="Kapat" aria-label="Kapat">✕</button></header>
-      ${p.subtitle ? `<div class="pn-sub">${esc(p.subtitle)}</div>` : ""}<div class="pn-body"></div>${p.note ? `<footer class="pn-foot">${esc(p.note)}</footer>` : ""}</div>`;
+    el.innerHTML = this.frame(p, `<button class="pn-b" data-a="full" title="Büyüt" aria-label="Büyüt">⤢</button><button class="pn-b" data-a="x" title="Kapat" aria-label="Kapat">✕</button>`);
     e.cardCtrl?.destroy();
     e.cardCtrl = renderPanel(el.querySelector(".pn-body"), p, { compact: true });
     el.querySelector('[data-a="full"]').onclick = () => this.fullscreen(e);
@@ -587,28 +618,25 @@ export class PanelHost {
   }
 
   fullscreen(e) {
-    const p = e.p;
-    document.querySelector(".pn-full")?.remove();
+    const p = e.p; this.exitFull();
     const m = document.createElement("div");
-    m.className = "pn-full";
-    m.innerHTML = `<div class="pn-card" data-kind="${p.kind}"><header class="pn-head"><span class="pn-id">${esc(p.code)}</span><span class="pn-title">${esc(upper(p.title))}</span><span class="pn-kind">${KINDS[p.kind]}</span>
-      <button class="pn-b" data-a="x" title="Kapat" aria-label="Kapat">✕</button></header>${p.subtitle ? `<div class="pn-sub">${esc(p.subtitle)}</div>` : ""}<div class="pn-body"></div>${p.note ? `<footer class="pn-foot">${esc(p.note)}</footer>` : ""}</div>`;
-    document.body.appendChild(m);
-    const ctrl = renderPanel(m.querySelector(".pn-body"), p);
-    const close = () => { ctrl.destroy(); m.remove(); removeEventListener("keydown", key); };
-    const key = (ev) => { if (ev.key === "Escape") close(); };
-    addEventListener("keydown", key);
-    m.querySelector('[data-a="x"]').onclick = close;
-    m.addEventListener("click", (ev) => { if (ev.target === m) close(); });
+    m.className = "pn-full"; m.innerHTML = this.frame(p, `<button class="pn-b" data-a="x" title="Kapat" aria-label="Kapat">✕</button>`);
+    document.body.appendChild(m); this.fullOf = p.id;
+    const ctrl = renderPanel(m.querySelector(".pn-body"), p), key = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); this.exitFull(); } };
+    this.fullOff = () => { ctrl.destroy(); m.remove(); removeEventListener("keydown", key, true); };
+    addEventListener("keydown", key, true);
+    m.querySelector('[data-a="x"]').onclick = () => this.exitFull();
+    m.addEventListener("click", (ev) => { if (ev.target === m) this.exitFull(); });
   }
+  exitFull() { const f = this.fullOff; this.fullOff = null; this.fullOf = ""; f?.(); return !!f; }
 
   toWindow(e) {
-    const p = e.p;
+    const p = e.p, auto = !!p.auto, size = panelSize(p).map((v) => (auto ? v * 0.86 : v));
     const body = this.ws.panelWindow({
-      id: "pn-" + p.id, title: upper(p.title), code: p.code, kind: KINDS[p.kind], size: panelSize(p), position: p.position,
-      subtitle: p.subtitle, note: p.note, onClose: () => { e.winCtrl?.destroy(); e.winCtrl = null; e.win = false; e.closed = true; this.save(); },
+      id: "pn-" + p.id, title: upper(p.title), code: p.code, kind: KINDS[p.kind], size, position: p.position, soft: auto, quiet: false, from: e.from, bad: p.bad,
+      subtitle: p.subtitle, note: p.note, onClose: () => { e.winCtrl?.destroy(); e.winCtrl = null; e.win = false; if (p.auto) this.panels.delete(p.id); else e.closed = true; this.onClosed?.(p.id); this.save(); },
     });
-    if (!body) return this.toCard(e);
+    if (!body) return auto ? null : this.toCard(e);
     e.winCtrl?.destroy();
     e.winCtrl = renderPanel(body, p);
     e.win = true;
@@ -616,33 +644,28 @@ export class PanelHost {
 
   /** Jarvis OS açıldı: açık paneller pencere olur (son MAX_PANELS). */
   mount() {
-    for (const e of [...this.panels.values()].filter((x) => !x.closed && !(x.s2 && this.ws?.s2Live?.())).slice(-MAX_PANELS)) this.toWindow(e);
+    this.deck?.clear?.();
+    for (const e of [...this.panels.values()].filter((x) => !x.closed && !(x.s2 && this.ws?.s2Live?.())).slice(-MAX_PANELS)) { e.restored = false; this.toWindow(e); }
   }
 
-  /** Jarvis OS kapanıyor: pencere çizimleri durur (kartlar sohbette kalır). */
+  /** Jarvis OS kapanıyor: pencere çizimleri durur (satırlar sohbette kalır). */
   unmount() {
-    for (const e of this.panels.values()) { e.winCtrl?.destroy(); e.winCtrl = null; e.win = false; }
+    for (const [id, e] of [...this.panels]) { e.winCtrl?.destroy(); e.winCtrl = null; e.win = false; if (e.p.auto) this.panels.delete(id); }
   }
 
-  /** 3D model gösterildi: "model" şemaları ve Jarvis OS'ta otomatik şema paneli bunu kullanır. */
-  model(spec, { name = "", auto = true } = {}) {
-    if (!spec?.parts?.length) return;
-    this.lastModel = spec;
-    // Jarvis OS hologramı (ve 2. monitör) artık bu projeyi döndürür
-    if (this.ws) { this.ws.holoSpec = spec; this.ws.holoSpecV = (this.ws.holoSpecV || 0) + 1; this.ws.s2Send?.({ t: "holo", spec, v: this.ws.holoSpecV }); }
-    if (auto && this.ws?.on) this.show({ id: "model-sema", kind: "blueprint", shape: "model", title: "ŞEMA · " + (name || spec.name || "MODEL"), note: "Jarvis 3D modelin parçalarını etiketledi", position: "left" });
-  }
+  /** 3D model gösterildi: "model" şemaları bunu çizer (büyük çizimi proje sahnesi yapar). */
+  model(spec) { if (spec?.parts?.length) this.lastModel = spec; }
 
-  /** Örnek paneller (başlat menüsünden): Jarvis'in neler açabildiğini gösterir. */
+  /** Örnek paneller (başlat menüsünden): Jarvis'in neler açabildiğini gösterir. Değerler örnektir ve öyle yazılır. */
   demo() {
     const D = [
-      { id: "demo-mesaj", kind: "text", title: "Jarvis · İleti", text: "Kabuk metal ayarlarını yeniden yapılandırıyorum.\nSoğutma kanalları **%12** genişletildi.\n- Ağırlık hedefi korunuyor\n- Sonraki adım: rüzgâr tüneli simülasyonu" },
+      { id: "demo-mesaj", kind: "text", title: "Jarvis · İleti", text: "Masaüstü robot kolunun gövdesini yeniden ölçülendirdim.\nDuvar kalınlığı **2,4 mm** oldu.\n- Ağırlık hedefi korunuyor\n- Sonraki adım: servo yuvasını denemek" },
       { id: "demo-tablo", kind: "table", title: "Malzeme karşılaştırması", columns: ["Malzeme", "Yoğunluk g/cm³", "Dayanım MPa", "Fiyat ₺/kg"], rows: ["Alüminyum 6061 | 2,70 | 310 | 180", "Titanyum Gr5 | 4,43 | 950 | 1450", "Karbon fiber | 1,60 | 600 | 900", "Paslanmaz 316 | 8,00 | 580 | 260"] },
       { id: "demo-grafik", kind: "chart", title: "Güç tüketimi", chart: "line", unit: "W", labels: ["00", "04", "08", "12", "16", "20", "24"], series: [{ name: "Motor", values: [12, 10, 34, 48, 41, 29, 14] }, { name: "Elektronik", values: [6, 6, 9, 11, 10, 8, 6] }] },
       { id: "demo-akis", kind: "graph", title: "Akıllı ev ağı", edges: ["Sensörler -> ESP32 -> MQTT Sunucu", "MQTT Sunucu -> Jarvis", "Jarvis -> Telefon", "Jarvis -> Röle Kartı: komut", "Kamera -> Jarvis"] },
       { id: "demo-sema", kind: "blueprint", title: "Keşif dronu", shape: "drone", position: "left" },
-      { id: "demo-gosterge", kind: "stats", title: "Sistem durumu", items: [{ label: "İşlemci", value: "37%", max: 100 }, { label: "Bellek", value: "11,2", max: 32, unit: "GB" }, { label: "Sıcaklık", value: "54", max: 95, unit: "°C" }, { label: "Ağ", value: "182", unit: "Mb/sn" }] },
+      { id: "demo-gosterge", kind: "stats", title: "Gösterge", items: [{ label: "İşlemci", value: "37%", max: 100 }, { label: "Bellek", value: "11,2", max: 32, unit: "GB" }, { label: "Sıcaklık", value: "54", max: 95, unit: "°C" }, { label: "Ağ", value: "182", unit: "Mb/sn" }] },
     ];
-    for (const d of D) this.show(d);
+    for (const d of D) this.show({ ...d, note: "Örnek panel: değerler gerçek ölçüm değildir" });
   }
 }

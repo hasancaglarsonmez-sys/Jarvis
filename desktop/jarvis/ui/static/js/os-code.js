@@ -1,8 +1,8 @@
-// Jarvis OS: KOD penceresi (kod harf harf yazılır; Jarvis kod yazınca onun kodu, boştayken özgün sistem kodu)
-// ve terminal komut satırı (jarvis@os:~$ …). Komutlar masaüstünü yönetir; tanınmayan satır Jarvis'e gider.
+// Jarvis OS: KOD penceresi (kod harf harf yazılır; Jarvis kod yazınca onun kodu, boştayken açık projenin gerçek dosyaları),
+// DİZİN terminali (projelerin gerçek dosya listesi) ve terminal komut satırı (jarvis@os:~$ …).
+// Komutlar masaüstünü ve proje sahnesini yönetir; tanınmayan satır Jarvis'e gider.
 
 import { highlight } from "./panels.js";
-import { CODE } from "./os-ambient.js";
 import { play } from "./sfx.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -33,13 +33,14 @@ export function fencedCode(text) {
 }
 
 /**
- * KOD penceresi. body: pencere gövdesi. Dönen nesne: push(text, lang, title) ve tick(zaman) (döngüden çağrılır).
+ * KOD penceresi. body: pencere gövdesi, source: codeSource() (boştayken yazılacak gerçek dosyalar).
+ * Dönen nesne: push(text, lang, title) ve tick(zaman) (döngüden çağrılır).
  */
-export function codeWindow(body) {
+export function codeWindow(body, source = null) {
   body.innerHTML = `<div class="wsk"><div class="wsk-tab"><b class="wsk-file">—</b><i class="wsk-st">BEKLEMEDE</i><span class="wsk-n">0</span></div><div class="wsk-scroll"><div class="wsk-pre"></div></div></div>`;
   const pre = body.querySelector(".wsk-pre"), file = body.querySelector(".wsk-file"), st = body.querySelector(".wsk-st"), cnt = body.querySelector(".wsk-n"), scroll = body.querySelector(".wsk-scroll");
   const queue = [], MAXL = 120;
-  let job = null, pos = 0, lineEl = null, lineTxt = "", lineNo = 0, idle = Math.floor(Math.random() * CODE.length), last = 0, carry = 0, typedSince = 0, hold = 0;
+  let job = null, pos = 0, lineEl = null, lineTxt = "", lineNo = 0, last = 0, carry = 0, typedSince = 0, hold = 0;
   const newLine = () => {
     if (lineEl) lineEl.innerHTML = `<i>${String(lineNo).padStart(3, " ")}</i>${highlight(lineTxt)}`;
     lineNo++; lineTxt = "";
@@ -49,7 +50,7 @@ export function codeWindow(body) {
   };
   const begin = (j) => {
     job = j; pos = 0;
-    file.textContent = j.title; st.textContent = j.real ? "JARVIS YAZIYOR" : "SİSTEM KODU"; st.classList.toggle("on", !!j.real);
+    file.textContent = j.title; st.textContent = j.real ? "JARVIS YAZIYOR" : (j.project || "PROJE").toLocaleUpperCase("tr").slice(0, 26); st.classList.toggle("on", !!j.real);
     if (lineEl && lineTxt) newLine();
     const sep = document.createElement("div"); sep.className = "sep"; sep.textContent = `── ${j.title} ${j.lang ? "· " + j.lang.toUpperCase() + " " : ""}──`;
     pre.appendChild(sep); lineEl = null; lineNo = 1; newLine();
@@ -70,9 +71,9 @@ export function codeWindow(body) {
         const next = queue.shift();
         if (next) begin(next);
         else if (time < hold) return;   // Jarvis'in kodu bir süre ekranda kalsın
-        else { const sn = CODE[idle++ % CODE.length]; begin({ text: sn.text, lang: sn.lang, title: sn.file, real: false }); }
+        else { const f = source?.next(); if (!f) { hold = time + 2; return; } begin({ text: f.text.slice(0, 9000), lang: f.lang, title: f.title, project: f.project, real: false }); }
       }
-      const rate = job.real ? 320 : 38;
+      const rate = job.real ? 420 : 64;
       let n = calm() ? job.text.length : Math.floor((carry += dt * rate));
       carry -= n;
       if (n <= 0) return;
@@ -87,7 +88,7 @@ export function codeWindow(body) {
       if (job.real && (typedSince += typed) > 14) { typedSince = 0; play("type"); }
       if (pos >= job.text.length) {
         if (job.real) { st.textContent = "TAMAM"; hold = time + 9; }
-        else hold = time + 1.5;
+        else hold = time + 3;
         job = null;
       }
     },
@@ -103,7 +104,9 @@ const CMDS = {
   ekran2: "screen2", monitör2: "screen2", monitor2: "screen2", "2.monitör": "screen2", tam: "full", f11: "full", fullscreen: "full",
   temizle: "clear", clear: "clear", cls: "clear", durum: "status", status: "status", ls: "list", liste: "list", ps: "list",
   tanı: "diag", diag: "diag", sıfırla: "reset", reset: "reset", kod: "code", code: "code",
+  proje: "project", project: "project", dir: "dir", dizin: "dir", çizim: "view", görünüm: "view", view: "view", parça: "part", part: "part",
 };
+const VIEWS = { parçala: "explode", patlat: "explode", birleştir: "assemble", topla: "assemble", render: "render", çizgi: "lines", döndür: "spin", dur: "stop", yaklaş: "zoom_in", uzaklaş: "zoom_out", üst: "top", ön: "front", yan: "side", perspektif: "iso", sıfırla: "reset" };
 const MODES = { dağınık: "collage", collage: "collage", film: "collage", ızgara: "tile", izgara: "tile", tile: "tile", grid: "tile", odak: "focus", focus: "focus", sıfırla: "reset", reset: "reset" };
 
 export const CLI_HELP = [
@@ -113,6 +116,8 @@ export const CLI_HELP = [
   "  düzen [dağınık|ızgara|odak|sıfırla]",
   "  masaüstü <1-4>   ·   taşı <pencere> <1-4>",
   "  bildir <metin>   ·   ekran2 (2. monitör)   ·   tam (F11)",
+  "  proje [ad|sonraki|önceki]   ·   dir [proje]",
+  "  çizim <parçala|birleştir|render|döndür|üst|ön|yan>   ·   parça <ad>",
   "  durum · liste · tanı · kod · temizle",
   "  başka her şey Jarvis'e gider (ör. \"hava nasıl\")",
 ];
@@ -129,33 +134,33 @@ export function parseCli(line) {
 export async function execCli(ws, line, print = () => {}) {
   const { cmd, args, raw } = parseCli(line);
   const arg = args.join(" ");
-  const ctl = (o) => { try { return "✓ " + (ws.control(o) ?? "tamam"); } catch (e) { return "✗ " + e.message; } };
+  const ctl = async (o) => { try { return "✓ " + ((await ws.control(o)) ?? "tamam"); } catch (e) { return "✗ " + e.message; } };
   switch (cmd) {
     case "help": return CLI_HELP;
-    case "open": return [arg ? ctl({ action: "open_app", target: arg }) : "✗ kullanım: aç <uygulama>"];
-    case "close": return [ctl({ action: "close_window", target: arg })];
-    case "min": return [ctl({ action: "minimize_window", target: arg })];
-    case "max": return [ctl({ action: "maximize_window", target: arg })];
-    case "focus": return [ctl({ action: "focus_window", target: arg })];
-    case "arrange": return [ctl({ action: "arrange", mode: MODES[(args[0] || "").toLocaleLowerCase("tr")] || "collage" })];
-    case "desk": return [ctl({ action: "switch_desktop", n: +args[0] })];
-    case "move": return [ctl({ action: "move_to_desktop", target: args.slice(0, -1).join(" "), n: +args.at(-1) })];
-    case "notify": return [ctl({ action: "notify", title: "NOT", text: arg || "—" })];
+    case "open": return [arg ? await ctl({ action: "open_app", target: arg }) : "✗ kullanım: aç <uygulama>"];
+    case "close": return [await ctl({ action: "close_window", target: arg })];
+    case "min": return [await ctl({ action: "minimize_window", target: arg })];
+    case "max": return [await ctl({ action: "maximize_window", target: arg })];
+    case "focus": return [await ctl({ action: "focus_window", target: arg })];
+    case "arrange": return [await ctl({ action: "arrange", mode: MODES[(args[0] || "").toLocaleLowerCase("tr")] || "collage" })];
+    case "desk": return [await ctl({ action: "switch_desktop", n: +args[0] })];
+    case "move": return [await ctl({ action: "move_to_desktop", target: args.slice(0, -1).join(" "), n: +args.at(-1) })];
+    case "notify": return [await ctl({ action: "notify", title: "NOT", text: arg || "—" })];
     case "screen2": return ["▸ 2. monitör: " + (await ws.openScreen2?.())];
     case "full": ws.fullscreen?.(); return ["✓ tam ekran değişti"];
-    case "reset": return [ctl({ action: "reset_layout" })];
-    case "code": return [ctl({ action: "open_app", target: "kod" })];
+    case "reset": return [await ctl({ action: "reset_layout" })];
+    case "code": return [await ctl({ action: "open_app", target: "kod" })];
     case "clear": ws.lines.length = 0; return [];
-    case "list": return [ctl({ action: "list" })];
+    case "list": return [await ctl({ action: "list" })];
     case "status": {
       const vis = [...ws.wins.values()].filter((w) => !w.hidden && ws.onDesk?.(w)).length;
       return [`masaüstü ${ws.vd} · ${vis} pencere görünür · toplam ${ws.wins.size}`, `durum ${String(ws.state || "idle").toUpperCase()} · 2. monitör ${ws.s2Live?.() ? "BAĞLI" : "kapalı"}`, `sürüm ${document.querySelector("#ver,.ver")?.textContent || ""}`.trim()];
     }
-    case "diag": {
-      const steps = ["sensör veriyolu", "servo zinciri", "güç hücreleri", "ağ bağlantısı", "görüş modülü", "hafıza dizini", "ses motoru", "hologram"];
-      for (const s of steps) { await new Promise((r) => setTimeout(r, 160 + Math.random() * 220)); print(`[ OK ] ${s.padEnd(16)} ${(Math.random() * 9 + 0.3).toFixed(2)} ms`); play("tick"); }
-      return ["tanı tamam · 0 hata"];
-    }
+    case "project": return [await ctl({ action: "project_open", target: { sonraki: "next", önceki: "prev" }[arg.toLocaleLowerCase("tr")] || arg })];
+    case "view": return [await ctl({ action: "project_view", mode: VIEWS[(args[0] || "").toLocaleLowerCase("tr")] || args[0] || "" })];
+    case "part": return [await ctl({ action: "project_part", target: arg })];
+    case "dir": return dirLines(ws.bench, arg).map(([, t]) => t);
+    case "diag": return diagnose(ws, print);
     default:
       if (!raw) return [];
       if (ws.onCommand) { ws.onCommand(raw); return ["→ Jarvis'e iletildi"]; }
@@ -171,4 +176,43 @@ export function cmdLine(name, args) {
     return `--${k}=${/[\s"]/.test(s) ? JSON.stringify(s) : s}`;
   });
   return `${name} ${parts.join(" ")}`.trim().slice(0, 220);
+}
+
+/** Gerçek sistem denetimi: her satır o anda yapılan bir ölçümdür. */
+export async function diagnose(ws, print = () => {}) {
+  let bad = 0; const step = async (name, fn) => { const t0 = performance.now(); let r = "", ok = true; try { r = (await fn()) ?? ""; } catch (e) { ok = false; bad++; r = e.message || String(e); } print(`${ok ? "[ OK ]" : "[HATA]"} ${name.padEnd(14)} ${(performance.now() - t0).toFixed(1).padStart(7)} ms  ${r}`); play("tick"); await new Promise((f) => setTimeout(f, 90)); };
+  await step("ekran", () => `${innerWidth}×${innerHeight} · ${Math.round((ws.ltele?.fps || 0) * 0.3)} kare/sn`);
+  await step("yerel depo", () => { localStorage.setItem("jarvis.diag", "1"); if (localStorage.getItem("jarvis.diag") !== "1") throw new Error("yazılamıyor"); localStorage.removeItem("jarvis.diag"); return `${localStorage.length} kayıt`; });
+  await step("3B çizim", () => { const g = document.createElement("canvas").getContext("webgl2"); if (!g) throw new Error("WebGL yok"); const v = g.getParameter(g.VERSION); g.getExtension("WEBGL_lose_context")?.loseContext(); return v; });
+  await step("ses", () => { const A = window.AudioContext || window.webkitAudioContext; if (!A) throw new Error("ses motoru yok"); return "hazır"; });
+  await step("ağ", () => { if (navigator.onLine === false) throw new Error("çevrimdışı"); return navigator.connection?.effectiveType || "çevrimiçi"; });
+  await step("sunucu", async () => { const r = await fetch("manifest.webmanifest", { cache: "no-store" }); if (!r.ok) throw new Error("HTTP " + r.status); return location.host; });
+  await step("projeler", async () => { await ws.bench?.refresh(); return (ws.bench?.list.length || 0) + " proje"; });
+  await step("yapay zekâ", () => { if (!ws.link?.brain) throw new Error("bağlı model yok"); return [ws.link.brain, ws.link.model].filter(Boolean).join(" · "); });
+  return [bad ? `denetim bitti · ${bad} sorun` : "denetim tamam · sorun yok"];
+}
+
+// ------------------------------------------------------------------ DİZİN
+const KB = (n) => (Number.isFinite(n) ? n.toLocaleString("tr-TR") : "");
+const when = (t) => (t ? new Date(t * (t < 1e12 ? 1000 : 1)).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).replace(",", " ") : "");
+/** Projelerin ya da tek projenin gerçek dosya listesi, "dir" biçiminde: [tür, satır][] (k: komut, h: başlık, d: klasör, f: dosya, s: özet). */
+export function dirLines(bench, query = "") {
+  const all = bench?.list || [], q = query.toLocaleLowerCase("tr"), one = q ? all.filter((p) => p.name.toLocaleLowerCase("tr").includes(q) || p.path.toLocaleLowerCase("tr").includes(q)) : all, out = [];
+  if (!all.length) return [["s", "Henüz proje yok."]]; if (!one.length) return [["s", "Bulunamadı: " + query]];
+  if (!q) { out.push(["k", "dir projeler"], ["h", ""]); for (const p of one) out.push(["d", `${when(p.mtime).padEnd(18)}<DIR>  ${String((p.files || []).length).padStart(4)}  ${p.name}`]); out.push(["s", `        ${one.length} klasör`], ["h", ""]); }
+  for (const p of one.slice(0, q ? 1 : 12)) {
+    const f = p.files || [], sum = f.reduce((a, x) => a + (x.size || 0), 0); out.push(["k", "dir " + p.path], ["h", ` ${p.name}${p.board ? " · " + p.board : ""}`], ["h", ""]);
+    for (const x of f.slice(0, 40)) out.push(["f", `${when(x.mtime || p.mtime).padEnd(18)}${KB(x.size).padStart(11)}  ${x.name}`]); out.push(["s", `${String(f.length).padStart(9)} dosya${sum ? KB(sum).padStart(14) + " bayt" : ""}`], ["h", ""]);
+  }
+  return out;
+}
+
+/** DİZİN penceresi: siyah terminalde proje klasörleri sırayla listelenir. */
+export function dirWindow(body, ws) {
+  body.innerHTML = `<pre class="wsd"></pre>`; const pre = body.querySelector("pre"); let rows = [], i = 0, next = 0, sig = "";
+  return (time) => {
+    if (time < next) return; const b = ws.bench, s = (b?.list || []).map((p) => p.path + (p.files || []).length).join("|"); if (s !== sig) { sig = s; rows = []; i = 0; pre.textContent = ""; }
+    if (i >= rows.length) { if (rows.length && i > 0) { i = 0; next = time + 6; if (pre.childElementCount > 160) pre.textContent = ""; rows = []; return; } rows = dirLines(b); i = 0; if (!b?.list.length) { next = time + 4; pre.textContent = ""; } }
+    const [k, t] = rows[i++] || ["h", ""], el = document.createElement("span"); el.className = "d-" + k; el.innerHTML = (k === "k" ? `<b>jarvis&gt;</b> ` : "") + esc(t) + "\n"; pre.appendChild(el); while (pre.childElementCount > 240) pre.firstElementChild.remove(); body.scrollTop = 1e9; next = time + (k === "k" ? 0.5 : calm() ? 0 : 0.045);
+  };
 }

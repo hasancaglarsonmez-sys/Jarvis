@@ -82,9 +82,14 @@ async function start() {
   const app = {
     get mode() { return st.mode; },
     get settings() { return settings; },
-    send(text, atts = [], via = "ui") {
+    async send(text, atts = [], via = "ui") {
       st.lastSent = Date.now();
       if (via !== "voice") st.voiceTurn = false;
+      // "parçalarına ayır", "paneli kapat"… bu cihazın ekranında hemen uygulanır (PC arayüzünde aynı kuralları sunucu uygular)
+      if (st.mode === "device" && !atts.length && text) {
+        const done = await ui.screenCommand(text, via);
+        if (done) { if (st.voiceTurn && speakOn()) voice.say(done); st.voiceTurn = false; return; }
+      }
       // ekler: metin dosyaları mesaja, resim/PDF'ler modele medya olarak (attach.js)
       const { text: full, media } = atts.length ? compose(text, atts) : { text, media: [] };
       const imgs = media.filter((m) => String(m.mime).startsWith("image/")), docs = media.length - imgs.length;
@@ -182,6 +187,9 @@ async function start() {
     isRemote() { return !!st.pc?.remote; },
     sentRecently(ms = 180000) { return Date.now() - (st.lastSent || 0) < ms; },
     mediaResult(id, obj) { st.pc?.raw({ type: "media_result", id, ...obj }); },
+    /** Ekrandaki proje, açık paneller → Jarvis "bunu parçala", "ekrandaki proje" sözlerini anlar. */
+    screenState(state) { st.screenState = state; if (st.pc?.connected) st.pc.raw({ type: "os_state", state }); },
+    screenNow: () => st.screenState || null,
     async mediaUpload(id, blob, mime) {
       const r = await fetch(st.pc.url(`/api/media/${id}`), { method: "POST", headers: { ...st.pc.headers(), "Content-Type": mime }, body: blob });
       if (!r.ok) throw new Error("video gönderilemedi: HTTP " + r.status);
@@ -291,6 +299,7 @@ async function start() {
   }
   function route(ev, from) {
     try { journal(ev, from); } catch { /* kota vb. */ }
+    if (from !== "pc" && !ev.prefer) ev.here = true;   // işi bu cihazdaki Jarvis yapıyor: panel ve komutlar burada açılır
     if (from !== "pc" && (ev.type === "user_message" || (ev.type === "assistant_message" && ev.final))) scheduleSync();
     if (ev.type === "hello" && st.mode === "device") {
       // Telefon/iPad: PC'deki ve bu cihazdaki konuşmalar tek akışta gösterilir; bağlantı değişince sohbet kaybolmaz

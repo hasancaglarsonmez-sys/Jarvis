@@ -1,0 +1,72 @@
+// Ekranın tek komut kapısı: Jarvis'in aracı (os_control), sesli/yazılı komut, komut satırı ve telefon aynı işlevi kullanır.
+//  - Proje sahnesi ve panel komutları burada çalışır; pencere komutları Workshop.control'e geçer.
+//  - Her komut gerçek sonucunu döndürür ("Mesafe Radar ekranda. ESP32 üzerinde 4 parça…"): Jarvis bunu söyler.
+
+import { autoMode, setAutoMode } from "./os-director.js";
+import { helpItems, parseVoice } from "./os-voice.js";
+import { findProject } from "./os-projects.js";
+
+const VIEWS = ["top", "front", "side", "iso"];
+const fail = (t) => { throw new Error(t); };
+const isPanel = (t) => !t || /^(son |bu |açık )?panel(i|e)?$/i.test(t);
+
+/**
+ * d: { ws, bench, panels, director, gallery(), scene(ad) }
+ *  gallery/scene: Jarvis OS kapalıyken (telefon, klasik görünüm) proje listesi ve sahne.
+ */
+export function screenControl(d) {
+  const { ws, bench, panels, director } = d;
+  const os = () => !!ws?.on;
+  const cmd = async (a, arg) => { const r = await bench.cmd(a, arg); if (!r?.ok) fail(r?.text || "yapılamadı"); return r.text; };
+  /** Proje komutu gelince proje sahnesi göz önünde olsun. */
+  const stage = () => {
+    if (!os()) return d.scene?.("proje");
+    if (ws.vd > 2) ws.setDesk(2);
+    const w = ws.wins.get(ws.vd === 2 ? "atolye" : "proje"); if (w?.hidden) ws.show(w.id, true);
+  };
+  const ready = async () => { if (!bench.prj || !bench.list.length) await bench.refresh(); };
+
+  /** Komutu uygular; sonuç metni (ya da sözü) döner. Pencere komutuysa undefined. */
+  function control(ev = {}) {
+    const a = String(ev.action || "").toLowerCase(), t = String(ev.target ?? "").trim(), m = String(ev.mode ?? "").trim();
+    switch (a) {
+      case "clear_screen": { const n = os() ? ws.closePanels() : panels.closeAll(); director?.clear(); return n ? n + " panel kapatıldı" : "açık panel yoktu"; }
+      case "keep_panels": { const w = os() ? ws.lastPanel() : null, id = w ? w.id.replace(/^pn-/, "") : panels.last()?.p.id; if (!id) fail("Açık panel yok, efendim."); director?.keep(id); return "panel açık kalacak"; }
+      case "auto_panels": { const on = /^(off|kapal[ıi]|kapat)$/i.test(m) ? "off" : /^(task|görev)/i.test(m) ? "task" : "all"; setAutoMode(on); if (on === "off") director?.clear(); d.onMode?.(on); return on === "off" ? "otomatik paneller kapalı" : "otomatik paneller açık"; }
+      case "voice_help": panels.show({ id: "sesli-komutlar", kind: "list", title: "SESLE YAPABİLECEKLERİNİZ", items: helpItems().flatMap(([g, l]) => [{ label: g, status: "active" }, ...l.map((x) => ({ label: "“" + x + "”" }))]).slice(0, 40), note: "Düğmeye basmanız gerekmez: söylemeniz yeter." }); return "sesli komutlar ekranda";
+      case "projects": return ready().then(() => { if (os()) { ws.setDesk(3); if (ws.wins.get("galeri")?.hidden) ws.show("galeri", true); } else d.gallery?.(); return cmd("list"); });
+      case "project_open": return ready().then(async () => { const text = t === "next" || t === "prev" ? await cmd(t) : await cmd("open", t); stage(); return text; });
+      case "project_view": return ready().then(async () => { const v = m || t; stage(); return VIEWS.includes(v) ? cmd("view", v) : cmd(v); });
+      case "project_part": return ready().then(async () => { const text = await cmd("part", t); stage(); return text; });
+      case "open_app": if (/^(projeler(im)?|proje galerisi|galeri)$/i.test(t)) return control({ action: "projects" }); return undefined;
+      // Jarvis OS kapalıyken "paneli kapat/büyüt/küçült": sahnedeki ya da sohbetteki son panel
+      case "close_window": case "minimize_window": if (os() || !isPanel(t)) return undefined; { const e = panels.last(); if (!e) fail("Açık panel yok, efendim."); panels.close(e.p.id, { soft: true }); return "kapatıldı: " + e.p.title; }
+      case "maximize_window": if (os() || !isPanel(t)) return undefined; { const e = panels.last(); if (!e) fail("Açık panel yok, efendim."); panels.fullscreen(e); return "büyütüldü: " + e.p.title; }
+      case "restore_window": if (os() || !isPanel(t)) return undefined; return panels.exitFull() ? "eski boyutunda" : fail("Büyütülmüş panel yok, efendim.");
+      case "switch_desktop": case "arrange": case "snap_window": case "reset_layout": case "minimize_all": case "notes": if (os()) return undefined; return fail("Bu ekranda pencere düzeni yok, efendim.");
+    }
+    return undefined;
+  }
+
+  /** Her komut için söz: önce sahne/panel, sonra pencereler. */
+  const run = async (ev) => String((await (control(ev) ?? ws.control(ev))) ?? "tamam");
+
+  /** Söylenen/yazılan cümle ekran komutuysa uygular → { text, cmd }; değilse null (istek yapay zekâya gider). */
+  async function say(text) {
+    const c = parseVoice(text, { project: (q) => findProject(bench.list, q) >= 0, part: (q) => !!bench.findPart(q) }); if (!c) return null;
+    try { const r = await run(c); return { text: c.say || cap(r), cmd: c, ok: true }; } catch (e) { return { text: cap(e.message), cmd: c, ok: false }; }
+  }
+
+  /** Jarvis'e bildirilen ekran durumu: "bunu parçala", "ekrandaki proje" gibi sözleri anlayabilsin. */
+  function state() {
+    const p = bench.prj && !bench.prj.sample ? bench.prj : null;
+    return {
+      os: os(), desk: os() ? ws.vd : 0, auto: autoMode(),
+      project: p ? { name: p.name, summary: bench.summary(), parts: bench.items().map((x) => x.name).slice(0, 24) } : null,
+      projects: bench.list.slice(0, 30).map((x) => x.name), panels: panels.open().map((e) => e.p.title).slice(0, 8),
+    };
+  }
+  return { control, run, say, state };
+}
+
+const cap = (s) => { s = String(s || "").trim(); s = s.charAt(0).toLocaleUpperCase("tr") + s.slice(1); return /[.!?…”]$/.test(s) ? s : s + "."; };

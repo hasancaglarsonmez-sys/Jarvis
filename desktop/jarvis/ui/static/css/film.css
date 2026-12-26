@@ -7,8 +7,8 @@ body.film {
   --bg1: #0a1820;
   --cy: #5cc8e4;
   --cy2: #a9def0;
-  --cy-dim: rgba(92, 200, 228, .55);
-  --cy-faint: rgba(92, 200, 228, .13);
+  --cy-dim: rgba(var(--cy-rgb), .55);
+  --cy-faint: rgba(var(--cy-rgb), .13);
   --ice: #e6f4f9;
   --text: #c3dbe4;
   --muted: #6c8a97;
@@ -16,7 +16,7 @@ body.film {
   --line: rgba(124, 178, 198, .30);
   --chrome: linear-gradient(180deg, #c3d6df, #9db7c3);
   --chrome-ink: #0b1e27;
-  --glow: 0 0 5px rgba(92, 200, 228, .45), 0 0 14px rgba(92, 200, 228, .18);
+  --glow: 0 0 5px rgba(var(--cy-rgb), .45), 0 0 14px rgba(var(--cy-rgb), .18);
   --cond: "Bahnschrift SemiCondensed", "Bahnschrift", "DIN Condensed", "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", sans-serif;
 }
 
@@ -26,10 +26,10 @@ body.film #bg { background:
     linear-gradient(180deg, #0b1a22, #050c11 75%); }
 body.film #bg::before { opacity: .55;
   background-image:
-    linear-gradient(rgba(92, 200, 228, .07) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(92, 200, 228, .07) 1px, transparent 1px),
-    linear-gradient(rgba(92, 200, 228, .035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(92, 200, 228, .035) 1px, transparent 1px);
+    linear-gradient(rgba(var(--cy-rgb), .07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(var(--cy-rgb), .07) 1px, transparent 1px),
+    linear-gradient(rgba(var(--cy-rgb), .035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(var(--cy-rgb), .035) 1px, transparent 1px);
   background-size: 96px 96px, 96px 96px, 16px 16px, 16px 16px; }
 
 /* ---------------------------------------------------------------- üst çubuk */
