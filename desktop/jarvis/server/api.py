@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, WebSocket, \
     WebSocketDisconnect
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -510,6 +510,66 @@ def create_app(core: "JarvisCore") -> FastAPI:
         return {"ok": True}
 
     # ------------------------------------------------------- screen / input
+    # ------------------------------------------------- ses motorları (Cartesia, Fish Audio, Edge, Windows)
+    @app.get("/api/voice/config", dependencies=[Depends(auth)])
+    async def voice_config():
+        """Hangi motorlar hazır, ne seçili (anahtarlar yer almaz). Telefon buna göre PC'nin sesini kullanır."""
+        from ..voice.control import summary
+        return summary(core.cfg)
+
+    @app.get("/api/voice/voices", dependencies=[Depends(auth)])
+    async def voice_list(engine: str = "", own: bool = False, q: str = "", lang: str = ""):
+        """Ses listesi; own=true: yalnız kullanıcının hesabındaki (klonladığı) sesler."""
+        from ..voice.engines import VoiceError
+        eng = core.voice_engine(engine)
+        if eng is None:
+            raise HTTPException(400, "Bu motorun ses listesi yok")
+        try:
+            return {"voices": await eng.voices(own=own, q=q[:80], lang=lang[:8])}
+        except VoiceError as e:
+            raise HTTPException(502, str(e)) from e
+        except Exception as e:
+            log.info("ses listesi alınamadı (%s): %s", engine, e)
+            raise HTTPException(502, f"Ses listesi alınamadı ({type(e).__name__})") from e
+
+    @app.post("/api/voice/synth", dependencies=[Depends(auth)])
+    async def voice_synth(body: dict[str, Any]):
+        """Metni PC'nin ses motoruyla söyler ve sesi akıtır (PCM16, 24 kHz, tek kanal). Telefon ve Jarvis
+        penceresi böylece PC'deki anahtarla klon sesi kullanır; anahtar cihaza verilmez."""
+        from ..voice.engines import ENGINES, VoiceError
+        from ..voice.tts import speakable
+        text = speakable(str(body.get("text") or ""))[:1500]
+        if not text:
+            raise HTTPException(400, "metin gerekli")
+        name = str(body.get("engine") or core.cfg.voice.tts_engine)
+        order = [name] if body.get("engine") or name not in ENGINES else [name, "edge"]
+        order = [n for n in dict.fromkeys(order) if n in ENGINES] or ["edge"]
+        why = ""
+        for n in order:
+            eng = core.voice_engine(n, str(body.get("voice") or "")[:80])
+            stream = eng.stream(text)
+            try:
+                first = await stream.__anext__()
+            except StopAsyncIteration:
+                continue
+            except Exception as e:
+                why = str(e) if isinstance(e, VoiceError) else f"ses üretilemedi ({type(e).__name__})"
+                log.info("ses üretilemedi (%s): %s", n, e)
+                continue
+
+            async def chunks(first=first, stream=stream):
+                try:
+                    yield first
+                    async for pcm in stream:
+                        yield pcm
+                except Exception as e:   # yarıda koptu: duyulan kadarı kalır
+                    log.info("ses akışı yarıda kaldı: %s", e)
+                finally:
+                    await stream.aclose()
+            return StreamingResponse(chunks(), media_type="audio/pcm;rate=24000",
+                                     headers={"X-Voice-Engine": n, "Cache-Control": "no-store"})
+        raise HTTPException(502, why or "ses üretilemedi")
+
     @app.get("/api/screen.jpg", dependencies=[Depends(auth)])
     async def screen_jpg(w: int = 1280, q: int = 60):
         data = await asyncio.to_thread(core.screen_jpeg, w, q)

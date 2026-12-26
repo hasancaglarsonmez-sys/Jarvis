@@ -1,9 +1,11 @@
 """Veri aktarımı: PC ile telefon (ya da yeni bir kurulum) arasında sohbet, hafıza, kişilik/ev
-bilgileri ve isteğe bağlı API anahtarları. Telefon arayüzündeki js/transfer.js ile aynı biçim:
+bilgileri ve isteğe bağlı API anahtarları (yapay zekâ + ses motorları). Telefon arayüzündeki
+js/transfer.js ile aynı biçim:
 
 {"kind": "jarvis-backup", "version": 1, "from": "pc"|"phone", "created": ms,
  "history": [{"role", "text", "t" (ms)}], "facts": [{"text"}],
- "profile": {"address", "wit", "persona_note", "home": {...}}, "keys": [{"name", "api_key", "base_url"}]}
+ "profile": {"address", "wit", "persona_note", "home": {...}}, "keys": [{"name", "api_key", "base_url"}],
+ "voices": [{"engine": "cartesia"|"fish", "api_key", "voice_id", "voice_name", "model", "speed"}]}
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ KIND = "jarvis-backup"
 VERSION = 1
 MAX_HISTORY = 5000
 WITS = ("az", "orta", "çok")
+VOICE_FIELDS = ("voice_id", "voice_name", "model", "speed")
 
 
 def export_bundle(core, include_keys: bool = False, history_limit: int = MAX_HISTORY) -> dict:
@@ -31,6 +34,9 @@ def export_bundle(core, include_keys: bool = False, history_limit: int = MAX_HIS
     if include_keys:
         out["keys"] = [{"name": p.name, "api_key": p.api_key, "base_url": p.base_url}
                        for p in core.cfg.llm.providers if p.api_key]
+        out["voices"] = [{"engine": e, "api_key": getattr(core.cfg.voice, e).api_key,
+                          **{k: getattr(getattr(core.cfg.voice, e), k) for k in VOICE_FIELDS}}
+                         for e in ("cartesia", "fish") if getattr(core.cfg.voice, e).api_key]
     return out
 
 
@@ -87,6 +93,21 @@ def import_bundle(core, data: dict, *, replace_profile: bool = False) -> dict:
                 p.base_url = str(k["base_url"])
             res["keys"].append(p.name)
             changed = True
+    for v in (data.get("voices") or [])[:4]:
+        if not isinstance(v, dict) or v.get("engine") not in ("cartesia", "fish"):
+            continue
+        sec = getattr(core.cfg.voice, v["engine"])
+        if sec.api_key or not str(v.get("api_key") or "").strip():
+            continue
+        sec.api_key = str(v["api_key"]).strip()[:300]
+        sec.voice_id, sec.voice_name = str(v.get("voice_id") or "")[:80], str(v.get("voice_name") or "")[:80]
+        sec.model = str(v.get("model") or sec.model)[:40]
+        try:
+            sec.speed = max(0.5, min(2.0, float(v.get("speed") or 1)))
+        except (TypeError, ValueError):
+            sec.speed = 1.0
+        res["keys"].append(v["engine"])
+        changed = True
     if changed:
         core.cfg.save()
     return res

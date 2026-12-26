@@ -9,6 +9,9 @@ Akış (tek WebSocket, çift yönlü):
 
 Sunucu bağlantıyı periyodik olarak yeniler (goAway); oturum devam ettirme tutamacıyla
 kesintisiz sürdürülür. Bağlam penceresi sıkıştırması sayesinde süre sınırı yoktur.
+
+Ses motoru: istenirse modelin sesi yerine Cartesia, Fish Audio, Microsoft ya da Windows sesi konuşur
+(live.voice_engine). Modelin kendi sesi çalınmaz; yazıya dökümü akarken seçilen motorla söylenir.
 """
 
 from __future__ import annotations
@@ -19,7 +22,6 @@ import hashlib
 import json
 import logging
 import re
-import threading
 import time
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -27,7 +29,11 @@ from ..agent import prompts
 from ..agent.osvoice import confirm_answer, confirm_question
 from ..llm.gemini import function_declarations
 from ..llm.types import ToolSpec
+from ..voice import engines
 from ..voice.echo import EchoGate, SpokenLog, is_echo, is_hallucination
+from ..voice.player import Speaker, rms as _rms
+from ..voice.timbre import Timbre
+from ..voice.tts import LiveVoice, failure_note, say_direct, synth
 
 if TYPE_CHECKING:
     from ..app import JarvisCore
@@ -65,68 +71,6 @@ class SetupRejected(Exception):
 
 
 # ------------------------------------------------------------------- ses
-class Speaker:
-    """24 kHz PCM16 çalar; tampon boşaltılarak anında susturulabilir (araya girme)."""
-
-    def __init__(self):
-        self._buf = bytearray()
-        self._lock = threading.Lock()
-        self._stream = None
-        self.last_audio = 0.0
-        self.level = 0.0
-
-    def start(self):
-        import sounddevice as sd  # type: ignore
-        self._stream = sd.RawOutputStream(samplerate=OUT_RATE, channels=1, dtype="int16",
-                                          blocksize=1200, callback=self._cb)
-        self._stream.start()
-
-    def _cb(self, outdata, frames, time_info, status):
-        n = len(outdata)
-        with self._lock:
-            chunk = bytes(self._buf[:n])
-            del self._buf[:n]
-        outdata[:len(chunk)] = chunk
-        if len(chunk) < n:
-            outdata[len(chunk):] = b"\x00" * (n - len(chunk))
-        if chunk:
-            self.last_audio = time.time()
-            self.level = _rms(chunk)
-        else:
-            self.level = 0.0
-
-    def feed(self, pcm: bytes):
-        with self._lock:
-            self._buf.extend(pcm)
-
-    def clear(self):
-        with self._lock:
-            self._buf.clear()
-
-    @property
-    def playing(self) -> bool:
-        with self._lock:
-            pending = len(self._buf)
-        # çıkış gecikmesi (Bluetooth hoparlör/kulaklıkta 0,2 sn'yi bulur): ses hâlâ duyuluyor olabilir
-        return pending > 0 or time.time() - self.last_audio < 0.25 + self.latency
-
-    @property
-    def latency(self) -> float:
-        try:
-            return min(0.5, float(self._stream.latency)) if self._stream is not None else 0.0
-        except Exception:
-            return 0.0
-
-    def close(self):
-        if self._stream is not None:
-            try:
-                self._stream.stop()
-                self._stream.close()
-            except Exception:
-                pass
-            self._stream = None
-
-
 class Mic:
     def __init__(self, device: Optional[int], loop: asyncio.AbstractEventLoop):
         self.device = device
@@ -165,14 +109,6 @@ class Mic:
             self._stream = None
 
 
-def _rms(pcm: bytes) -> float:
-    import numpy as np
-    if not pcm:
-        return 0.0
-    a = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
-    return float(np.sqrt(np.mean(a * a))) if a.size else 0.0
-
-
 # --------------------------------------------------------------- oturum
 def vad_config(speech_gate: bool, silence_ms: float) -> dict:
     """Sunucu konuşma algılayıcısı. Konuşma kapısı açıkken sunucuya zaten yalnızca konuşma (ya da tam
@@ -185,6 +121,7 @@ def vad_config(speech_gate: bool, silence_ms: float) -> dict:
 
 
 MUTE_MAX_S = 10.0   # gürültüye verilen yanıtın susturulması en çok bu kadar sürer
+SPARE_MAX = OUT_RATE * 2 * 25   # dış ses başlamazsa çalınmak üzere saklanan model sesi (en çok 25 sn)
 # Hızlı yanıt: yerel ses modelinin yanıttan önceki düşünmesi kapalı. Kabul etmeyen model öğrenilir
 # (bu oturum boyunca bir daha denenmez). live-web.js ile aynı.
 LIVE_THINKING = {"thinkingBudget": 0}
@@ -239,7 +176,13 @@ class LiveSession:
         self._busy_at = 0.0       # son konuşma ya da iş
         self._hold_mic = False    # onay sorusu başka ses yolundan okunuyor: mikrofonu gönderme
         self._yes_task: Optional[asyncio.Task] = None
-        self._tts = None
+        self._voice: Optional[LiveVoice] = None   # dış ses motoru (None: modelin kendi sesi)
+        self._voice_off = False   # bu oturumda dış ses çalışmadı: modelin kendi sesi
+        self._spare = bytearray()  # dış ses hiç başlayamazsa çalınacak model sesi
+        self._timbre = Timbre(core.cfg.voice.timbre)
+        self._voice_name = core.cfg.live.voice   # kurulumda bildirilen model sesi
+        self._turn_over = True    # sunucuya göre yanıt bitti (dış ses hâlâ konuşuyor olabilir)
+        self._turn_no = 0
         self._ctx = None
         self._unsub = None
 
@@ -252,6 +195,7 @@ class LiveSession:
         return {"active": self.active, "state": self.state, "model": self.model,
                 "screen": self.core.cfg.live.send_screen,
                 "camera": time.time() < self._cam_until,
+                "voice": self._voice.engine.name if self._voice else "model",
                 "mic_level": round(self.mic.level if self.mic else 0.0),
                 "out_level": round(self.speaker.level if self.speaker else 0.0)}
 
@@ -328,6 +272,81 @@ class LiveSession:
             await self._send({"realtimeInput": {"text": CAM_NUDGE}})
         return True
 
+    # ------------------------------------------------------------ ses motoru
+    def voice_engine(self) -> str:
+        """Canlı Mod'da konuşacak ses motoru; "" = modelin kendi sesi."""
+        cfg = self.core.cfg
+        want = cfg.live.voice_engine
+        if want == "auto":   # klon ses seçilmişse Canlı Mod da onunla konuşur
+            want = cfg.voice.tts_engine if cfg.voice.tts_engine in ("cartesia", "fish") else "model"
+        return want if want in engines.ENGINES and engines.configured(cfg, want) else ""
+
+    def _make_voice(self) -> Optional[LiveVoice]:
+        name = "" if self._voice_off else self.voice_engine()
+        eng = engines.make_engine(self.core.cfg, name) if name else None
+        if eng is None:
+            return None
+        voice = LiveVoice(eng, self._play, self._voice_failed, self._spare.clear)
+
+        async def warm():
+            try:
+                await eng.warm()
+            except Exception as e:
+                if not voice.dead:
+                    voice.dead = True
+                    self._voice_failed(e)
+        self._warm = asyncio.create_task(warm())
+        return voice
+
+    async def refresh_voice(self):
+        """Ses ayarı değişti: konuşma kesilmeden yeni sesle sürer. Modelin kendi sesi değiştiyse
+        bağlantı (oturum devam ettirilerek) yenilenir."""
+        self._timbre.set_mode(self.core.cfg.voice.timbre)
+        if not self.active:
+            return
+        self._voice_off = False
+        old, self._voice = self._voice, self._make_voice()
+        if old is not None:
+            await old.aclose()
+        if self._voice is None and self._ws is not None and self._voice_name != self.core.cfg.live.voice:
+            log.info("Canlı Mod: ses değişti, bağlantı yenileniyor")
+            asyncio.create_task(self._ws.close())
+
+    def _play(self, pcm: bytes):
+        if self.speaker:
+            self.speaker.feed(self._timbre.process(pcm))
+
+    def _hush(self):
+        """Çalan ve hazırlanan bütün sesi bırak (araya girildi ya da yanıt susturuldu)."""
+        if self._voice is not None:
+            self._voice.cancel()
+        self._spare.clear()
+        self._timbre.reset()
+        if self.speaker:
+            self.speaker.clear()
+
+    def _voice_failed(self, e: Exception):
+        """Dış ses konuşamadı: bu oturumda modelin kendi sesine dön; susmuş olma."""
+        name = self._voice.engine.name if self._voice else ""
+        log.info("Canlı Mod dış sesi kullanılamadı (%s): %s", name, e)
+        self._voice, self._voice_off = None, True
+        spare = bytes(self._spare)
+        self._spare.clear()
+        if spare:
+            self._play(spare)
+        note = failure_note(name, e).replace("şimdilik yedek sesle", "bu oturumda modelin kendi sesiyle")
+        asyncio.create_task(self.core.bus.emit("llm_notice", text=note))
+
+    def _late_voice(self) -> bool:
+        """Sunucuya göre yanıt bitti ama dış ses hâlâ konuşuyor mu? (o zaman sunucu "kesildi" demez)"""
+        return bool(self._voice is not None and self._turn_over and
+                    (self._voice.busy or (self.speaker and self.speaker.playing)))
+
+    async def _barge_late(self):
+        self._cut_at = time.time()
+        self._hush()
+        await self._set_state("listening")
+
     # ------------------------------------------------------------- yaşam
     async def _set_state(self, s: str):
         if s != self.state:
@@ -348,6 +367,9 @@ class LiveSession:
         self._unsub = core.bus.subscribe(self._on_bus)
         try:
             self.speaker = Speaker()
+            self._voice_off, self._turn_over = False, True
+            self._timbre.set_mode(core.cfg.voice.timbre)
+            self._voice = self._make_voice()
             self.mic = Mic(core.cfg.voice.input_device, loop)
             try:
                 self.speaker.start()
@@ -404,6 +426,12 @@ class LiveSession:
             for t in self._tool_tasks.values():
                 t.cancel()
             self._tool_tasks.clear()
+            voice, self._voice = self._voice, None
+            if voice is not None:
+                try:
+                    await voice.aclose()
+                except Exception as e:
+                    log.debug("dış ses kapatılamadı: %s", e)
             if self.mic:
                 self.mic.close()
             if self.speaker:
@@ -469,6 +497,7 @@ class LiveSession:
 
     def _setup(self, model: str, minimal: bool, think: bool = False) -> dict:
         cfg = self.core.cfg.live
+        self._voice_name = cfg.voice
         gen: dict[str, Any] = {
             "responseModalities": ["AUDIO"],
             "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": cfg.voice}}},
@@ -572,6 +601,7 @@ class LiveSession:
             await asyncio.sleep(2)
             core, now = self.core, time.time()
             if self.state != "listening" or self._tool_tasks or (self.speaker and self.speaker.playing) \
+                    or (self._voice and self._voice.busy) \
                     or core.bus.pending_confirms() or core.agent.busy \
                     or (core.game and core.game.active) or (core.web and core.web.active):
                 self._busy_at = now
@@ -601,6 +631,8 @@ class LiveSession:
                 chunks = self._gate.process(pcm, _rms(pcm), self.speaker.level, self.speaker.playing)
             elif cfg.speech_gate:
                 chunks = self._gate.process(pcm, _rms(pcm))
+            if self._gate.just_opened and self._late_voice():
+                await self._barge_late()   # dış ses sürerken kullanıcı araya girdi
             if not chunks and cfg.speech_gate and not self._gate.guarded() and not (
                     speaker_mode and self.speaker.playing):
                 # Konuşma kapısı kapalı: ortam gürültüsü yerine sessizlik (hayali cümle duyulmasın)
@@ -685,8 +717,8 @@ class LiveSession:
                 self._cut_at = time.time()
                 if self._user_text.strip():
                     self._user_in_guard = True
-            if self.speaker:
-                self.speaker.clear()
+            self._hush()
+            self._turn_over = True
             # susturulan (gürültüye verilen) yanıt kesildiyse susturma da biter: kullanıcının
             # gerçek sözüne verilecek yanıt duyulmalı
             self._mute_turn = False
@@ -702,6 +734,8 @@ class LiveSession:
                 self._user_in_guard = True
             self._user_text += it
             self._user_at = time.time()
+            if self._late_voice() and self.core.cfg.live.audio_mode != "speaker":
+                await self._barge_late()   # kulaklıkta yankı yok: duyulan söz kullanıcınındır
             await bus.emit("live_transcript", role="user", text=it)
             await self._maybe_voice_confirm(it)
         turn = sc.get("modelTurn")
@@ -716,7 +750,12 @@ class LiveSession:
                     self._turn_junk = True
                 if inline and str(inline.get("mimeType", "")).startswith("audio/") and self.speaker:
                     self._turn_ok = True
-                    self.speaker.feed(base64.b64decode(inline.get("data", "")))
+                    self._turn_over = False
+                    pcm = base64.b64decode(inline.get("data", ""))
+                    if self._voice is None:
+                        self._play(pcm)
+                    elif len(self._spare) < SPARE_MAX:
+                        self._spare.extend(pcm)
                     if self.state != "acting":
                         await self._set_state("speaking")
                 elif strip_ctrl(part.get("text")).strip() and not part.get("thought"):
@@ -727,10 +766,17 @@ class LiveSession:
         if CTRL_TOKENS.search(raw_ot) and not self._mute_turn:
             self._turn_junk = True
         ot = strip_ctrl(raw_ot)
+        if ot.strip() and self._voice is not None and self._user_text.strip():
+            await self._flush_user()   # söz yankı/uydurma çıkarsa yanıtı dış sesle de söylenmesin
         if ot.strip() and not self._mute_turn:
             self._turn_ok = True
             self._bot_text += ot
+            if self._voice is not None:
+                self._turn_over = False
+                self._voice.push(ot)
             await bus.emit("live_transcript", role="assistant", text=ot)
+        if sc.get("generationComplete") and self._voice is not None:
+            self._voice.written()   # sunucu, sesin çalınması bitene kadar turnComplete yollamaz
         if sc.get("turnComplete"):
             if self._user_text.strip():
                 await self._flush_user()
@@ -741,19 +787,28 @@ class LiveSession:
                     self._resume_cut = False
                     await self._send({"realtimeInput": {"text": RESUME_CUT}})
             else:
+                if self._voice is not None:
+                    self._voice.end()
                 await self._flush_bot()
                 if self._turn_junk and not self._turn_ok and not self._blank_retried:
                     log.info("Canlı Mod: yanıt yalnızca iç belirteçti, yeniden isteniyor")
                     self._blank_retried = True
                     await self._send({"realtimeInput": {"text": BLANK_RETRY}})
             self._turn_junk = self._turn_ok = False
+            self._turn_over = True
+            self._turn_no += 1
             if self.state == "speaking":
-                asyncio.create_task(self._idle_after_audio())
+                asyncio.create_task(self._idle_after_audio(self._turn_no))
 
-    async def _idle_after_audio(self):
+    async def _idle_after_audio(self, turn: int):
+        while self._voice is not None and self._voice.busy:
+            await asyncio.sleep(0.1)
+        if turn == self._turn_no and self._turn_over and self.speaker:
+            self.speaker.feed(self._timbre.flush())   # son hecenin kısa oda yansıması
+            self._spare.clear()
         while self.speaker and self.speaker.playing:
             await asyncio.sleep(0.15)
-        if self.state == "speaking":
+        if self.state == "speaking" and turn == self._turn_no and self._turn_over:
             await self._set_state("listening")
 
     async def _flush_user(self):
@@ -773,8 +828,7 @@ class LiveSession:
             log.info("Canlı Mod: gürültüden uydurulmuş söz yok sayıldı: %s", text)
             await self.core.bus.emit("live_drop", role="user", text=text)
             self._mute_turn, self._mute_at = True, time.time()
-            if self.speaker:
-                self.speaker.clear()
+            self._hush()
             return
         if text:
             self._mute_turn = False   # gerçek söz: yanıtı mutlaka seslendir
@@ -860,25 +914,27 @@ class LiveSession:
 
     async def _ask(self, question: str):
         """Onay sorusunu seslendirir; ses Canlı Mod hoparlöründen çıkar ki yankı kapısı onu tanısın."""
-        from ..voice.tts import TTS, beep
+        from ..voice.tts import beep
         try:
             await asyncio.to_thread(beep, 880, 120)
-            cfg = self.core.cfg.voice
-            if cfg.tts_engine == "none":
+            pcm = b""
+            if self._voice is not None:   # soru da aynı sesle sorulur
+                try:
+                    pcm = await self._voice.engine.pcm(question)
+                except Exception as e:
+                    log.info("onay sorusu dış sesle okunamadı: %s", e)
+            elif self.core.cfg.voice.tts_engine == "none":
                 return
-            tts = self.core.voice.tts if self.core.voice else self._tts
-            if tts is None:
-                tts = self._tts = TTS(cfg.tts_engine, cfg.tts_voice, cfg.tts_rate)
-            audio = await tts._synth(question)
+            pcm = pcm or await synth(self.core.cfg, question)
             if not self.core.bus.pending_confirms() or not self.speaker:
                 return   # bu sırada ekrandan yanıtlandı
             self._bot_log.add(question)
-            if audio and audio[0] == "pcm":
-                self.speaker.feed(audio[1].tobytes())
+            if pcm:
+                self._play(pcm)
                 return
             self._hold_mic = True   # Windows sesi: seviyesi bilinmediği için bitene dek mikrofon bekler
             try:
-                await asyncio.to_thread(tts._play, audio)
+                await asyncio.to_thread(say_direct, question)
             finally:
                 self._hold_mic = False
         except Exception as e:  # soru okunamasa da onay penceresi ekranda

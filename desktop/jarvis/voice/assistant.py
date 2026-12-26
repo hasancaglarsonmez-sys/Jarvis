@@ -31,6 +31,7 @@ import numpy as np
 
 from ..agent.osvoice import confirm_answer, confirm_question
 from .echo import TAIL_S, EchoGate, is_echo, is_hallucination
+from .engines import make_engine
 from .stt import SR, STT
 from .tts import TTS, beep, split_sentences, speakable
 from .wake import WakeWord
@@ -48,7 +49,8 @@ class VoiceAssistant:
         self.core = core
         cfg = core.cfg.voice
         self.cfg = cfg
-        self.tts = TTS(cfg.tts_engine, cfg.tts_voice, cfg.tts_rate)
+        self.tts = TTS(cfg.tts_engine, cfg.tts_voice, cfg.tts_rate, timbre=cfg.timbre,
+                       make=lambda name: make_engine(core.cfg, name))
         self.stt = STT(cfg.stt_engine, cfg.whisper_model, cfg.language,
                        gemini=core.router.get("gemini"), loop=core.loop)
         self.wake: Optional[WakeWord] = None
@@ -73,6 +75,7 @@ class VoiceAssistant:
         self._heard_in_tail = False
         self.gate = EchoGate(min_barge=900.0)
         self.tts.on_state = self._on_tts_state
+        self.tts.on_notice = lambda text: self._emit("llm_notice", text=text)
         core.bus.subscribe(self._on_event)
 
     # ---------------------------------------------------------------- public
@@ -180,6 +183,8 @@ class VoiceAssistant:
             self._turn_active = True
             self._hush_turn = False
             self._follow_until = 0
+            if self._speaks_to(self._source) and not self.paused:
+                self.tts.warm()
         elif t == "text_delta" and self._should_speak():
             self._sentence_buf += ev.get("text", "")
             # Kod blokları içindeyken seslendirme yapma

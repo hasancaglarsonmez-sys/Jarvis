@@ -73,6 +73,8 @@ class JarvisCore:
         self.pairing = Pairing()
         self.live = LiveSession(self)
         self.agent.on_live = self._live_switch
+        self.agent.refresh_voice = self.refresh_voice
+        self._voices: dict = {}   # telefona/arayüze ses üreten motorlar (bağlantı açık kalsın)
         self.game = GamePilot(self.bus, cfg, llm=router_llm(lambda: self.router, cfg),
                               env=default_env(), notes_path=data_dir() / "game_notes.json")
         self.agent.game = self.game
@@ -154,11 +156,34 @@ class JarvisCore:
         if self.voice:
             self.voice.cfg = self.cfg.voice   # takip süresi, ne zaman konuşsun… yeniden başlatmadan geçerli olsun
             self.voice.stt.gemini = self.router.get("gemini")
-            self.voice.tts.voice = self.cfg.voice.tts_voice
-            self.voice.tts.rate = self.cfg.voice.tts_rate
-            self.voice.tts.engine = self.cfg.voice.tts_engine
+        await self.refresh_voice()
         await old.aclose()
         await self.bus.emit("settings_changed")
+
+    async def refresh_voice(self):
+        """Ses ayarı (motor, ses, hız, tını) değişti: normal konuşma ve açık Canlı Mod yeni sesi kullanır."""
+        v = self.cfg.voice
+        if self.voice:
+            self.voice.tts.configure(v.tts_engine, v.tts_voice, v.tts_rate, v.timbre)
+        old, self._voices = self._voices, {}
+        for eng in old.values():
+            try:
+                await eng.aclose()
+            except Exception as e:
+                log.debug("ses motoru kapatılamadı: %s", e)
+        await self.live.refresh_voice()
+
+    def voice_engine(self, name: str = "", voice: str = ""):
+        """Arayüze ve telefona ses üreten motor (bağlantısı açık tutulur). voice: önizlenen başka bir ses."""
+        from .voice.engines import make_engine
+        name = name or self.cfg.voice.tts_engine
+        key = (name, voice)
+        if key not in self._voices:
+            eng = make_engine(self.cfg, name, voice)
+            if eng is None or voice:
+                return eng
+            self._voices[key] = eng
+        return self._voices[key]
 
     def state(self) -> dict:
         return {

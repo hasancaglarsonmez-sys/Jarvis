@@ -1,7 +1,8 @@
 """Jarvis ayarları (YAML). Konum: %APPDATA%\\Jarvis\\config.yaml veya ~/.jarvis/config.yaml.
 
 API anahtarları ortam değişkenleriyle de verilebilir:
-GEMINI_API_KEY, ABACUS_API_KEY, FREELLMAPI_API_KEY, FREELLMAPI_BASE_URL, OPENROUTER_API_KEY
+GEMINI_API_KEY, ABACUS_API_KEY, FREELLMAPI_API_KEY, FREELLMAPI_BASE_URL, OPENROUTER_API_KEY,
+CARTESIA_API_KEY, FISH_API_KEY
 """
 
 from __future__ import annotations
@@ -75,6 +76,27 @@ class LLMConfig(BaseModel):
     temperature: float = 0.4
 
 
+class CartesiaVoiceConfig(BaseModel):
+    """Cartesia Sonic: hesaptaki klon sesler dahil (play.cartesia.ai → API keys)."""
+    api_key: str = ""
+    voice_id: str = ""
+    voice_name: str = ""
+    model: str = "sonic-3.6"
+    speed: float = 1.0          # 0.6–1.5
+    volume: float = 1.0         # 0.5–2.0
+    emotion: str = ""           # boş = sesin kendi hâli (calm, content, confident…)
+
+
+class FishVoiceConfig(BaseModel):
+    """Fish Audio: hesaptaki kendi sesler ve topluluk sesleri (fish.audio → API keys)."""
+    api_key: str = ""
+    voice_id: str = ""
+    voice_name: str = ""
+    model: str = "s3-pro"
+    speed: float = 1.0          # 0.5–2.0
+    latency: Literal["normal", "balanced", "low"] = "balanced"
+
+
 class VoiceConfig(BaseModel):
     enabled: bool = True
     wake_engine: Literal["openwakeword", "none"] = "openwakeword"
@@ -82,9 +104,13 @@ class VoiceConfig(BaseModel):
     stt_engine: Literal["auto", "whisper", "gemini"] = "auto"
     whisper_model: str = "small"
     language: str = "tr"
-    tts_engine: Literal["edge", "sapi", "none"] = "edge"
-    tts_voice: str = "tr-TR-AhmetNeural"
+    tts_engine: Literal["edge", "sapi", "cartesia", "fish", "none"] = "edge"
+    tts_voice: str = "tr-TR-AhmetNeural"   # Microsoft (Edge) sesi
     tts_rate: str = "+10%"
+    sapi_voice: str = ""        # Windows sesi (boş = kurulu Türkçe ses)
+    timbre: Literal["jarvis", "oda", "kapalı"] = "jarvis"   # sese eklenen hafif J.A.R.V.I.S. tınısı
+    cartesia: CartesiaVoiceConfig = Field(default_factory=CartesiaVoiceConfig)
+    fish: FishVoiceConfig = Field(default_factory=FishVoiceConfig)
     input_device: Optional[int] = None
     speak_mode: Literal["voice_only", "always", "never"] = "voice_only"
     follow_up_seconds: float = 6.0  # cevaptan sonra wake word'süz dinleme süresi
@@ -97,6 +123,8 @@ class LiveConfig(BaseModel):
     fallback_models: list[str] = Field(default_factory=lambda: [
         "gemini-2.5-flash-native-audio-preview-12-2025", "gemini-live-2.5-flash-preview"])
     voice: str = "Charon"
+    # Canlı Mod'da kim konuşsun: auto = Cartesia/Fish seçiliyse o, yoksa modelin kendi sesi
+    voice_engine: Literal["auto", "model", "edge", "sapi", "cartesia", "fish"] = "auto"
     fps: float = 1.0
     frame_width: int = 1280
     send_screen: bool = True
@@ -263,6 +291,8 @@ class Config(BaseModel):
                 if os.environ.get(k):
                     env_keys[name] = os.environ[k]
                     break
+        for name, keys in {"cartesia": ("CARTESIA_API_KEY",), "fish": ("FISH_API_KEY", "FISH_AUDIO_API_KEY")}.items():
+            env_keys.update({name: os.environ[k] for k in keys if os.environ.get(k)})
         self._env_keys = env_keys
         if os.environ.get("FREELLMAPI_BASE_URL") and self.provider("freellmapi"):
             self.provider("freellmapi").base_url = os.environ["FREELLMAPI_BASE_URL"]
@@ -270,6 +300,11 @@ class Config(BaseModel):
     def effective_key(self, p: ProviderConfig) -> str:
         """Ayar dosyasındaki anahtar; yoksa ortam değişkeni (diske yazılmaz)."""
         return p.api_key or self._env_keys.get(p.name, "")
+
+    def voice_key(self, engine: str) -> str:
+        """Ses motorunun (cartesia | fish) anahtarı: ayar dosyası, yoksa ortam değişkeni."""
+        sec = getattr(self.voice, engine, None)
+        return str(getattr(sec, "api_key", "") or self._env_keys.get(engine, "")).strip()
 
     def add_device(self, name: str) -> str:
         import time
@@ -294,7 +329,11 @@ class Config(BaseModel):
         for p in data["llm"]["providers"]:
             key = p.get("api_key") or self._env_keys.get(p["name"], "")
             p["api_key_set"] = bool(key)
-            p["api_key"] = (key[:4] + "…" + key[-4:]) if len(key) > 10 else ("•••" if key else "")
+            p["api_key"] = mask_key(key)
+        for eng in VOICE_KEYS:
+            key = self.voice_key(eng)
+            data["voice"][eng]["api_key_set"] = bool(key)
+            data["voice"][eng]["api_key"] = mask_key(key)
         data["server"]["devices"] = [{"name": d["name"], "created": d["created"]}
                                      for d in data["server"]["devices"]]
         if data["pi"].get("password"):
@@ -307,6 +346,14 @@ class Config(BaseModel):
         """Arayüzden gelen kısmi ayarları uygular (maskeli anahtarları korur)."""
         current = self.model_dump(mode="json")
         providers_patch = (patch.get("llm") or {}).pop("providers", None)
+        for eng in VOICE_KEYS:
+            sec = (patch.get("voice") or {}).get(eng)
+            if isinstance(sec, dict):
+                sec.pop("api_key_set", None)
+                if "api_key" in sec and masked(sec["api_key"]):
+                    sec.pop("api_key")
+                elif sec.get("api_key"):
+                    sec["api_key"] = str(sec["api_key"]).strip()
         _deep_merge(current, patch)
         if providers_patch is not None:
             by_name = {p["name"]: p for p in current["llm"]["providers"]}
@@ -320,7 +367,7 @@ class Config(BaseModel):
                     current["llm"]["providers"].append(target)
                     by_name[name] = target
                 for k, v in pp.items():
-                    if k == "api_key" and (not v or "…" in v or v == "•••"):
+                    if k == "api_key" and masked(v):
                         continue
                     if k == "api_key_set":
                         continue
@@ -333,6 +380,18 @@ class Config(BaseModel):
         for field in Config.model_fields:
             setattr(self, field, getattr(new, field))
         self.save()
+
+
+VOICE_KEYS = ("cartesia", "fish")
+
+
+def mask_key(key: str) -> str:
+    return (key[:4] + "…" + key[-4:]) if len(key) > 10 else ("•••" if key else "")
+
+
+def masked(value: Any) -> bool:
+    """Arayüzden geri gelen değer anahtarın kendisi değil, boş ya da maskeli hâli mi?"""
+    return not value or "…" in str(value) or value == "•••"
 
 
 def _deep_merge(base: dict, patch: dict) -> None:

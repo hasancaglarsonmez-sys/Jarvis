@@ -1,5 +1,5 @@
 {
-  "_": "Sesli ekran komutları: arayüz (js/os-voice.js) ve PC (jarvis/agent/osvoice.py) aynı dosyayı okur. norm: sırayla uygulanan düzeltmeler; vars: {AD} kısaltmaları; windows: söylenen pencere adı → kimlik; rules: tam eşleşen cümle → eylem. need: part/project → ekrandaki projede öyle bir parça/kayıtlı proje varsa; stage → sahnede çizimi olan bir proje varsa; focus → Jarvis penceresi öndeyse; deck → telefon sahnesi açıksa. answer: onay sorusuna yanıt.",
+  "_": "Sesli ekran komutları: arayüz (js/os-voice.js) ve PC (jarvis/agent/osvoice.py) aynı dosyayı okur. norm: sırayla uygulanan düzeltmeler; vars: {AD} kısaltmaları; windows: söylenen pencere adı → kimlik; rules: tam eşleşen cümle → eylem. need: part/project → ekrandaki projede öyle bir parça/kayıtlı proje varsa; stage → sahnede çizimi olan bir proje varsa; focus → Jarvis penceresi öndeyse; deck → telefon sahnesi açıksa. voice: Jarvis'in konuşma sesi (mode: iş[:motor], target: ses adı ya da hız, n 1: yalnız Canlı Mod). answer: onay sorusuna yanıt.",
   "norm": [
     ["[’'`´\"“”]", ""],
     ["(\\d)\\.(?=\\D|$)", "$1#"],
@@ -18,6 +18,11 @@
     ["^ | $", ""]
   ],
   "vars": {
+    "CART": "(?:[ck]art[ea][sz](?:i|y|iy)a|kartez(?:y|iy)a)",
+    "FISH": "(?:fish|fiş)(?: ?(?:audio|odyo|odio|adyo))?",
+    "MSFT": "(?:microsoft|mikrosoft|edge)",
+    "SESE": "(?:y?[aeıiuü]|(?:n?[ıiuü]n)? sesi(?:ne|ni|yle)?| ile|y?l[ae])? (?:geç|kullan|konuş|seç|aç|yap|dön)",
+    "SESIM": "ses(?:im)?(?:i|e|l[ae]|iyle|imi|ime|imle)?",
     "OBJ": "(?:(?:bunu|şunu|onu|bu projeyi|projeyi|devreyi|modeli|çizimi|hepsini|her şeyi) )?",
     "OBJ1": "(?:bunu|şunu|onu|bu projeyi|projeyi|devreyi|modeli|parçaları|hepsini|her şeyi) ",
     "SHOW": "(?:göster|aç|getir|ekrana getir|ekranda göster|yansıt)",
@@ -37,6 +42,28 @@
     ["proje (?:sahnesi|penceresi)(?:ni)?|sahneyi", "proje"], ["parça listesi(?:ni)?|parçalar penceresi(?:ni)?", "parçalar"], ["görünüşler(?:i| penceresi(?:ni)?)", "görünüşler"], ["yakın plan(?:ı| penceresi(?:ni)?)?|detay penceresi(?:ni)?", "yakın plan"], ["(?:dünya|yerküre)(?:yı| penceresi(?:ni)?| haritası(?:nı)?)", "dünya"], ["telemetri(?:yi| penceresi(?:ni)?)?", "telemetri"], ["(?:dizin|klasör) penceresi(?:ni)?", "dizin"], ["yetenekler(?:i| penceresi(?:ni)?)", "yetenekler"], ["jarvis ayarları(?:nı)?", "ayarlar"]
   ],
   "rules": [
+    { "re": "canlı modda (?:hep )?(?:kendi sesinle|kendi sesini|modelin sesi(?:yle|ni)|gemini sesi(?:yle|ni)) (?:konuş|kullan)|canlı modu(?:n)? kendi sesi(?:ne|yle) (?:dön|geç|konuş)", "do": { "action": "voice", "mode": "use:model", "n": "1" } },
+    { "re": "canlı modda (?:hep )?{CART}{SESE}", "do": { "action": "voice", "mode": "use:cartesia", "n": "1" } },
+    { "re": "canlı modda (?:hep )?{FISH}{SESE}", "do": { "action": "voice", "mode": "use:fish", "n": "1" } },
+    { "re": "canlı modda (?:hep )?{MSFT}{SESE}", "do": { "action": "voice", "mode": "use:edge", "n": "1" } },
+    { "re": "(?:sesini |ses motorunu |konuşma motorunu )?{CART}{SESE}", "do": { "action": "voice", "mode": "use:cartesia" } },
+    { "re": "(?:sesini |ses motorunu |konuşma motorunu )?{FISH}{SESE}", "do": { "action": "voice", "mode": "use:fish" } },
+    { "re": "(?:sesini |ses motorunu |konuşma motorunu )?{MSFT}{SESE}|(?:normal|eski|ilk|varsayılan) sesi(?:ne|ni|nle|yle)(?: geri)? (?:dön|geç|kullan|konuş)", "do": { "action": "voice", "mode": "use:edge" } },
+    { "re": "windows sesi(?:ne|ni|yle) (?:geç|kullan|konuş)", "do": { "action": "voice", "mode": "use:sapi" } },
+    { "re": "{CART}(?:da|daki|de|deki|yadaki)? (?:benim |kendi )?klon(?:ladığım|lanmış|lanan)? {SESIM} (?:geç|kullan|konuş|seç|aç|dön)", "do": { "action": "voice", "mode": "use:cartesia", "target": "klon" } },
+    { "re": "{FISH}(?:da|daki|de|deki|yadaki)? (?:benim |kendi )?klon(?:ladığım|lanmış|lanan)? {SESIM} (?:geç|kullan|konuş|seç|aç|dön)", "do": { "action": "voice", "mode": "use:fish", "target": "klon" } },
+    { "re": "(?:canlı modda )?(?:benim |kendi )?klon(?:ladığım|lanmış|lanan)? {SESIM} (?:geç|kullan|konuş|seç|aç|dön)", "do": { "action": "voice", "mode": "use", "target": "klon" } },
+    { "re": "(?:klon(?:ladığım)? ses(?:ler)?(?:im|imi|in|ini|leri)?|kendi seslerimi?) (?:göster|listele|say|neler|aç)|(?:hangi|ne) sesler(?:in|im)? var|hangi seslerle konuş(?:abiliyorsun|abilirsin|uyorsun)|ses(?:lerini|leri| seçenekleri(?:ni)?| listesi(?:ni)?) (?:göster|listele|say|aç)|ses seçenekleri", "do": { "action": "voice", "mode": "list" } },
+    { "re": "{CART} sesler(?:i|ini|imi) (?:göster|listele|aç)", "do": { "action": "voice", "mode": "list:cartesia" } },
+    { "re": "{FISH} sesler(?:i|ini|imi) (?:göster|listele|aç)", "do": { "action": "voice", "mode": "list:fish" } },
+    { "re": "(?:şu an(?:da)? )?hangi ses(?:le| motoruyla| motorunu)? (?:konuşuyorsun|kullanıyorsun)|(?:hangi|ne) ses(?:in|i) (?:kullanıyorsun|seçili)|ses ayarın ne", "do": { "action": "voice", "mode": "status" } },
+    { "re": "(?:(?:biraz|azıcık|daha|çok|az) )*yavaş(?:ça)? (?:konuş|anlat|söyle)|konuşma hızın?[ıi]?(?:n?[ıi])? {AZ}(?:azalt|düşür|yavaşlat)|{AZ}yavaşla", "do": { "action": "voice", "mode": "speed", "target": "slower" } },
+    { "re": "(?:(?:biraz|azıcık|daha|çok|az) )*hızlı (?:konuş|anlat|söyle)|konuşma hızın?[ıi]?(?:n?[ıi])? {AZ}(?:artır|arttır|yükselt|hızlandır)|{AZ}hızlan", "do": { "action": "voice", "mode": "speed", "target": "faster" } },
+    { "re": "normal hızda (?:konuş|anlat)|konuşma hızın?[ıi]?(?:n?[ıi])? normale? (?:al|yap|döndür|getir|dön)", "do": { "action": "voice", "mode": "speed", "target": "normal" } },
+    { "re": "konuşma hızın?[ıi]?(?:n?[ıi])? (?:yüzde |%)?(\\d{2,3})(?:e|a|ye|ya)? (?:yap|al|ayarla|getir)", "do": { "action": "voice", "mode": "speed", "target": "$1" } },
+    { "re": "(?:(?:jarvis )?tını(?:sını|yı|nı)|jarvis efektini|yankı(?:yı| efektini)) (?:kapat|kaldır)|(?:sesin|sesini) (?:sade|işlenmemiş) (?:olsun|yap)", "do": { "action": "voice", "mode": "timbre", "target": "kapalı" } },
+    { "re": "(?:(?:jarvis )?tını(?:sını|yı|nı)|jarvis efektini) (?:aç|kullan|başlat)", "do": { "action": "voice", "mode": "timbre", "target": "jarvis" } },
+    { "re": "(?!(?:bir|daha|kendi|aynı|onun|robot|kadın|erkek|çocuk|ince|kalın|kısık|alçak|yüksek|başka|ses|her|bu|şu|o|canlı|bilgisayar|televizyon|müzik)(?: |$))(.{2,30}?)(?:n?[ıiuü]n)? ses(?:ine geç|ini kullan|iyle konuş|ini seç)", "do": { "action": "voice", "mode": "use", "target": "$1" } },
     { "re": "(?:(?:bütün|tüm|açık|ekrandaki) )*panelleri(?: hepsini)? (?:kapat|temizle|kaldır|topla)|ekranı (?:temizle|boşalt|sadeleştir)", "do": { "action": "clear_screen" }, "say": "Panelleri topladım." },
     { "re": "(?:otomatik|kendiliğinden) panel(?:leri|ler)?(?: açmayı)? (?:kapat|durdur|bırak)|(?:artık )?(?:kendin |kendi kendine )?panel açma(?:yı bırak)?", "do": { "action": "auto_panels", "mode": "off" }, "say": "Bundan sonra kendiliğimden panel açmam." },
     { "re": "otomatik panel(?:leri|ler)?(?: açmayı)? (?:aç|başlat)|panelleri kendin aç", "do": { "action": "auto_panels", "mode": "on" }, "say": "Gerekli panelleri kendim açacağım." },
@@ -122,6 +149,7 @@
     ["Proje çizimi", ["Parçalarına ayır", "Birleştir", "Render al", "Döndür", "Yaklaştır", "Üstten göster", "Servoyu göster", "Bunu altın yap", "Biraz kırmızı ekle", "Gerçek rengine dön"]],
     ["Paneller", ["Paneli büyüt", "Paneli sağa al", "Panel kalsın", "Paneli kapat", "Ekranı temizle", "Otomatik panelleri kapat"]],
     ["Pencereler", ["Haritayı aç", "Yakın planı aç", "Sonraki pencere", "Dünyayı göster", "Sohbeti büyüt", "2. masaüstüne geç", "Pencereleri düzenle", "İkinci monitörü aç", "Tam ekran"]],
+    ["Jarvis'in sesi", ["Klon sesimi kullan", "Cartesia'ya geç", "Fish Audio'ya geç", "Daha yavaş konuş", "Hangi seslerin var?", "Normal sesine dön"]],
     ["Konuşma", ["Canlı moda geç", "Eller serbest modu aç", "Dur", "Evet / hayır (onay)", "Bana bir mesafe radarı yap", "Hava nasıl?"]]
   ]
 }

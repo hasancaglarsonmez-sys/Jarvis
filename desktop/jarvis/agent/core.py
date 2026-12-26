@@ -154,6 +154,7 @@ class Agent:
         self.game = None  # app.py: GamePilot (otonom oyun modu)
         self.web = None   # app.py: WebAgent (otonom web ajanı)
         self.media = None  # app.py: MediaHub (arayüzden yanıt beklenen istekler)
+        self.refresh_voice = None  # app.py: ses ayarı değişince konuşan motorları yeniler
         self.screens = screen.Screens()   # bağlı arayüzlerin bildirdiği ekran durumu
         self.last_reply = ""
         bus.subscribe(self._journal)
@@ -233,10 +234,12 @@ class Agent:
         """"Parçalarına ayır", "render al", "paneli sağa al"…: yapay zekâya gitmeden ve süren görevi
         bölmeden ekranda anında yapılır. Söz bir ekran komutu değilse (ya da ekran yoksa) None döner."""
         kind = screen.who(source)
-        if self.media is None or not self.media.ready(kind):
-            return None
         cmd = osvoice.parse(text, self.screens.has(kind))
         if cmd is None:
+            return None
+        if cmd["action"] == "voice":
+            return await self._voice_command(cmd, text, source, kind)
+        if self.media is None or not self.media.ready(kind):
             return None
         act = cmd["action"]
         if not self.screens.get(kind).get("visible", True) and act not in screen.QUIET:
@@ -250,6 +253,22 @@ class Agent:
         reply = cmd["say"] if ok and cmd.get("say") else screen.sentence(out)
         await self.bus.emit("assistant_message", text=reply, session="screen", source=source, final=True,
                             fast=True, ok=ok)
+        return reply
+
+    async def _voice_command(self, cmd: dict, text: str, source: str, kind: str) -> Optional[str]:
+        """"Cartesia'ya geç", "klon sesimi kullan", "daha yavaş konuş": ses hemen değişir."""
+        from ..tools.voice_tools import apply
+        what, _, engine = cmd.get("mode", "").partition(":")
+        target = cmd.get("target", "")
+        res = await apply(self.cfg, self.bus, self.media, self, action=what, prefer=kind,
+                          engine=engine, where="live" if cmd.get("n") == 1 else "",
+                          voice="" if what == "speed" else target, speed=target if what == "speed" else "")
+        if not res.ok and what == "use" and not engine and "bulamadım" in res.text and "klon" not in target:
+            return None   # öyle bir ses yok: söz belki başka bir şey istiyordu, yapay zekâ yanıtlasın
+        reply = res.text.removeprefix("HATA: ")
+        await self.bus.emit("user_message", text=text, source=source, session="screen", screen=True)
+        await self.bus.emit("assistant_message", text=reply, session="screen", source=source, final=True,
+                            fast=True, ok=res.ok)
         return reply
 
     # ------------------------------------------------------------------ main

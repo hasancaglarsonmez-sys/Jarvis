@@ -125,7 +125,9 @@ async def test_paint_color_reaches_the_screen():
 
 def test_os_control_actions_cover_every_voice_rule():
     rules = json.loads(osvoice.RULES_FILE.read_text(encoding="utf-8"))["rules"]
-    assert {r["do"]["action"] for r in rules} <= set(panels.OS_ACTIONS)
+    assert {r["do"]["action"] for r in rules} - {"voice"} <= set(panels.OS_ACTIONS)
+    modes = {r["do"]["mode"].partition(":")[0] for r in rules if r["do"]["action"] == "voice"}   # voice_control işleri
+    assert modes == {"use", "list", "status", "speed", "timbre"}
     js = (osvoice.RULES_FILE.parent / "tools.js").read_text(encoding="utf-8")
     line = next(x for x in js.splitlines() if "const OS_ACTIONS" in x)
     assert json.loads(line[line.index("["):line.index("]") + 1]) == list(panels.OS_ACTIONS)   # telefon ile PC aynı

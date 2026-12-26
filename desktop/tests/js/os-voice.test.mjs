@@ -30,7 +30,7 @@ test("koşullu komutlar yalnız karşılığı varsa çalışır", () => {
 });
 
 test("kurallardaki her eylem os_control'de tanımlı, yardım cümlelerinin hepsi çalışıyor", () => {
-  for (const r of RULES.rules) assert.ok(OS_ACTIONS.includes(r.do.action), r.do.action);
+  for (const r of RULES.rules) assert.ok(r.do.action === "voice" || OS_ACTIONS.includes(r.do.action), r.do.action);
   const has = { part: () => true, project: () => true, stage: () => true, focus: () => true };
   const chat = /^(Canlı moda geç|Dur|Evet|Bana bir|Hava)/;                             // bunlar ekran komutu değil
   for (const [, lines] of V.helpItems()) for (const l of lines) if (!chat.test(l)) assert.ok(V.parseVoice(l, has), `yardımda yazan "${l}" tanınmıyor`);
