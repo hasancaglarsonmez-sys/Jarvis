@@ -4,6 +4,7 @@ import { SNAP, MAX_RECT, DESKS, DESK_NAMES, snapZone, tileRects, unsnapRect, wra
 import { play, wireButtons } from "./sfx.js";
 import { ambient, codeSource } from "./os-ambient.js";
 import { voiceScene, linkNet, flowBoard, vitals, cableLayer, ground, neural, steps } from "./os-stage.js";
+import { globeScene } from "./os-globe.js";
 import { codeWindow, dirWindow, execCli, diagnose, cmdLine, codeFromArgs, fencedCode } from "./os-code.js";
 import { toolLabel } from "./os-director.js";
 // JARVIS OS (atölye): tam ekran, işletim sistemi gibi çok pencereli film monitörü arayüzü. Özgün tasarım.
@@ -14,7 +15,7 @@ import { toolLabel } from "./os-director.js";
 //   iş bitince toplanır. Sohbetin üstüne hiçbir pencere gelmez.
 // - Bütün değerler gerçektir: araç çağrıları, süreler, ölçümler, proje dosyaları.
 
-const LAYOUT_KEY = "jarvis.ws.layout.v6";   // v6: dağınık düzen, üst üste binen saydam pencereler
+const LAYOUT_KEY = "jarvis.ws.layout.v7";   // v7: dağınık düzen + YAKIN PLAN ve DÜNYA pencereleri
 const GLASS_KEY = "jarvis.os.glass"; // pencere saydamlığı: 0 (yok) … 4 (çok), varsayılan 2
 export const GLASS = ["KAPALI", "AZ", "ORTA", "ÇOK", "EN ÇOK"];
 const ON_KEY = "jarvis.os.on";   // yeni anahtar: eski atölyeyi kapatmış olanlar da Jarvis OS ile açılır
@@ -43,12 +44,14 @@ const WINS = {
   atolye:   { title: "PROJE ATÖLYESİ", code: "P-02", holo: true },
   parca:    { title: "PARÇALAR", code: "P-03" },
   gorunus:  { title: "GÖRÜNÜŞLER", code: "P-04" },
+  yakin:    { title: "YAKIN PLAN", code: "P-06" },
   dizin:    { title: "DİZİN", code: "D-01" },
   galeri:   { title: "PROJELER", code: "P-05", holo: true },
   graphs:   { title: "TELEMETRİ", code: "S-02" },
   nodes:    { title: "YETENEKLER", code: "N-01" },
   screen:   { title: "EKRAN", code: "V-01" },
   activity: { title: "AKTİVİTE", code: "A-01" },
+  dunya:    { title: "DÜNYA", code: "E-01" },
   game:     { title: "OYUN MODU", code: "G-01", hidden: true },
 };
 // Pencerede açılan uygulamalar: kök öğe id → başlık, kapatma düğmesi
@@ -61,7 +64,7 @@ const APPS = {
   sim: { title: "SİMÜLATÖR", close: "#sim-close" },
 };
 // Panel yerleşiminde pencerelerin önemi (örtülmesi ne kadar kötü)
-const WEIGHT = { proje: 2.5, atolye: 2.5, comms: 9, globe: 3, code: 0.6, term: 0.6, net: 0.7, proc: 0.7, sys: 0.8, core: 0.5, modes: 0.4, quick: 0.3, galeri: 0.5, parca: 0.7, gorunus: 0.8, dizin: 0.5, graphs: 0.6, nodes: 0.4, screen: 1.5, activity: 0.5, game: 0.6 };
+const WEIGHT = { proje: 2.5, atolye: 2.5, comms: 9, globe: 3, code: 0.6, term: 0.6, net: 0.7, proc: 0.7, sys: 0.8, core: 0.5, modes: 0.4, quick: 0.3, galeri: 0.5, parca: 0.7, gorunus: 0.8, yakin: 0.8, dunya: 0.6, dizin: 0.5, graphs: 0.6, nodes: 0.4, screen: 1.5, activity: 0.5, game: 0.6 };
 // Araç hangi pencerede "çalışır": kablo oraya gider
 const TOOL_WIN = [[/^(arduino_|create_project|design_3d|make_3d|open_3d|simulate_)/, "proje"], [/^(run_|git$|pi_|micropython|serial_|install_)/, "term"], [/^(write_file|save_file|edit_file|read_file)/, "code"]];
 const ARG_KEYS = ["query", "command", "path", "name", "project", "url", "destination", "message", "request", "task", "code", "text", "target", "city", "action"];
@@ -171,6 +174,7 @@ export class Workshop {
     scene("atolye", (b, ...a) => b.main(...a), { rotate: true });
     scene("parca", (b, ...a) => b.parts(...a), { every: 2 });
     scene("gorunus", (b, ...a) => b.views(...a), { every: 2 });
+    scene("yakin", (b, ...a) => b.closeup(...a), { every: 2 });
     scene("galeri", (b, ...a) => b.gallery(...a), { every: 2 });
     this.make("globe", (body) => {
       const c = document.createElement("canvas"); body.appendChild(c); this.anim("globe", voiceScene(c, this));
@@ -179,7 +183,7 @@ export class Workshop {
     });
     // dikte bandı: söylenen söz ve Jarvis'in yanıtı film altyazısı gibi sahnenin üstünde
     const band = (this.bandEl = $("#flank-r")); if (band) { this.moved.push([band, band.parentNode, band.nextSibling]); desk.querySelector("#ws-wins").appendChild(band); }
-    draw("net", linkNet, 2); draw("proc", flowBoard, 2); draw("graphs", vitals, 3); draw("nodes", neural, 2);
+    draw("net", linkNet, 2); draw("proc", flowBoard, 2); draw("graphs", vitals, 3); draw("nodes", neural, 2); draw("dunya", globeScene, 2);
     this.source = codeSource(() => this.bench);
     this.make("code", (body) => { this.code = codeWindow(body, this.source); this.anim("code", (t) => this.code?.tick(t)); });
     this.make("dizin", (body) => { this.anim("dizin", dirWindow(body, this)); });
@@ -317,6 +321,7 @@ export class Workshop {
   }
 
   make(id, fill, def = this.defs[id]) {
+    if (!def) return null;   // bu ekran boyunda yeri olmayan pencere (ör. küçük ekranda DÜNYA)
     const saved = def.dyn ? {} : this.layout[id] || {};
     const el = document.createElement("section");
     el.className = "ws-win" + (def.dyn ? " ws-pn" : "") + (def.holo ? " ws-holo" : "");
@@ -1045,7 +1050,7 @@ export class Workshop {
     const s = String(q ?? "").trim().toLocaleLowerCase("tr");
     if (!s) return this.wins.get(this.focused) || null;
     if (/^(son )?panel$/.test(s)) return this.lastPanel();
-    const alias = { kod: "code", code: "code", hologram: "proje", proje: "proje", şema: "proje", göstergeler: "graphs", sohbet: "comms", chat: "comms", iletişim: "comms", terminal: "term", sistem: "sys", ekran: "screen", ses: "globe", küre: "globe", çekirdek: "globe", çekirdekler: "core", modlar: "modes", yetenekler: "nodes", "sinir ağı": "nodes", işlemler: "proc", bağlantı: "net", ağ: "net", telemetri: "graphs", aktivite: "activity", oyun: "game", "hızlı komut": "quick", atölye: "atolye", parçalar: "parca", görünüşler: "gorunus", dizin: "dizin", projeler: "galeri", galeri: "galeri" };
+    const alias = { kod: "code", code: "code", hologram: "proje", proje: "proje", şema: "proje", göstergeler: "graphs", sohbet: "comms", chat: "comms", iletişim: "comms", terminal: "term", sistem: "sys", ekran: "screen", ses: "globe", küre: "globe", çekirdek: "globe", çekirdekler: "core", modlar: "modes", yetenekler: "nodes", "sinir ağı": "nodes", işlemler: "proc", bağlantı: "net", ağ: "net", telemetri: "graphs", aktivite: "activity", oyun: "game", "hızlı komut": "quick", atölye: "atolye", parçalar: "parca", görünüşler: "gorunus", "yakın plan": "yakin", yakınplan: "yakin", detay: "yakin", dünya: "dunya", yerküre: "dunya", dizin: "dizin", projeler: "galeri", galeri: "galeri" };
     const id = alias[s] || s;
     if (this.wins.has(id)) return this.wins.get(id);
     if (this.wins.has("app-" + id)) return this.wins.get("app-" + id);
@@ -1217,10 +1222,10 @@ export class Workshop {
   meters() {
     const T = this.tele, L = this.ltele, B = this.bench, cpu = T.cpu.at(-1) ?? L.fps, ram = T.ram.at(-1) ?? L.mem, P = this.procs, set = (el, k, v) => { const n = String(Math.round(v * 10) / 10); if (el && el["_" + k] !== n) { el["_" + k] = n; el.style.setProperty(k, n); } };
     const part = () => { const h = B?.hot, l = B?.items?.() || [], i = h ? l.findIndex((q) => (h.file ? h.file === q.hot.file : h.part != null ? h.part === q.hot.part : h.group === q.hot.group)) : -1; return l.length ? ((i + 1) / l.length) * 100 : 0; };
-    const M = {
+    const d0 = new Date(), M = {
       sys: () => cpu, graphs: () => ram, core: () => { const d = [...document.querySelectorAll("#providers .dot")]; return d.length ? (d.filter((x) => x.classList.contains("on")).length / d.length) * 100 : 0; },
       globe: () => clamp((this.specOut?.reduce((a, v) => a + v, 0) / Math.max(1, this.specOut?.length || 1)) * 240, 0, 100), proc: () => (P.length ? (P.filter((q) => q.t1).length / P.length) * 100 : 100),
-      code: () => this.code?.progress?.() ?? null, parca: part, gorunus: () => ((B?.face ?? 0) + 1) * (100 / 3), nodes: () => Math.min(100, (this.nodes?.used?.() || 0) * 8),
+      code: () => this.code?.progress?.() ?? null, parca: part, gorunus: () => ((B?.face ?? 0) + 1) * (100 / 3), yakin: () => (((B?.zi ?? 0) + 1) / Math.max(1, B?.sc ? B?.cl?.length || 1 : B?.prj?.code?.length || 1)) * 100, dunya: () => ((d0.getHours() * 60 + d0.getMinutes()) / 1440) * 100, nodes: () => Math.min(100, (this.nodes?.used?.() || 0) * 8),
     };
     for (const w of this.wins.values()) {
       if (w.hidden || w.app || w.def.holo || !this.onDesk(w)) continue;

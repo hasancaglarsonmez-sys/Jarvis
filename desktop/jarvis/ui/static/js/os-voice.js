@@ -11,7 +11,7 @@ export function setRules(d) {
   const W = d.windows.map(([p]) => p).join("|"), exp = (s) => { for (let i = 0; i < 3; i++) s = s.replace(/\{([A-Z0-9]+)\}/g, (m, k) => (k === "W" ? `(?<win>${W})` : d.vars[k] ?? m)); return s; };
   const a = d.answer, w = (p, end = "") => new RegExp(`${end || "(?:^| )"}(?:${p})(?= |$)`, "u");
   ANSWER = { no: w(a.no), yes: w(a.yes), weak: w(a.weak), no0: w(a.no, "^"), yes0: w(a.yes, "^"), soft: new RegExp(`(?:^| )(?:${a.weak}|${a.fill})(?= |$)`, "gu") };
-  DATA = { ...d, rules: d.rules.map((r) => ({ ...r, rx: new RegExp(`^(?:${exp(r.re)})$`, "u") })), windows: d.windows.map(([p, id]) => [new RegExp(`^(?:${p})$`, "u"), id]) };
+  DATA = { ...d, norm: d.norm.map(([p, to]) => [exp(p), to]), rules: d.rules.map((r) => ({ ...r, rx: new RegExp(`^(?:${exp(r.re)})$`, "u") })), windows: d.windows.map(([p, id]) => [new RegExp(`^(?:${p})$`, "u"), id]) };
   return DATA;
 }
 export const helpItems = () => DATA?.help || [];
@@ -30,7 +30,7 @@ export function normText(text) {
 }
 
 /**
- * Cümle bir ekran komutuysa { action, target, mode, n, say } döner; değilse null (yapay zekâya gider).
+ * Cümle bir ekran komutuysa { action, target, mode, n, color, say } döner; değilse null (yapay zekâya gider).
  * has: { part(ad) → bool, project(ad) → bool }: "servoyu göster" yalnız ekrandaki projede servo varsa komuttur.
  */
 export function parseVoice(text, has = {}) {
@@ -39,7 +39,7 @@ export function parseVoice(text, has = {}) {
     const m = r.rx.exec(s); if (!m) continue;
     const g = m.slice(1).filter((x, i) => x !== undefined && x !== m.groups?.win), win = m.groups?.win ? DATA.windows.find(([p]) => p.test(m.groups.win))?.[1] || m.groups.win : "";
     const fill = (v) => String(v ?? "").replace(/\$w/g, win).replace(/\$(\d)/g, (_, k) => g[k - 1] ?? "").trim(), o = { action: r.do.action, say: fill(r.say) };
-    for (const k of ["target", "mode", "n"]) if (r.do[k] !== undefined) o[k] = fill(r.do[k]);
+    for (const k of ["target", "mode", "n", "color"]) if (r.do[k] !== undefined) o[k] = fill(r.do[k]);
     if (o.n) o.n = +o.n; if (r.need && !has[r.need]?.(o.target)) continue;
     return o;
   }

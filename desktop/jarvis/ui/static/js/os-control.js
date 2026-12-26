@@ -7,6 +7,8 @@ import { helpItems, parseVoice } from "./os-voice.js";
 import { findProject } from "./os-projects.js";
 
 const VIEWS = ["top", "front", "side", "iso"];
+/** Ekran eylemlerinin Türkçe adı (aktivite ve günlük için). */
+export const ACTION_TR = { open_app: "aç", close_window: "kapat", minimize_window: "küçült", restore_window: "geri getir", focus_window: "öne al", maximize_window: "büyüt", snap_window: "taşı", minimize_all: "hepsini küçült", arrange: "düzenle", switch_desktop: "masaüstü", move_to_desktop: "masaüstüne taşı", notify: "bildirim", notes: "bildirimler", fullscreen: "tam ekran", reset_layout: "yerleşimi sıfırla", second_screen: "2. monitör", glass: "saydamlık", projects: "projeler", project_open: "proje aç", project_view: "görünüm", project_part: "parça göster", project_paint: "boya", clear_screen: "temizle", keep_panels: "paneli tut", auto_panels: "otomatik panel", voice_help: "sesli komutlar", hands_free: "eller serbest" };
 const fail = (t) => { throw new Error(t); };
 const isPanel = (t) => !t || /^(son |bu |açık )?panel(i|e)?$/i.test(t);
 
@@ -38,6 +40,7 @@ export function screenControl(d) {
       case "projects": return ready().then(() => { if (os()) { ws.setDesk(3); if (ws.wins.get("galeri")?.hidden) ws.show("galeri", true); } else if (deck()) deck().gallery(); else d.files?.(); return cmd("list"); });
       case "project_open": return ready().then(async () => { const text = t === "next" || t === "prev" ? await cmd(t) : await cmd("open", t); stage(); return text; });
       case "project_view": return ready().then(async () => { const v = m || t; stage(); return VIEWS.includes(v) ? cmd("view", v) : cmd(v); });
+      case "project_paint": return ready().then(async () => { const text = await cmd("paint", { color: String(ev.color || m || ""), part: t }); stage(); return text; });
       case "project_part": return ready().then(async () => { const text = await cmd("part", t); stage(); return text; });
       case "open_app":
         if (/^(projeler(im)?|proje galerisi|galeri)$/i.test(t)) return control({ action: "projects" });
@@ -60,7 +63,7 @@ export function screenControl(d) {
 
   /** Söylenen/yazılan cümle ekran komutuysa uygular → { text, cmd }; değilse null (istek yapay zekâya gider). */
   async function say(text) {
-    const c = parseVoice(text, { project: (q) => findProject(bench.list, q) >= 0, part: (q) => !!bench.findPart(q), focus: () => true }); if (!c) return null;
+    const c = parseVoice(text, { project: (q) => findProject(bench.list, q) >= 0, part: (q) => !!bench.findPart(q), stage: () => !!bench.sc, focus: () => true }); if (!c) return null;
     try { const r = await run(c); return { text: c.say || cap(r), cmd: c, ok: true }; } catch (e) { return { text: cap(e.message), cmd: c, ok: false }; }
   }
 

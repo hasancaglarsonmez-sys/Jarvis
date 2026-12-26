@@ -1,5 +1,5 @@
 {
-  "_": "Sesli ekran komutları: arayüz (js/os-voice.js) ve PC (jarvis/agent/osvoice.py) aynı dosyayı okur. norm: sırayla uygulanan düzeltmeler; vars: {AD} kısaltmaları; windows: söylenen pencere adı → kimlik; rules: tam eşleşen cümle → eylem. need: part/project → ekrandaki projede öyle bir parça/kayıtlı proje varsa; focus → Jarvis penceresi öndeyse. answer: onay sorusuna yanıt.",
+  "_": "Sesli ekran komutları: arayüz (js/os-voice.js) ve PC (jarvis/agent/osvoice.py) aynı dosyayı okur. norm: sırayla uygulanan düzeltmeler; vars: {AD} kısaltmaları; windows: söylenen pencere adı → kimlik; rules: tam eşleşen cümle → eylem. need: part/project → ekrandaki projede öyle bir parça/kayıtlı proje varsa; stage → sahnede çizimi olan bir proje varsa; focus → Jarvis penceresi öndeyse. answer: onay sorusuna yanıt.",
   "norm": [
     ["[’'`´\"“”]", ""],
     ["(\\d)\\.(?=\\D|$)", "$1#"],
@@ -14,6 +14,7 @@
     ["(?<!\\S)birinci(?!\\S)", "1."], ["(?<!\\S)ikinci(?!\\S)", "2."], ["(?<!\\S)üçüncü(?!\\S)", "3."], ["(?<!\\S)dördüncü(?!\\S)", "4."], ["(?<!\\S)beşinci(?!\\S)", "5."],
     ["(?<!\\S)altıncı(?!\\S)", "6."], ["(?<!\\S)yedinci(?!\\S)", "7."], ["(?<!\\S)sekizinci(?!\\S)", "8."], ["(?<!\\S)dokuzuncu(?!\\S)", "9."], ["(?<!\\S)onuncu(?!\\S)", "10."],
     ["(?<!\\S)(\\d+) numaralı(?!\\S)", "$1."],
+    ["(?<!\\S)({RENK}) ve (?=(?:{RENK})(?!\\S))", "$1 "],
     ["^ | $", ""]
   ],
   "vars": {
@@ -21,14 +22,19 @@
     "OBJ1": "(?:bunu|şunu|onu|bu projeyi|projeyi|devreyi|modeli|parçaları|hepsini|her şeyi) ",
     "SHOW": "(?:göster|aç|getir|ekrana getir|ekranda göster|yansıt)",
     "AZ": "(?:(?:biraz|azıcık|daha|iyice|biraz daha) )?",
-    "BU": "(?:(?:bu|şu|o|son|açık|öndeki) )?"
+    "BU": "(?:(?:bu|şu|o|son|açık|öndeki) )?",
+    "METAL": "altın|gümüş|krom|çelik|bakır|bronz|titanyum|karbon",
+    "RENK": "{METAL}|kırmızı|kızıl|bordo|turuncu|sarı|yeşil|lacivert|turkuaz|mavi|mor|pembe|beyaz|siyah|gri",
+    "RENGE": "altına|gümüşe|kroma|çeliğe|bakıra|bronza|titanyuma|karbona|kırmızıya|kızıla|bordoya|turuncuya|sarıya|yeşile|laciverte|turkuaza|maviye|mora|pembeye|beyaza|siyaha|griye",
+    "RENKLI": "(?:(?:{RENK}) )?(?:{RENGE}|(?:{RENK})(?: reng(?:i|e|ine|inde)| kaplama|y?l[ae])?)",
+    "BOYA": "(?:yap|olsun|boya|kapla|göster|çevir|döndür)"
   },
   "windows": [
     ["sohbet(?:i|e)?(?: penceresi(?:ni)?)?", "sohbet"], ["harita(?:yı|ya)?", "harita"], ["navigasyon(?:u|a)?", "navigasyon"], ["kimya(?:yı| penceresi(?:ni)?| laboratuvarı(?:nı)?)?", "kimya"],
     ["fizik(?: penceresi(?:ni)?| simülasyonu(?:nu)?| laboratuvarı(?:nı)?)", "fizik"], ["simülatör(?:ü|e)?", "simülatör"], ["web ajanı(?:nı)?", "web ajanı"],
     ["kod penceresi(?:ni)?", "kod"], ["terminal penceresi(?:ni)?", "terminal"], ["sistem penceresi(?:ni)?", "sistem"], ["ekran penceresi(?:ni)?", "ekran"], ["aktivite penceresi(?:ni)?", "aktivite"],
     ["işlemler(?:i| penceresi(?:ni)?)", "işlemler"], ["bağlantı penceresi(?:ni)?", "bağlantı"], ["ses penceresi(?:ni)?", "ses"], ["hızlı komutlar(?:ı)?", "hızlı komut"],
-    ["proje (?:sahnesi|penceresi)(?:ni)?", "proje"], ["parça listesi(?:ni)?|parçalar penceresi(?:ni)?", "parçalar"], ["görünüşler(?:i| penceresi(?:ni)?)", "görünüşler"], ["jarvis ayarları(?:nı)?", "ayarlar"]
+    ["proje (?:sahnesi|penceresi)(?:ni)?", "proje"], ["parça listesi(?:ni)?|parçalar penceresi(?:ni)?", "parçalar"], ["görünüşler(?:i| penceresi(?:ni)?)", "görünüşler"], ["yakın plan(?:ı| penceresi(?:ni)?)?|detay penceresi(?:ni)?", "yakın plan"], ["(?:dünya|yerküre)(?:yı| penceresi(?:ni)?| haritası(?:nı)?)", "dünya"], ["jarvis ayarları(?:nı)?", "ayarlar"]
   ],
   "rules": [
     { "re": "(?:(?:bütün|tüm|açık|ekrandaki) )*panelleri(?: hepsini)? (?:kapat|temizle|kaldır|topla)|ekranı (?:temizle|boşalt|sadeleştir)", "do": { "action": "clear_screen" }, "say": "Panelleri topladım." },
@@ -61,6 +67,11 @@
     { "re": "{OBJ}(?:yandan|sağdan|soldan) (?:göster|bak|görelim)|yan(?:dan)? (?:görünüş|görünüm)(?:ü|e)?(?: göster| geç)?", "do": { "action": "project_view", "mode": "side" }, "say": "Yandan görünüş." },
     { "re": "{OBJ}çaprazdan (?:göster|bak)|perspektif(?:e|ten)?(?: görünüm(?:e)?)?(?: geç| göster)?", "do": { "action": "project_view", "mode": "iso" }, "say": "Perspektif görünüş." },
     { "re": "görünümü (?:sıfırla|düzelt)|normal (?:görünüme|haline) (?:dön|getir)|{OBJ}eski haline (?:dön|getir)", "do": { "action": "project_view", "mode": "reset" }, "say": "Görünümü sıfırladım." },
+    { "re": "(?:boyayı|boyaları|rengi|renkleri) (?:kaldır|sil|temizle|sıfırla|geri al)|{OBJ}(?:gerçek|kendi|orijinal|asıl|eski) (?:rengin[ei]|renginde|renge|renklerin[ei]|renklerinde|renklere)(?: geri)? (?:dön|getir|göster|yap|boya|çevir|döndür|geç)", "do": { "action": "project_paint", "color": "gerçek" }, "need": "stage" },
+    { "re": "(?:bunu|şunu|onu|bu projeyi|projeyi|devreyi|modeli|çizimi|tamamını|hepsini|her şeyi) (?:(?:biraz|komple|tamamen|baştan aşağı) )?({RENKLI}) {BOYA}", "do": { "action": "project_paint", "color": "$1" }, "need": "stage" },
+    { "re": "((?:{METAL})(?: (?:{RENK}))?(?: rengi| kaplama)?|(?:{RENK}) (?:{RENK})(?: rengi)?) (?:yap|olsun|kapla|boya)|((?:(?:{RENK}) )?(?:{RENGE}|(?:{RENK}) rengi(?:ne)?)) (?:boya|çevir)", "do": { "action": "project_paint", "color": "$1" }, "need": "stage" },
+    { "re": "(?:(?:buna|şuna|ona|projeye|modele|içine|üstüne|üzerine) )?(?:(?:biraz|biraz da|azıcık|bir parça|bir tutam) )*({RENK})(?: renk| rengi)?(?: de| da)? (?:ekle|kat|serp)", "do": { "action": "project_paint", "color": "+$1" }, "need": "stage" },
+    { "re": "(.{2,34}?) (?:parçasını |kısmını |rengini )?({RENKLI}) {BOYA}", "do": { "action": "project_paint", "target": "$1", "color": "$2" }, "need": "part" },
     { "re": "(.{2,34}?) parçasını (?:göster|işaretle|bul|yaklaştır|büyüt)", "do": { "action": "project_part", "target": "$1" }, "need": "part" },
     { "re": "(.{2,34}?) (?:göster|işaretle|yaklaştır|nerede|nereye bağlı|hangi pinde|hangi pine bağlı)", "do": { "action": "project_part", "target": "$1" }, "need": "part" },
 
@@ -103,7 +114,7 @@
   },
   "help": [
     ["Projeler", ["Projelerimi göster", "Mesafe radarı projesini aç", "Sonraki proje", "Son projeyi göster"]],
-    ["Proje çizimi", ["Parçalarına ayır", "Birleştir", "Render al", "Döndür", "Yaklaştır", "Üstten göster", "Servoyu göster"]],
+    ["Proje çizimi", ["Parçalarına ayır", "Birleştir", "Render al", "Döndür", "Yaklaştır", "Üstten göster", "Servoyu göster", "Bunu altın yap", "Biraz kırmızı ekle", "Gerçek rengine dön"]],
     ["Paneller", ["Paneli büyüt", "Paneli sağa al", "Panel kalsın", "Paneli kapat", "Ekranı temizle", "Otomatik panelleri kapat"]],
     ["Pencereler", ["Haritayı aç", "Sohbeti büyüt", "2. masaüstüne geç", "Pencereleri düzenle", "İkinci monitörü aç", "Tam ekran"]],
     ["Konuşma", ["Canlı moda geç", "Eller serbest modu aç", "Dur", "Evet / hayır (onay)", "Bana bir mesafe radarı yap", "Hava nasıl?"]]

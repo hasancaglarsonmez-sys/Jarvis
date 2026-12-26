@@ -16,7 +16,7 @@ import { qrSvg, pairLink, parsePairLink, scanQR } from "./phone.js";
 import { spectralSphere, dictation, filmTheme, setFilmTheme } from "./film.js";
 import { Bench, BENCH_TOOLS } from "./os-bench.js";
 import { Director, toolLabel, autoMode, setAutoMode } from "./os-director.js";
-import { screenControl } from "./os-control.js";
+import { screenControl, ACTION_TR } from "./os-control.js";
 import { Deck } from "./os-deck.js";
 import { loadRules, hintLines } from "./os-voice.js";
 import { perfMode, setPerfMode } from "./perf.js";
@@ -177,7 +177,7 @@ export function initUI(app) {
   function userHtml(text) {
     const { text: rest, files } = splitFiles(text);
     const chips = files.map((f) => `<span class="att-chip">${/\.(jpe?g|png|gif|webp|heic|heif)$/i.test(f.name) ? "🖼" : "📄"} ${esc(f.name)}${f.lines ? ` · ${f.lines} satır` : ""}</span>`).join("");
-    return md(rest) + (chips ? `<div class="att-chips">${chips}</div>` : "");
+    return (/\n|```/.test(rest) ? md(rest) : inline(esc(rest))) + (chips ? `<div class="att-chips">${chips}</div>` : "");
   }
   function ensureAssistant() {
     if (!S.current) { S.current = addMsg("assistant", ""); S.current._raw = ""; S.current.classList.add("typing"); }
@@ -265,6 +265,12 @@ export function initUI(app) {
     while (activity.children.length > 80) activity.lastChild.remove();
     sub("› " + toolLabel(ev.name).toLocaleLowerCase("tr"));
   }
+  /** Yapay zekâya gitmeden uygulanan ekran komutu da aktivitede görünür (araç çağrısı sürüyorsa satırı zaten vardır). */
+  function actNote(name, args, ok) {
+    if ([...activity.querySelectorAll(".act.run .name")].some((e) => e.textContent.startsWith("os_control"))) return;
+    const el = document.createElement("div"); el.className = "act " + (ok ? "ok" : "fail"); el.innerHTML = `<div class="name">${ok ? "✓" : "✗"} ${esc(name)}<span class="t">${new Date().toLocaleTimeString("tr", { hour12: false })}</span></div><div class="args">${esc(args)}</div>`;
+    activity.prepend(el); while (activity.children.length > 80) activity.lastChild.remove();
+  }
   function actEnd(ev) {
     const el = document.getElementById("act-" + ev.id);
     if (!el) return;
@@ -292,6 +298,7 @@ export function initUI(app) {
     let text = "", ok = true;
     try { text = await screen.run(ev); } catch (e) { ok = false; text = e.message || String(e); }
     ws?.log(ok ? "sys" : "err", "OS · " + (ev.action || "") + " · " + text);
+    if (ev.action !== "notify") actNote("ekran · " + (ACTION_TR[ev.action] || ev.action || ""), text, ok);
     if (!ok && ev.action === "notify" && !ws?.on) { ok = true; text = "bildirim sohbete yazıldı"; sys("✦ " + [ev.title, ev.text].filter(Boolean).join(": ")); }
     else if (!ok && !ev.id) sys("◇ " + text);
     sendScreen();   // önce yeni ekran durumu: hemen ardından gelen "servoyu göster" yeni projede aransın
@@ -330,6 +337,7 @@ export function initUI(app) {
 
   // ----------------------------------------------------- ATÖLYE (tam ekran)
   const ws = typeof document !== "undefined" ? new Workshop({ onExit: () => $("#btn-ws")?.classList.remove("on") }) : null;
+  if (ws) ws.home = () => app.settings?.homeLocation || "";   // DÜNYA penceresindeki ev işareti
   const addCard = (el) => { $("#welcome").classList.add("hidden"); messages.appendChild(el); while (messages.children.length > 200) messages.firstChild.remove(); scroll(); };
   // PROJE TEZGÂHI: yapılan projelerin canlı teknik çizimi (Jarvis OS'un ve telefonun sahnesi aynı tezgâhı çizer)
   const bench = new Bench({
@@ -776,7 +784,7 @@ export function initUI(app) {
 
   /** Söz bir ekran komutuysa ("parçalarına ayır", "paneli kapat") yapay zekâya gitmeden uygulanır → söylenecek yanıt; değilse "". */
   async function screenCommand(text, via = "ui") {
-    const r = await screen.say(text); if (!r) return "";
+    const r = await screen.say(text); if (!r) return ""; actNote("ekran · " + (ACTION_TR[r.cmd?.action] || r.cmd?.action || ""), r.text, r.ok);
     handle({ type: "user_message", text, source: via === "voice" ? "voice" : "ui", screen: true });
     handle({ type: "assistant_message", text: r.text, final: true, fast: true, session: "screen" });
     return r.text;

@@ -143,7 +143,9 @@ body.film.workshop #status-sub { font: 600 9.5px var(--cond); letter-spacing: .1
 /* dikte SES penceresinin bandında; başka masaüstünde sahnenin altında altyazı gibi */
 body.film.workshop #flank-r { display: block; position: absolute; padding: 0; margin: 0; width: auto; max-width: none; border: 0; background: none; box-shadow: none; pointer-events: none; overflow: hidden; }
 body.film.workshop .ws-win[data-id="globe"] #flank-r { left: 0; right: 0; top: 0; bottom: auto; height: calc(40% - 28px); }
-#ws-wins > #flank-r, body.film.workshop #ws-wins > #flank-r { left: var(--sl, 27.9%); right: auto; top: auto; bottom: 5%; width: max(32%, 380px); max-height: 40%; z-index: 7000; }
+#ws-wins > #flank-r, body.film.workshop #ws-wins > #flank-r { left: auto; right: 28.6%; top: auto; bottom: 1.2%; width: max-content; min-width: 260px; max-width: 38%; max-height: 24%; z-index: 7000; }
+@media (max-width: 1499px) { #ws-wins > #flank-r, body.film.workshop #ws-wins > #flank-r { min-width: 180px; max-width: 24.5%; bottom: 1%; } body.film.workshop #ws-wins > #flank-r #dictation .dl { font-size: 12.5px; } body.film.workshop #ws-wins > #flank-r #dictation .dl.ai { font-size: 11px; } }
+#ws-wins > #flank-r #dictation .dl:is(.step:not(:last-child), .old, :nth-last-child(n+5)) { display: none; }   /* başka masaüstünde yalnız son söz ve yanıt */
 body.film.workshop #flank-r > h3, body.film.workshop #flank-r::before, body.film.workshop #flank-r::after { display: none; }
 body.film.workshop #flank-r:not(:has(#dictation.on)) { display: none; }
 body.film #dictation.on { padding: 9px 12px 10px; background: linear-gradient(180deg, rgba(41, 100, 118, .9), rgba(24, 91, 110, .86)); border-top: 1px solid rgba(178, 233, 240, .5); border-bottom: 1px solid rgba(178, 233, 240, .3); gap: 5px; animation: dlin .3s ease-out; }
@@ -232,6 +234,7 @@ body.film #composer #input::placeholder { white-space: nowrap; }
 body.film #composer .bar { border-color: rgba(140, 184, 194, .5); background: rgba(6, 13, 18, .74); }
 body.film .send { background: linear-gradient(180deg, #4e94a3, #2b6a7a); color: #fff; }
 body.film .act { border-left-color: rgba(116, 164, 176, .5); background: rgba(16, 42, 53, .35); } body.film .act.run { border-left-color: #fff; }
+body.film #activity:empty::before { content: "Henüz iş yok. Jarvis bir araç kullandığında adımları burada sıralanır."; display: block; padding: 10px 12px; font: 500 12px/1.5 var(--cond); letter-spacing: .03em; color: #7fa0ac; }
 body.film .drawer .inner { background: #0a1217; border-left-color: rgba(140, 184, 194, .45); } body.film .drawer header .icon { color: #e6f3f5; border-color: rgba(200, 222, 228, .4); background: rgba(4, 9, 12, .3); }
 body.film fieldset { border-color: rgba(116, 164, 176, .35); }
 body.film .gem-key label a { color: #fff; }

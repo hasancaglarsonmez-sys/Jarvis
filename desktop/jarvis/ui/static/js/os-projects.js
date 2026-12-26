@@ -9,6 +9,9 @@ import { boardKey, boardModel, findPin, compModel, compPin, compKind } from "./o
 import { normalize, attrsOf, label as compLabel, boardId, bom as bomOf } from "./circuit.js";
 import { wireModel } from "./panel-spec.js";
 
+/** 3D modeldeki malzemelerin Türkçe adı (ekrandaki listeler için). */
+export const MATERIAL_TR = { gold: "altın", steel: "çelik", aluminum: "alüminyum", titanium: "titanyum", chrome: "krom", copper: "bakır", brass: "pirinç", red: "kırmızı boya", carbon: "karbon", plastic: "plastik", rubber: "kauçuk", glass: "cam", pcb: "devre kartı", wood: "ahşap", led: "ışık", energy: "ışık" };
+
 export const KIND = { devre: "DEVRE", model: "3D MODEL", kod: "YAZILIM" };
 const WIRE = { black: "#3a444c", red: "#e5392f", orange: "#f08a24", green: "#3fae5a", blue: "#2f86e0", yellow: "#f0cf34", purple: "#9a4bc4", cyan: "#23b6c9", magenta: "#d63d78", gray: "#8b969c", white: "#dfe6ea", limegreen: "#86c440", brown: "#8a5a34" };
 const TEXT = /\.(ino|c|cc|cpp|h|hpp|py|js|mjs|cjs|jsx|ts|tsx|html?|css|scss|json|md|txt|ya?ml|toml|ini|sh|ps1|bat|java|kt|cs|go|rs|rb|php|swift|dart|lua|sql|xml|vue|svelte)$/i;

@@ -28,7 +28,8 @@ def cases(name):
 
 # ------------------------------------------------------------- cümleler
 def test_voice_commands_match_the_ui():
-    has = {"part": lambda p: "servo" in p, "project": lambda p: "radar" in p, "focus": lambda _: True}
+    has = {"part": lambda p: "servo" in p, "project": lambda p: "radar" in p, "stage": lambda _: True,
+           "focus": lambda _: True}
     for text, want in cases("voice_cases.json"):
         got = osvoice.parse(text, has)
         if got:
@@ -56,6 +57,7 @@ def test_screen_state_is_trimmed_and_answers_conditions():
     s.update("host", STATE, page)
     has = s.has("host")
     assert has["part"]("servo") and not has["part"]("motor") and has["focus"]("")
+    assert has["stage"]("") and not s.has("remote")["stage"]("")   # boyanacak çizim var / yok
     assert has["project"]("mesafe radarı") and has["project"]("çizgi izleyen") and not has["project"]("uçak")
     text = s.prompt("host")
     assert "Mesafe Radarı" in text and "SG90 servo" in text and "masaüstü 2" in text and "Hava İstanbul" in text
@@ -108,6 +110,17 @@ async def test_os_control_says_when_no_screen_is_open():
     r = await panels.os_control("clear_screen", ctx=ctx)
     assert not r.ok and "Telefonun" in r.text
     assert hub.ready("host") and not hub.ready("remote")
+
+
+async def test_paint_color_reaches_the_screen():
+    hub, seen = hub_with(), []
+    ui(hub, lambda ev: {"text": "gövde altın renginde", "ok": True}, seen)
+    ctx = SimpleNamespace(bus=hub.bus, source="voice", agent=SimpleNamespace(media=hub))
+    r = await panels.os_control("project_paint", target="gövde", color="altın", ctx=ctx)
+    assert r.ok and r.text == "Gövde altın renginde."
+    assert (seen[0]["color"], seen[0]["target"]) == ("altın", "gövde")
+    r = await panels.os_control("project_paint", ctx=ctx)          # renk söylenmemiş: ekrana hiç gitmez
+    assert not r.ok and "color" in r.text and len(seen) == 1
 
 
 def test_os_control_actions_cover_every_voice_rule():

@@ -108,7 +108,7 @@ const CMDS = {
   ekran2: "screen2", monitör2: "screen2", monitor2: "screen2", "2.monitör": "screen2", tam: "full", f11: "full", fullscreen: "full",
   temizle: "clear", clear: "clear", cls: "clear", durum: "status", status: "status", ls: "list", liste: "list", ps: "list",
   tanı: "diag", diag: "diag", sıfırla: "reset", reset: "reset", kod: "code", code: "code",
-  proje: "project", project: "project", dir: "dir", dizin: "dir", çizim: "view", görünüm: "view", view: "view", parça: "part", part: "part",
+  proje: "project", project: "project", dir: "dir", dizin: "dir", çizim: "view", görünüm: "view", view: "view", parça: "part", part: "part", boya: "paint", renk: "paint", paint: "paint",
 };
 const VIEWS = { parçala: "explode", patlat: "explode", birleştir: "assemble", topla: "assemble", render: "render", çizgi: "lines", döndür: "spin", dur: "stop", yaklaş: "zoom_in", uzaklaş: "zoom_out", üst: "top", ön: "front", yan: "side", perspektif: "iso", sıfırla: "reset" };
 const MODES = { dağınık: "collage", collage: "collage", film: "collage", ızgara: "tile", izgara: "tile", tile: "tile", grid: "tile", odak: "focus", focus: "focus", sıfırla: "reset", reset: "reset" };
@@ -122,6 +122,7 @@ export const CLI_HELP = [
   "  bildir <metin>   ·   ekran2 (2. monitör)   ·   tam (F11)",
   "  proje [ad|sonraki|önceki]   ·   dir [proje]",
   "  çizim <parçala|birleştir|render|döndür|üst|ön|yan>   ·   parça <ad>",
+  "  boya <altın|kırmızı|… |gerçek>   (yalnız ekrandaki önizleme)",
   "  durum · liste · tanı · kod · temizle",
   "  başka her şey Jarvis'e gider (ör. \"hava nasıl\")",
 ];
@@ -163,6 +164,7 @@ export async function execCli(ws, line, print = () => {}) {
     case "project": return [await ctl({ action: "project_open", target: { sonraki: "next", önceki: "prev" }[arg.toLocaleLowerCase("tr")] || arg })];
     case "view": return [await ctl({ action: "project_view", mode: VIEWS[(args[0] || "").toLocaleLowerCase("tr")] || args[0] || "" })];
     case "part": return [await ctl({ action: "project_part", target: arg })];
+    case "paint": return [await ctl({ action: "project_paint", color: arg })];
     case "dir": return dirLines(ws.bench, arg).map(([, t]) => t);
     case "diag": return diagnose(ws, print);
     default:

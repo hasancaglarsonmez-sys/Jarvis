@@ -38,7 +38,7 @@ def _data() -> dict:
                    "yes0": re.compile(rf"(?:{a['yes']})(?= |$)"),
                    "soft": re.compile(rf"(?:^| )(?:{a['weak']}|{a['fill']})(?= |$)")},
         "ask": d["ask"],
-        "norm": [(re.compile(p), _to(r)) for p, r in d["norm"]],
+        "norm": [(re.compile(expand(p)), _to(r)) for p, r in d["norm"]],
         "windows": [(re.compile(p), i) for p, i in d["windows"]],
         "rules": [{**r, "rx": re.compile(expand(r["re"]))} for r in d["rules"]],
     }
@@ -56,9 +56,9 @@ def normalize(text: str) -> str:
 
 
 def parse(text: str, has: Optional[dict[str, Callable[[str], bool]]] = None) -> Optional[dict]:
-    """Cümle bir ekran komutuysa {"action", "target", "mode", "n", "say"}; değilse None.
+    """Cümle bir ekran komutuysa {"action", "target", "mode", "n", "color", "say"}; değilse None.
 
-    has: {"project": ad → bool, "part": ad → bool}; koşullu kurallar yalnız karşılığı varsa eşleşir."""
+    has: {"project": ad → bool, "part": ad → bool, "stage": … → bool}; koşullu kurallar yalnız karşılığı varsa eşleşir."""
     s = normalize(text)
     if not s or len(s) > 90 or re.search(r" (?:ve|sonra) ", s):
         return None
@@ -78,7 +78,7 @@ def parse(text: str, has: Optional[dict[str, Callable[[str], bool]]] = None) -> 
                           if int(k.group(1)) <= len(groups) else "", v).strip()
 
         out: dict = {"action": rule["do"]["action"], "say": fill(rule.get("say"))}
-        for k in ("target", "mode", "n"):
+        for k in ("target", "mode", "n", "color"):
             if k in rule["do"]:
                 out[k] = fill(rule["do"][k])
         if "n" in out:

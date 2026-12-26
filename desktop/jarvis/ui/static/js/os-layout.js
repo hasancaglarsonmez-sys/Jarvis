@@ -91,30 +91,43 @@ export function deskLayout(w = 1920, h = 1000) {
     put("sys", 0.5, 0.9, 15.4, sysH); put("quick", 24.3, end - px(98), 26.6, px(98)); put("code", 59.2, 1.3, 19.8, 45.4); put("core", 13.9, 3.4, 12.7, px(152));
     put("proc", 48.6, 78.4, 24.4, 20.4); put("term", 55.6, 41.2, 21.8, 41); put("modes", 9.8, mY, 15.4, mH); put("globe", 77.2, 2.2, 22, 54.6);
     put("comms", 0.9, cY, 24.6, end - cY, 0);
-    put("atolye", 22.4, 0, 60.4, 99.6, 2); put("dizin", 0.5, 1, 23.6, cY + 0.8, 2); put("gorunus", 73.4, 2.6, 22.8, 42.6, 2); put("parca", 78, 39.8, 21.4, end - 39.8, 2);
+    put("atolye", 22.4, 0, 60.4, 99.6, 2); put("dizin", 0.5, 1, 23.6, cY + 0.8, 2); put("gorunus", 73.4, 2.6, 22.8, 36.4, 2); put("parca", 72.6, 66.2, 26.6, end - 66.2, 2); put("yakin", 77.6, 35.6, 22, 35.4, 2);
     put("galeri", 22.6, 0.2, 77.2, end, 3); put("graphs", 0.6, 1.4, 22.8, cY + 0.4, 3);
-    put("nodes", 0.5, 1, 25.6, cY + 0.8, 4); put("screen", 26.6, 2.6, 45.4, 58.6, 4); put("activity", 69.2, 7.8, 27.6, 71.4, 4); put("game", 40.4, 47.8, 38, 50.6, 4);
+    put("nodes", 0.5, 1, 25.6, cY + 0.8, 4); put("screen", 26.6, 2.6, 45.4, 54.6, 4); put("dunya", 29.2, 54.2, 43.6, end - 54.2, 4); put("activity", 69.2, 7.8, 27.6, 71.4, 4); put("game", 40.4, 47.8, 38, 50.6, 4);
   } else {
     put("proje", 31.4, 0, 42.4, 77.4); put("sys", 0.5, 0.9, 20.6, sysH); put("core", 17.8, 3.8, 17.4, px(152)); put("proc", 37.2, 75.6, 30.6, end - 75.6);
     put("term", 60.2, 49.6, 33, 45); put("modes", 12.8, mY, 21, mH); put("globe", 67.6, 1.8, 31.8, 52); put("comms", 0.8, cY, 33.8, end - cY, 0);
-    put("atolye", 32, 0, 48.6, 99.6, 2); put("dizin", 2.2, px(84), 31.2, cY - px(76), 2); put("quick", 0.5, 0.9, 32.6, px(96), 2); put("gorunus", 71.4, 2.6, 26.4, 41, 2); put("parca", 75.2, 39.6, 24.2, end - 39.6, 2);
+    put("atolye", 32, 0, 48.6, 99.6, 2); put("dizin", 2.2, px(84), 31.2, cY - px(76), 2); put("quick", 0.5, 0.9, 32.6, px(96), 2); put("gorunus", 71.4, 2.6, 26.4, 36, 2); put("parca", 70.6, 68.6, 28.6, end - 68.6, 2); put("yakin", 75.2, 35.4, 24.4, 37.4, 2);
     put("galeri", 32.4, 0.2, 67.2, end, 3); put("graphs", 0.6, 1.2, 32, cY + 0.6, 3);
     put("net", 34, 40.6, 40, end - 40.6, 4); put("nodes", 0.6, 1.2, 32.4, cY + 0.6, 4); put("screen", 35.6, 2, 37.4, 46, 4); put("activity", 68.8, 46.8, 30.4, end - 46.8, 4); put("code", 66.4, 5.4, 31.6, 46.6, 4); put("game", 47, 30, 34, 44, 4);
   }
   return o;
 }
 
+/** Aralıkların birleşim uzunluğu: [[başlangıç, bitiş], …]. */
+function spanLen(list) {
+  let sum = 0, end = -Infinity;
+  for (const [a, b] of [...list].sort((p, q) => p[0] - q[0])) { if (b <= end) continue; sum += b - Math.max(a, end); end = b; }
+  return sum;
+}
+
 /**
  * Öndeki pencerelerin arkadakinden kapattığı kenar payları (alanla aynı birimde): { l, r, t, b }.
- * Yalnız bir kenarı boydan boya (%42'den çok) örten pencere sayılır; köşeden binenler içeriği kaydırmaz.
+ * Bir kenarın %42'sinden çoğunu tek başına ya da yan yana örten pencereler sayılır; yalnız köşeden binenler içeriği kaydırmaz.
  */
 export function coverInsets([x, y, w, h], front = []) {
-  const o = { l: 0, r: 0, t: 0, b: 0 }, e = 0.6;
+  const o = { l: 0, r: 0, t: 0, b: 0 }, e = 0.6, S = { l: [], r: [], t: [], b: [] };   // kenar → [başlangıç, bitiş, derinlik]
   for (const [fx, fy, fw, fh] of front) {
     const x0 = Math.max(x, fx), x1 = Math.min(x + w, fx + fw), y0 = Math.max(y, fy), y1 = Math.min(y + h, fy + fh), ow = x1 - x0, oh = y1 - y0;
     if (ow <= 0 || oh <= 0) continue;
-    if (oh > h * 0.42 && ow < w * 0.45) { if (x0 - x < e) o.l = Math.max(o.l, x1 - x); else if (x + w - x1 < e) o.r = Math.max(o.r, x + w - x0); }
-    else if (ow > w * 0.42 && oh < h * 0.5) { if (y0 - y < e) o.t = Math.max(o.t, y1 - y); else if (y + h - y1 < e) o.b = Math.max(o.b, y + h - y0); }
+    const side = ow < w * 0.45, one = oh > h * 0.42 && side, flat = ow > w * 0.42 && oh < h * 0.5;
+    if (one || (!flat && side && oh > h * 0.1)) { if (x0 - x < e) S.l.push([y0, y1, x1 - x]); else if (x + w - x1 < e) S.r.push([y0, y1, x + w - x0]); }
+    if (!one && (flat || (oh < h * 0.5 && ow > w * 0.1))) { if (y0 - y < e) S.t.push([x0, x1, y1 - y]); else if (y + h - y1 < e) S.b.push([x0, x1, y + h - y0]); }
+  }
+  // en derin pencereden başlayarak: örtülen pay kenarın %42'sini geçtiği an o derinlik kenar payıdır
+  for (const k of ["l", "r", "t", "b"]) {
+    const list = S[k].sort((p, q) => q[2] - p[2]), len = k === "l" || k === "r" ? h : w;
+    for (let i = 1; i <= list.length; i++) if (spanLen(list.slice(0, i)) > len * 0.42) { o[k] = list[i - 1][2]; break; }
   }
   return o;
 }

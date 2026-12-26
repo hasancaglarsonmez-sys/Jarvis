@@ -11,6 +11,7 @@ import { normalizeSpec, MATERIALS } from "./model3d/spec.js";
 import { wireModel } from "./panel-spec.js";
 import { wirePath } from "./os-projects.js";
 import { clamp, lerp } from "./os-draw.js";
+import { COAT_SLOTS } from "./os-paint.js";
 
 const D2R = Math.PI / 180;
 
@@ -53,7 +54,9 @@ function hullOf(boxes) {
   const a = pick(false), b = pick(true);
   return a.map((p, i) => [p, b[i]]);
 }
+let made = 0;
 function finish(sc, boxes) {
+  sc.id = ++made;
   sc.hull = hullOf(boxes);
   const ext = (k) => { const m = [Infinity, Infinity, Infinity], M = [-Infinity, -Infinity, -Infinity]; for (const h of sc.hull) for (let i = 0; i < 3; i++) { m[i] = Math.min(m[i], h[k][i]); M[i] = Math.max(M[i], h[k][i]); } return [m, M]; };
   const [m0, M0] = ext(0), [m1, M1] = ext(1);
@@ -62,10 +65,13 @@ function finish(sc, boxes) {
   sc.radius = Math.max(1, Math.hypot(...sc.size) / 2);
   return sc;
 }
-/** Çizimin ekranda kapladığı dikdörtgen (piksel, tam sayı): yalnız bu bölge kopyalanır. */
-export function bounds(sc, cam, W, H, ex = 0, pad = 8) {
-  const pr = projector(cam, W, H); let x0 = W, y0 = H, x1 = 0, y1 = 0;
-  for (const b of sc.boxes) for (let i = 0; i < 8; i++) { const [x, y] = pr([0, 1, 2].map((k) => ((i >> k) & 1 ? b.max[k] : b.min[k]) + b.exp[k] * ex)); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+/** Her parçanın ekranda kapladığı dikdörtgen: [x0, y0, x1, y1] piksel. */
+export function rects(sc, cam, W, H, ex = 0) {
+  const pr = projector(cam, W, H); return sc.boxes.map((b) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < 8; i++) { const [x, y] = pr([0, 1, 2].map((k) => ((i >> k) & 1 ? b.max[k] : b.min[k]) + b.exp[k] * ex)); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } return [x0, y0, x1, y1]; });
+}
+/** Dikdörtgenleri saran bölge (tam sayı, ekranın içinde) → [x, y, w, h]: WebGL'den yalnız burası kopyalanır. */
+export function cover(R, W, H, pad = 8) {
+  let x0 = W, y0 = H, x1 = 0, y1 = 0; for (const r of R) { x0 = Math.min(x0, r[0]); y0 = Math.min(y0, r[1]); x1 = Math.max(x1, r[2]); y1 = Math.max(y1, r[3]); }
   x0 = clamp(Math.floor(x0 - pad), 0, W); y0 = clamp(Math.floor(y0 - pad), 0, H); return [x0, y0, clamp(Math.ceil(x1 + pad), 0, W) - x0, clamp(Math.ceil(y1 + pad), 0, H) - y0];
 }
 /** Tek parça/grup için alt sahne (parça listesi çizimleri): aynı geometri, yalnız seçilen görünür. */
@@ -108,7 +114,7 @@ function build3(T, data, { quality = 0.62 } = {}) {
     const place = new T.Matrix4().compose(new T.Vector3(...it.pos), new T.Quaternion().setFromEuler(new T.Euler(0, (it.ry || 0) * D2R, 0)), new T.Vector3(it.k, it.k, it.k));
     const byId = new Map(spec.parts.map((p, i) => [p.id, { p, i }])), g = { group: it.group, id: it.id, name: it.name, value: it.value || "", board: !!it.board, exp: it.exp, min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity], size: it.size };
     const first = parts.length;
-    spec.parts.forEach((p) => parts.push({ index: parts.length, group: it.group, id: p.id, name: p.name, label: p.label || "", note: p.note || "", material: p.material, count: 0, anchor: null, exp: [0, 0, 0] }));
+    spec.parts.forEach((p) => parts.push({ index: parts.length, group: it.group, id: p.id, name: p.name, label: p.label || "", note: p.note || "", material: p.material, color: p.color || "", lit: !!MATERIALS[p.material]?.emissive, count: 0, anchor: null, exp: [0, 0, 0] }));
     for (const m of mdl.meshes) {
       const { p, i } = byId.get(m.userData.partId), part = parts[first + i], geo = m.geometry;
       M.multiplyMatrices(place, m.matrixWorld);
@@ -144,7 +150,7 @@ function build3(T, data, { quality = 0.62 } = {}) {
   }
   const no = Math.max(1, order - 1), nParts = parts.length;
   // ikinci boya ("kırmızı ekle"): modelde hacme göre birer atlayarak parçalar, devrede birer atlayarak bileşenler; gövde hep ana renkte
-  const vol = (q) => (q.size ? q.size[0] * q.size[1] * q.size[2] * Math.max(1, q.count) : 0), rank = new Map([...parts].sort((a, b) => vol(b) - vol(a)).map((q, i) => [q.index, i])), second = (q) => (data.items.length > 1 ? q.group % 2 : rank.get(q.part) % 2);
+  const vol = (q) => (q.size ? q.size[0] * q.size[1] * q.size[2] * Math.max(1, q.count) : 0), rank = new Map([...parts].sort((a, b) => vol(b) - vol(a)).map((q, i) => [q.index, i])), second = (q) => (data.items.length > 1 ? q.group : rank.get(q.index)) % 2 === 1; for (const q of parts) q.second = second(q);
   const merge = (list) => {
     if (!list.length) return null;
     let nv = 0; for (const q of list) nv += q.geo.index ? q.geo.index.count : q.geo.attributes.position.count;
@@ -159,7 +165,7 @@ function build3(T, data, { quality = 0.62 } = {}) {
         const tri = i % 3, k = !q.line && q.flip ? (tri === 1 ? i + 1 : tri === 2 ? i - 1 : i) : i, v = ix ? ix.getX(k) : k, j = o + i;
         V.fromBufferAttribute(P, v).applyMatrix4(q.m); V.toArray(pos, j * 3);
         if (NN) { V.fromBufferAttribute(NN, v).applyMatrix3(n3).normalize(); if (q.inv) V.negate(); V.toArray(nor, j * 3); }
-        exp.set(q.exp, j * 3); piv.set(q.pv, j * 3); axs.set(q.ax, j * 4); inf.set([ord, q.group, q.part], j * 3); clr.set(q.color, j * 3); mr.set([q.mr[0], q.mr[1], q.mr[2], second(q)], j * 4);
+        exp.set(q.exp, j * 3); piv.set(q.pv, j * 3); axs.set(q.ax, j * 4); inf.set([ord, q.group, q.part], j * 3); clr.set(q.color, j * 3); mr.set([q.mr[0], q.mr[1], q.mr[2], 0], j * 4);
       }
       o += n;
     }
@@ -264,6 +270,12 @@ export function engine() {
   })();
   return engP;
 }
+/** Yansıma odası: koyu mavi oda, tavanda büyük ışık, yanlarda soğuk ve sıcak şeritler, önde yumuşak dolgu. */
+function studio(T) {
+  const s = new T.Scene(), box = (w, h, d, x, y, z, c, k) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), new T.MeshBasicMaterial({ color: new T.Color(c).multiplyScalar(k), side: T.DoubleSide })); m.position.set(x, y, z); s.add(m); };
+  box(20, 12, 20, 0, 0, 0, 0x9fb4c0, 0.2); box(8, 0.1, 8, 0, 5.6, 0, 0xffffff, 7); box(0.1, 6, 2.4, -9.6, 1, 2.5, 0xbfe4ff, 9); box(0.1, 6, 2.4, 9.6, 1, -2, 0xffe2bd, 7); box(7, 2.2, 0.1, 1.5, 2.2, 9.6, 0xf2f8ff, 4.2); box(2.4, 7, 0.1, -4, 0.5, -9.6, 0xcfeaff, 6); box(20, 0.1, 20, 0, -5.9, 0, 0x2c4654, 0.35);
+  return s;
+}
 export const engineNow = () => (eng && !eng.lost ? eng : null);
 
 class Engine {
@@ -274,7 +286,7 @@ class Engine {
     canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.lost = true; deadAt = performance.now(); });
     r.setPixelRatio(1); r.autoClear = false; r.setClearColor(0x000000, 0); r.outputColorSpace = T.SRGBColorSpace; r.toneMapping = T.ACESFilmicToneMapping; r.toneMappingExposure = 0.82;
     this.cam = new T.PerspectiveCamera(24, 1, 1, 5000); this.cam.rotation.order = "YXZ";
-    this.u = { uEx: { value: 0 }, uBuild: { value: 1 }, uTime: { value: 0 }, uSpin: { value: 0 }, uOnly: { value: new T.Vector2(-1, -1) }, uHot: { value: new T.Vector2(-1, -1) }, uP: { value: [0, 1, 2, 3].map(() => new T.Vector4()) }, uPm: { value: new T.Vector4() }, uSweep: { value: 1 }, uVp: { value: new T.Vector2(1, 1) }, uFar: { value: 1 } };
+    this.u = { uEx: { value: 0 }, uBuild: { value: 1 }, uTime: { value: 0 }, uSpin: { value: 0 }, uOnly: { value: new T.Vector2(-1, -1) }, uHot: { value: new T.Vector2(-1, -1) }, uCoat: { value: (this.coatT = new T.DataTexture(new Float32Array(COAT_SLOTS * 8), COAT_SLOTS, 2, T.RGBAFormat, T.FloatType)) }, uSweep: { value: 1 }, uCoatOn: { value: 0 }, uVp: { value: new T.Vector2(1, 1) }, uFar: { value: 1 } };
     const V = (r1, g, b) => new T.Vector3(r1, g, b), pre = { transparent: true, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor };
     const line = (o, px, a, c) => new T.ShaderMaterial({ vertexShader: LINE_VS, fragmentShader: LINE_FS, ...pre, depthWrite: false, ...o, uniforms: { ...this.u, uPx: { value: px }, uAlpha: { value: a }, uCol: { value: c } } });
     this.fill = new T.ShaderMaterial({ vertexShader: FILL_VS, fragmentShader: FILL_FS, ...pre, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2, uniforms: { ...this.u, uLo: { value: V(0.014, 0.03, 0.042) }, uHi: { value: V(0.055, 0.15, 0.185) }, uFill: { value: 0.94 }, uLight: { value: 1 } } });
@@ -285,50 +297,50 @@ class Engine {
     // filmdeki çift çizgi: dış hattın biraz dışında ikinci bir turkuaz hat (önce kalın hat, sonra içi koyuyla doldurulur)
     this.outer = line({ side: T.BackSide }, 5.4, 0.85, V(0.225, 0.62, 0.69)); this.inner = line({ side: T.BackSide }, 4.1, 0.96, V(0.032, 0.052, 0.07));
     this.wireM = new T.ShaderMaterial({ vertexShader: WIRE_VS, fragmentShader: WIRE_FS, vertexColors: true, uniforms: { uEx: this.u.uEx, uTime: this.u.uTime, uDraw: { value: 1 }, uReal: { value: 0 }, uFlow: { value: 1 }, uThick: { value: 0 } } });
-    const real = (o) => { const m = new T.MeshStandardMaterial({ vertexColors: true, metalness: 1, roughness: 1, envMapIntensity: 0.62, ...o }); m.onBeforeCompile = (s) => this.patch(s); m.customProgramCacheKey = () => "jv" + (o?.transparent ? "t" : ""); return m; };
-    this.realM = real({ side: T.DoubleSide }); this.glassM = real({ transparent: true, opacity: 0.38, depthWrite: false, side: T.DoubleSide });
+    const real = (o) => { const m = new T.MeshStandardMaterial({ vertexColors: true, metalness: 1, roughness: 1, envMapIntensity: 0.78, ...o }); m.onBeforeCompile = (s) => this.patch(s, o?.transparent ? 0.16 : 0.55); m.customProgramCacheKey = () => "jv" + (o?.transparent ? "t" : ""); return m; };
+    this.realM = real({ side: T.DoubleSide }); this.glassM = real({ transparent: true, opacity: 0.24, depthWrite: false, side: T.DoubleSide });
     this.scene = new T.Scene();
-    const pm = new T.PMREMGenerator(r); this.env = pm.fromScene(new T.RoomEnvironment(), 0.03).texture; pm.dispose(); this.scene.environment = this.env;
+    const pm = new T.PMREMGenerator(r), room = studio(T); this.env = pm.fromScene(room, 0.012).texture; pm.dispose(); room.traverse((m) => { m.geometry?.dispose(); m.material?.dispose(); }); this.scene.environment = this.env;
     const key = new T.DirectionalLight(0xfff1dc, 1.35), rim = new T.DirectionalLight(0x86d8ff, 1.1); key.position.set(-0.5, 1, 0.7); rim.position.set(0.8, 0.35, -0.9); this.scene.add(key, rim);
     this.mesh = {};
     for (const [k, C] of [["solid", T.Mesh], ["glass", T.Mesh], ["edges", T.LineSegments], ["wire", T.Mesh]]) { const m = new C(new T.BufferGeometry(), this.fill); m.frustumCulled = false; m.matrixAutoUpdate = false; m.visible = false; this.mesh[k] = m; this.scene.add(m); }
   }
-  patch(s) {
+  patch(s, lit = 0.55) {
     Object.assign(s.uniforms, this.u);
-    s.vertexShader = PLACE + "varying vec4 vMR; varying float vK; uniform float uSweep;\n" + s.vertexShader
+    // sesle boyama: uCoat dokusunda her parçanın önceki (0. satır) ve yeni (1. satır) rengi durur; a = 0 kendi rengi, 1 + metallik.
+    // vK: yeni boyanın parçadan parçaya yayılması. Işıklı parçalar (LED) boyanmaz.
+    s.vertexShader = PLACE + "varying vec4 vMR, vC0, vC1; varying float vK; uniform float uSweep, uCoatOn; uniform sampler2D uCoat;\n" + s.vertexShader
       .replace("#include <beginnormal_vertex>", "vec3 objectNormal = norA(vec3(normal));")
-      .replace("#include <begin_vertex>", "vec3 transformed = posA(position); vMR = aMR; vK = clamp((uSweep * 1.35 - aInf.x) / 0.35, 0.0, 1.0);")
+      .replace("#include <begin_vertex>", "vec3 transformed = posA(position); vMR = aMR; vK = clamp((uSweep * 1.35 - aInf.x) / 0.35, 0.0, 1.0); int pi = int(aInf.z + 0.5); vC0 = texelFetch(uCoat, ivec2(pi, 0), 0) * uCoatOn; vC1 = texelFetch(uCoat, ivec2(pi, 1), 0) * uCoatOn;")
       .replace("#include <fog_vertex>", "#include <fog_vertex>\nif (hideA()) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);");
-    // sesle boyama: uP = [önceki ana, önceki ikinci, yeni ana, yeni ikinci] renk (a: 0 = parçanın kendi rengi), vK: yeni boyanın yayılması.
-    // İkinci renk yalnız vMR.w = 1 olan parçalara gider; ışıklı parçalar (LED) boyanmaz.
-    s.fragmentShader = "varying vec4 vMR; varying float vK; uniform vec4 uP[4]; uniform vec4 uPm;\n" + s.fragmentShader
+    s.fragmentShader = "varying vec4 vMR, vC0, vC1; varying float vK;\n" + s.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
-        float s0 = step(0.5, vMR.w) * step(0.001, uP[1].a), s1 = step(0.5, vMR.w) * step(0.001, uP[3].a), keep = vMR.z;
-        vec4 p0 = mix(uP[0], uP[1], s0), p1 = mix(uP[2], uP[3], s1); float amt = mix(p0.a, p1.a, vK) * (1.0 - keep), skin = mix(mix(uPm.x, uPm.y, s0), mix(uPm.z, uPm.w, s1), vK);
-        diffuseColor.rgb = mix(mix(mix(diffuseColor.rgb, p0.rgb, p0.a), mix(diffuseColor.rgb, p1.rgb, p1.a), vK), diffuseColor.rgb, keep);`)
-      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix(vMR.y, 0.3, amt);")
-      .replace("#include <metalnessmap_fragment>", "float metalnessFactor = mix(vMR.x, skin, amt);")
-      .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance += vColor.rgb * vMR.z * 0.55;");
+        float on0 = step(0.5, vC0.a) * (1.0 - vMR.z), on1 = step(0.5, vC1.a) * (1.0 - vMR.z), amt = mix(on0, on1, vK), skin = mix(mix(vMR.x, vC0.a - 1.0, on0), mix(vMR.x, vC1.a - 1.0, on1), vK);
+        diffuseColor.rgb = mix(mix(diffuseColor.rgb, vC0.rgb, on0), mix(diffuseColor.rgb, vC1.rgb, on1), vK);`)
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix(vMR.y, 0.27, amt);")
+      .replace("#include <metalnessmap_fragment>", "float metalnessFactor = skin;")
+      .replace("#include <emissivemap_fragment>", `totalEmissiveRadiance += vColor.rgb * vMR.z * ${lit.toFixed(2)};`);
   }
   /** Proje sahnesini kurar (tek geometride). */
   build(prj, o) { const d = sceneData(prj); return d ? build3(this.T, d, o) : null; }
   /**
    * Sahneyi çizer (sol alt W×H bölge geçerlidir; blit ile kopyala).
    * o: { mode: "line"|"real", ex, build, wire, time, spin, hot:{group,part}, px, alpha, twin (çift dış çizgi),
-   *      clip: [x,y,w,h] yalnız bu bölge, real: [x,y,w,h] aynı karede gerçek malzemeyle çizilecek bölge,
-   *      paint: { from, to: { base, acc: { rgb, metal } }, sweep } (sesle boyama) }
+   *      show: { group|part } yalnız bu parça dolu malzemeyle (yakın plan), clip: [x,y,w,h] yalnız bu bölge, real: [x,y,w,h] aynı karede gerçek malzemeyle çizilecek bölge,
+   *      paint: { from, to, sweep } (sesle boyama; from/to: os-paint.js mixCoat sonucu ya da null) }
    */
   draw(sc, W, H, cam, o = {}) {
     const { T, r, u, mesh, scene } = this, g = (sc.base || sc).geo;
     if (this.canvas.width < W || this.canvas.height < H) r.setSize(Math.max(W, this.canvas.width), Math.max(H, this.canvas.height), false);
     const c = this.cam, cp = Math.cos(cam.pitch);
-    c.fov = cam.fov; c.aspect = W / H; c.near = Math.max(0.5, cam.dist - sc.radius * 4.5); c.far = cam.dist + sc.radius * 5;
+    c.fov = cam.fov; c.aspect = W / H; c.near = Math.max(0.5, cam.near ?? cam.dist - sc.radius * 4.5); c.far = cam.dist + sc.radius * 5;
     if (cam.ox || cam.oy) c.setViewOffset(W, H, -(cam.ox || 0), -(cam.oy || 0), W, H); else if (c.view) c.clearViewOffset();
     c.position.set(cam.t[0] + Math.sin(cam.yaw) * cp * cam.dist, cam.t[1] + Math.sin(cam.pitch) * cam.dist, cam.t[2] + Math.cos(cam.yaw) * cp * cam.dist);
     c.rotation.set(-cam.pitch, cam.yaw, 0); c.updateProjectionMatrix(); c.updateMatrixWorld();
     u.uEx.value = o.ex || 0; u.uBuild.value = o.build ?? 1; u.uTime.value = o.time || 0; u.uSpin.value = o.spin ?? (o.time || 0) * 7; u.uVp.value.set(W, H); u.uFar.value = cam.dist;
     u.uOnly.value.set(sc.only?.group ?? -1, sc.only?.part ?? -1); u.uHot.value.set(o.hot?.group ?? -1, o.hot?.part ?? -1);
-    const P = [o.paint?.from?.base, o.paint?.from?.acc, o.paint?.to?.base, o.paint?.to?.acc]; P.forEach((q, i) => u.uP.value[i].set(q?.rgb[0] || 0, q?.rgb[1] || 0, q?.rgb[2] || 0, q ? 1 : 0)); u.uPm.value.set(...P.map((q) => q?.metal ?? 1)); u.uSweep.value = o.paint?.sweep ?? 1;
+    const P = o.paint, pk = P ? `${(sc.base || sc).id}|${P.from?.key || ""}>${P.to?.key || ""}` : ""; u.uCoatOn.value = P ? 1 : 0; u.uSweep.value = P?.sweep ?? 1;
+    if (P && pk !== this.coatKey) { const d = this.coatT.image.data; d.fill(0); if (P.from) d.set(P.from.data, 0); if (P.to) d.set(P.to.data, COAT_SLOTS * 4); this.coatT.needsUpdate = true; this.coatKey = pk; }
     const wires = g.wire && !sc.only && (o.wire ?? 1) > 0, w = this.wireM.uniforms, a = o.alpha ?? 1, px = o.px ?? 1.35; w.uDraw.value = o.wire ?? 1; w.uFlow.value = o.flow ?? 1;
     this.hull.uniforms.uPx.value = px; this.hull.uniforms.uAlpha.value = a; this.edge.uniforms.uAlpha.value = 0.7 * a; this.fill.uniforms.uFill.value = o.fill ?? 0.94; this.outer.uniforms.uPx.value = px * 4; this.inner.uniforms.uPx.value = px * 3;
     for (const k of Object.keys(mesh)) { if (g[k]) mesh[k].geometry = g[k]; mesh[k].visible = false; }
@@ -342,6 +354,7 @@ class Engine {
       if (!o.clean) pass("edges", this.ghost);
     };
     const [cx, cy, cw, ch] = (this.clip = o.clip || [0, 0, W, H]), R = o.real; run(o.mode || "line", this.clip);
+    if (o.show) { u.uOnly.value.set(o.show.group ?? -1, o.show.part ?? -1); r.clearDepth(); pass("solid", this.realM); pass("glass", this.glassM); u.uOnly.value.set(sc.only?.group ?? -1, sc.only?.part ?? -1); }
     if (R) { const x = clamp(Math.round(R[0]), cx, cx + cw), y = clamp(Math.round(R[1]), cy, cy + ch); run("real", [x, y, clamp(Math.round(R[0] + R[2]), cx, cx + cw) - x, clamp(Math.round(R[1] + R[3]), cy, cy + ch) - y]); }
     return this.canvas;
   }
@@ -359,7 +372,7 @@ export function build2(prj) {
     const T = ([x, y, z]) => [(x * c + z * s) * it.k + it.pos[0], y * it.k + it.pos[1], (-x * s + z * c) * it.k + it.pos[2]];
     const g = { group: it.group, id: it.id, name: it.name, value: it.value || "", board: !!it.board, exp: it.exp, min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
     w.lines.forEach((l) => { const p = l.map(T); for (const q of p) for (let i = 0; i < 3; i++) { g.min[i] = Math.min(g.min[i], q[i]); g.max[i] = Math.max(g.max[i], q[i]); } lines.push({ p, exp: it.exp, o: data.items.length > 1 ? oi / Math.max(1, data.items.length - 1) : lines.length / 900, group: it.group }); });
-    for (const an of w.anchors) parts.push({ index: parts.length, group: it.group, id: an.id, name: an.label || an.id, label: an.labeled ? an.label : "", anchor: T(an.p), exp: it.exp, count: 1 });
+    for (const an of w.anchors) parts.push({ index: parts.length, group: it.group, id: an.id, name: an.label || an.id, label: an.labeled ? an.label : "", anchor: T(an.p), exp: it.exp, count: 1, second: (data.items.length > 1 ? it.group : parts.length) % 2 === 1 });
     groups.push(g); boxes.push({ group: it.group, part: -1, min: g.min, max: g.max, exp: it.exp });
   });
   const m = Math.max(1, ...lines.map((l) => l.o)); for (const l of lines) l.o /= m;
@@ -369,7 +382,7 @@ export function build2(prj) {
 export function wire2d(g, sc, W, H, cam, o = {}) {
   const pr = projector(cam, W, H), ex = o.ex || 0, b = o.build ?? 1, only = sc.only?.group, dpr = o.dpr || 1;
   g.save(); g.lineJoin = "round"; g.lineWidth = dpr * (o.px ? o.px * 0.75 : 0.9);
-  g.strokeStyle = o.mode === "real" ? `rgba(${o.paint?.to?.base ? o.paint.to.base.rgb.map((v) => Math.round(255 * Math.min(1, v ** 0.4545))).join() : "236,190,104"},.72)` : "rgba(66,176,194,.62)"; g.beginPath();
+  g.strokeStyle = o.mode === "real" ? `rgba(${o.paint?.to ? o.paint.to.main.rgb.map((v) => Math.round(255 * Math.min(1, v ** 0.4545))).join() : "236,190,104"},.72)` : "rgba(66,176,194,.62)"; g.beginPath();
   for (const l of sc.lines) {
     if (only != null && l.group !== only) continue;
     const f = clamp((b * 1.36 - l.o) / 0.36, 0, 1); if (f <= 0) continue;

@@ -3,7 +3,7 @@
 // kaynak penceresinde ve arkada Jarvis'in kendi arayüz kodu akar.
 // Dokununca atlanır; hareket azaltılmışsa beklemeden geçer. Klasik görünümde eski açılış çalışır (hud.js bootSequence).
 
-import { threadBall } from "./film.js";
+import { hairBall } from "./film.js";
 import { cable } from "./os-stage.js";
 import { codeWindow, probe, probeLine } from "./os-code.js";
 import { ambient, codeSource } from "./os-ambient.js";
@@ -26,7 +26,7 @@ export async function filmBoot(checks) {
   boot.onclick = () => (skip = true);
   const sleep = (ms) => new Promise((r) => (skip ? r() : setTimeout(r, ms)));
   // kablolar + küre
-  const bg = canvasFitter($("#bt-bg"), 1.5), core = canvasFitter($("#bt-core canvas"), 1.5), ball = threadBall(420), t0 = performance.now(); let last = 0, lv = 0;
+  const bg = canvasFitter($("#bt-bg"), 1.5), core = canvasFitter($("#bt-core canvas"), 1.5), ball = hairBall(1100), t0 = performance.now(); let last = 0, lv = 0;
   const src = codeSource(() => null), amb = ambient($("#bt-amb"), { state: "thinking" }, { columns: 6, source: src, alpha: 0.2 }), code = codeWindow($("#bt-src .bt-b"), { next: () => { const f = src.next(); return f && { ...f, project: "JARVIS" }; } });
   const mid = (id, fx, fy) => { const e = $(id); return [e.offsetLeft + e.offsetWidth * fx, e.offsetTop + e.offsetHeight * fy]; };
   const loop = animate((now) => {

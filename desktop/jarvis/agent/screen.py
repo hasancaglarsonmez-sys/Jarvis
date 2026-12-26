@@ -98,6 +98,7 @@ class Screens:
         return {
             "project": lambda q: any(match(q, n) >= 0.5 for n in s.get("projects") or []),
             "part": lambda q: any(match(q, n, 1.0) > 0.45 for n in parts),
+            "stage": lambda _q: bool(parts),   # sahnede parçaları olan (boyanabilir, çizilmiş) bir proje var
             "focus": lambda _q: s.get("focus", True),
         }
 
@@ -125,11 +126,11 @@ class Screens:
 
 
 async def control(bus, media, *, action: str, target: str = "", n: int = 0, mode: str = "", title: str = "",
-                  text: str = "", prefer: str = HOST) -> Optional[tuple[bool, str]]:
+                  text: str = "", color: str = "", prefer: str = HOST) -> Optional[tuple[bool, str]]:
     """Ekran komutunu arayüzde çalıştırır → (oldu mu, arayüzün yanıtı).
     media yoksa komut yalnızca duyurulur ve None döner (yanıt beklenmez)."""
     data = {"action": action, "target": target, "n": n, "mode": mode, "title": title, "text": text,
-            "prefer": prefer}
+            "color": color, "prefer": prefer}
     if media is None:
         await bus.emit("os_control", **data)
         return None

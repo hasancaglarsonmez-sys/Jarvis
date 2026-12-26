@@ -245,7 +245,8 @@ class Agent:
             await self.bus.emit("show_window")
         await self.bus.emit("user_message", text=text, source=source, session="screen", screen=True)
         ok, out = await screen.control(self.bus, self.media, action=act, target=cmd.get("target", ""),
-                                       n=cmd.get("n", 0), mode=cmd.get("mode", ""), prefer=kind)
+                                       n=cmd.get("n", 0), mode=cmd.get("mode", ""), color=cmd.get("color", ""),
+                                       prefer=kind)
         reply = cmd["say"] if ok and cmd.get("say") else screen.sentence(out)
         await self.bus.emit("assistant_message", text=reply, session="screen", source=source, final=True,
                             fast=True, ok=ok)

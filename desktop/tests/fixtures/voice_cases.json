@@ -74,5 +74,21 @@
   ["Hep beni dinle", { "action": "hands_free", "mode": "on" }],
   ["Eller serbest moddan çık", { "action": "hands_free", "mode": "off" }],
   ["Şeffaf bir kutu tasarla", null],
-  ["Beni dinle ve özetle", null]
+  ["Beni dinle ve özetle", null],
+  ["Bunu altın yap", { "action": "project_paint", "color": "altın" }],
+  ["Projeyi altın ve kırmızı yap", { "action": "project_paint", "color": "altın kırmızı" }],
+  ["Modeli siyaha boya", { "action": "project_paint", "color": "siyaha" }],
+  ["Bunu çelik rengi yapar mısın", { "action": "project_paint", "color": "çelik rengi" }],
+  ["Altın yap", { "action": "project_paint", "color": "altın" }],
+  ["Kırmızıya boya", { "action": "project_paint", "color": "kırmızıya" }],
+  ["Biraz kırmızı ekle", { "action": "project_paint", "color": "+kırmızı" }],
+  ["İçine biraz kızıl ekle", { "action": "project_paint", "color": "+kızıl" }],
+  ["Servoyu altın yap", { "action": "project_paint", "target": "servoyu", "color": "altın" }],
+  ["Servonun rengini mavi yap", { "action": "project_paint", "target": "servonun", "color": "mavi" }],
+  ["Gerçek rengine dön", { "action": "project_paint", "color": "gerçek" }],
+  ["Boyayı kaldır", { "action": "project_paint", "color": "gerçek" }],
+  ["Kahveyi sütlü yap", null],
+  ["Mavi yap", null],
+  ["Listeye kırmızı biber ekle", null],
+  ["Duvarı maviye boya", null]
 ]

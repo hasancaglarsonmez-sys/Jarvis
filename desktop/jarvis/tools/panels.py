@@ -274,7 +274,8 @@ async def close_panel(id: str = "all", ctx=None) -> ToolResult:
 OS_ACTIONS = ["open_app", "close_window", "minimize_window", "restore_window", "focus_window", "maximize_window",
               "snap_window", "minimize_all", "arrange", "switch_desktop", "move_to_desktop", "notify", "notes",
               "fullscreen", "reset_layout", "second_screen", "glass", "projects", "project_open", "project_view",
-              "project_part", "clear_screen", "keep_panels", "auto_panels", "voice_help", "hands_free"]
+              "project_part", "project_paint", "clear_screen", "keep_panels", "auto_panels", "voice_help",
+              "hands_free"]
 ARRANGE_MODES = ("collage", "tile", "focus", "reset")
 VIEW_MODES = ("explode", "assemble", "render", "lines", "spin", "stop", "zoom_in", "zoom_out", "top", "front",
               "side", "iso", "reset")
@@ -290,7 +291,8 @@ _OS_DONE = {
     "reset_layout": "Yerleşim sıfırlandı.", "glass": "Saydamlık değişti.",
     "second_screen": "2. monitör ekranı açılıyor (resim, video ve kod panelleri orada açılır).",
     "projects": "Projeler ekranda.", "project_open": "Proje ekranda.", "project_view": "Proje çizimi değişti.",
-    "project_part": "Parça işaretlendi: {target}.", "clear_screen": "Paneller toplandı.",
+    "project_part": "Parça işaretlendi: {target}.", "project_paint": "Renk değişti (yalnız ekranda).",
+    "clear_screen": "Paneller toplandı.",
     "keep_panels": "Panel açık kalacak.", "auto_panels": "Otomatik panel ayarı değişti.",
     "voice_help": "Sesli komutlar ekranda.", "hands_free": "Eller serbest ayarı değişti.",
 }
@@ -305,7 +307,9 @@ tile = ızgara; focus = odaktaki büyük; reset), minimize_all, reset_layout, fu
 PROJELER (yapılan projelerin büyük teknik çizimi): projects = hepsini göster; project_open target="proje adı"
 ya da next|prev|latest; project_view mode=explode (parçalarına ayır)|assemble|render|lines|spin|stop|
 zoom_in|zoom_out|top|front|side|iso|reset; project_part target="servo" = parçayı işaretler, yerini ve
-bağlantısını söyler.
+bağlantısını söyler; project_paint color="altın" (ya da "altın kırmızı" ana + ikinci renk, "+kırmızı"
+ikinci rengi ekler, "gerçek" kendi rengine döner; target="gövde" yalnız o parça) = renderın rengini
+değiştirir: yalnız ekrandaki önizlemedir, projenin dosyası değişmez.
 PANELLER: close_window target="panel", clear_screen (hepsini topla), keep_panels (açık kalsın),
 auto_panels mode=on|task|off, voice_help (söylenebilecekler), hands_free mode=on|off ("Hey Jarvis" deyince
 tek komut yerine kesintisiz konuşma: Canlı Mod).
@@ -323,19 +327,20 @@ aracı DEĞİL, PC kontrol araçlarını kullan.""",
           "mode": "biçim: arrange, snap_window, project_view, glass ve auto_panels için (yukarıya bak)",
           "title": "bildirim başlığı",
           "text": "bildirim metni",
+          "color": "project_paint için renk: altın, çelik, kırmızı, siyah… (yukarıya bak)",
       })
 async def os_control(action: Literal["open_app", "close_window", "minimize_window", "restore_window",
                                      "focus_window", "maximize_window", "snap_window", "minimize_all",
                                      "arrange", "switch_desktop", "move_to_desktop", "notify", "notes",
                                      "fullscreen", "reset_layout", "second_screen", "glass", "projects",
-                                     "project_open", "project_view", "project_part", "clear_screen",
-                                     "keep_panels", "auto_panels", "voice_help", "hands_free"],
+                                     "project_open", "project_view", "project_part", "project_paint",
+                                     "clear_screen", "keep_panels", "auto_panels", "voice_help", "hands_free"],
                      target: str = "", n: int = 0,
                      mode: Literal["collage", "tile", "focus", "reset", "explode", "assemble", "render", "lines",
                                    "spin", "stop", "zoom_in", "zoom_out", "top", "front", "side", "iso",
                                    "sağa", "sola", "yukarı", "aşağı", "ortaya", "more", "less", "on", "task",
                                    "off"] = "",
-                     title: str = "", text: str = "", ctx=None) -> ToolResult:
+                     title: str = "", text: str = "", color: str = "", ctx=None) -> ToolResult:
     if action not in OS_ACTIONS:
         return ToolResult.error("Bilinmeyen eylem: " + str(action))
     try:
@@ -353,13 +358,16 @@ async def os_control(action: Literal["open_app", "close_window", "minimize_windo
         mode = "collage"
     if action == "project_view" and mode not in VIEW_MODES:
         return ToolResult.error("project_view için mode gerekli: " + ", ".join(VIEW_MODES))
+    color = _s(color or (text if action == "project_paint" else ""), 40)
+    if action == "project_paint" and not color:
+        return ToolResult.error("project_paint için color gerekli (altın, kırmızı, +kırmızı, gerçek…).")
     bus = getattr(ctx, "bus", None)
     if bus is None:
         return ToolResult.error("Ekran bağlı değil.")
     from ..agent import screen
     done = await screen.control(bus, getattr(getattr(ctx, "agent", None), "media", None), action=action,
                                 target=target, n=n, mode=mode, title=_s(title, 60), text=_s(text, 240),
-                                prefer=screen.who(getattr(ctx, "source", "")))
+                                color=color, prefer=screen.who(getattr(ctx, "source", "")))
     canned = _OS_DONE[action].format(target=target or "odaktaki pencere", n=n)
     if done is None:
         return ToolResult(text=canned, data={"action": action})
