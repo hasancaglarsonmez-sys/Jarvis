@@ -214,6 +214,14 @@ export function wirePath(w, i = 0, n = 22) {
   return out;
 }
 
+/** Kart bazen parça listesine de yazılır ("esp: ESP32 DevKit"): ikinci bir kart çizilmesin, uçları karta bağlansın. */
+export function foldBoard(bk, comps, conns) {
+  const twin = comps.find((c) => /arduino|esp-?32|esp-?8266|nodemcu|pi-?pico|raspberry|devkit|^(?:board-|wokwi-)?(?:uno|nano|mega|pico|leonardo)\b/i.test(c.type || "") && !/ssd1306|cam\b|shield/i.test(c.type) && boardKey(c.type) === boardKey(bk));
+  if (!twin?.id) return { comps: comps.filter((c) => c !== twin), conns };
+  const fix = (e) => (typeof e === "string" && e.startsWith(twin.id + ":") ? "board:" + e.slice(twin.id.length + 1) : e);
+  return { comps: comps.filter((c) => c !== twin), conns: conns.map((c) => ({ ...c, ...(c.from ? { from: fix(c.from), to: fix(c.to) } : { a: fix(c.a), b: fix(c.b) }) })) };
+}
+
 // --------------------------------------------------------------- proje okuma
 const parse = (t) => { try { return JSON.parse(t); } catch { return null; } };
 /**
@@ -235,7 +243,7 @@ export async function loadProject(p, read) {
     let c = meta.components?.length ? { board: meta.board || p.board || "uno", comps: meta.components, conns: meta.connections || [] } : null;
     if (!c) { const d = parse(await get(has(p, "diagram.json"))); if (d?.parts?.length > 1) c = { ...fromDiagram(d), ...(meta.board || p.board ? { board: meta.board || p.board } : {}) }; }
     if (!c) { const pi = p.kind === "pi" || /gpiozero|RPi\.GPIO|picamera/.test(src); c = { board: pi ? "pi" : meta.board || p.board || (/machine\b/.test(src) ? "pico" : "uno"), ...(pi ? piCircuit(src) : sketchCircuit(src)) }; }
-    c.board = boardKey(c.board); c.comps = (c.comps || []).filter((x) => compKind(x) !== "breadboard").slice(0, 16); c.conns = (c.conns || []).slice(0, 80);
+    c.board = boardKey(c.board); c.comps = (c.comps || []).filter((x) => compKind(x) !== "breadboard").slice(0, 16); c.conns = (c.conns || []).slice(0, 80); Object.assign(c, foldBoard(c.board, c.comps, c.conns));
     out.circuit = { ...c, layout: layoutCircuit(c.board, c.comps, c.conns) };
     out.bom = bomOf(c.board === "pi" ? "uno" : c.board, c.comps, meta.bom_extra || []); if (c.board === "pi") out.bom[0] = { part: "Raspberry Pi", qty: 1, note: "" };
     out.libs = meta.libraries || []; kind = "devre";
@@ -269,7 +277,7 @@ export function projectFromArgs(tool, args) {
   const mk = (o) => ({ id: "taslak:" + tool + ":" + name, draft: true, name: name || "Yeni proje", desc: String(a.description || ""), files: [], src: null, circuit: null, spec: null, bom: [], libs: [], graph: { nodes: [], edges: [] }, code: [], ...o });
   if (tool === "arduino_project") {
     const comps = looseArray(a.components).filter((c) => c.type || c.label).slice(0, 16), conns = looseArray(a.connections).filter((c) => (c.from || c.a) && (c.to || c.b)).slice(0, 80), text = String(a.code || "");
-    const c = comps.length ? { comps, conns } : sketchCircuit(text), board = boardKey(a.board), code = text ? [{ name: (name || "taslak") + ".ino", lang: LANG.ino, text }] : [];
+    const board = boardKey(a.board), c = comps.length ? foldBoard(board, comps, conns) : sketchCircuit(text), code = text ? [{ name: (name || "taslak") + ".ino", lang: LANG.ino, text }] : [];
     const layout = layoutCircuit(board, c.comps, c.conns);
     return mk({ kind: "devre", kindName: KIND.devre, circuit: { board, comps: c.comps, conns: c.conns, layout }, code, graph: importGraph(code), bom: bomOf(board, c.comps), facts: [["KART", layout.boardName], ["PARÇA", String(c.comps.length)], ["BAĞLANTI", String(layout.wires.length)], ["DURUM", "YAZILIYOR"]] });
   }

@@ -1,6 +1,6 @@
 /* "Atölye" görünümü — film monitörleri tarzı (özgün tasarım): açık gri başlık çubuklu pencereler,
    ince ilerleme çizgileri, mavi şema ızgarası, renkli küre. body.film ile açılır; klasik HUD bozulmadan kalır. */
-@property --p { syntax: "<percentage>"; inherits: false; initial-value: 30%; }
+@property --rp { syntax: "<percentage>"; inherits: false; initial-value: 30%; }
 
 body.film {
   --bg0: #050c11;
@@ -54,10 +54,10 @@ body.film .hud-box > h3 .hm { font: 600 9px var(--cond); letter-spacing: .1em; o
 body.film .hud-box::before { top: 5px; right: 7px; left: auto; bottom: auto; width: 9px; height: 9px; border: 1.5px solid var(--chrome-ink); border-radius: 50%;
   background: radial-gradient(circle, var(--chrome-ink) 0 1.6px, transparent 2.2px); opacity: .75; }
 body.film .hud-box::after { left: 10px; right: 10px; bottom: 6px; top: auto; width: auto; height: 2px; border: 0; opacity: 1;
-  background: linear-gradient(90deg, #9fdaee 0 var(--p), #1d3a47 var(--p)); animation: render 14s ease-in-out infinite alternate; }
+  background: linear-gradient(90deg, #9fdaee 0 var(--rp), #1d3a47 var(--rp)); animation: render 14s ease-in-out infinite alternate; }
 body.film .hud-box:nth-of-type(2n)::after { animation-duration: 19s; animation-delay: -6s; }
 body.film .hud-box:nth-of-type(3n)::after { animation-duration: 23s; animation-delay: -11s; }
-@keyframes render { 0% { --p: 12%; } 100% { --p: 86%; } }
+@keyframes render { 0% { --rp: 12%; } 100% { --rp: 86%; } }
 body.film .modal .hud-box::after, body.film #welcome .hud-box::after, body.film #welcome .hud-box::before { display: none; }
 body.film .modal .hud-box { padding: 0 16px 16px; }
 body.film .modal .hud-box > h2:first-child, body.film .modal .hud-box > div > h2:first-child { margin: 0 -16px 12px; padding: 6px 30px 5px 12px; background: var(--chrome); color: var(--chrome-ink);
@@ -139,13 +139,10 @@ body.film .ws-b { color: var(--chrome-ink); }
 body.film .ws-b:hover { border-color: rgba(11, 30, 39, .4); color: #000; }
 body.film .ws-c { display: none; }
 body.film .ws-win::after { content: ""; position: absolute; left: 10px; right: 26px; bottom: 5px; height: 2px; pointer-events: none;
-  background: linear-gradient(90deg, #9fdaee 0 var(--p), #1d3a47 var(--p)); animation: render 17s ease-in-out infinite alternate; }
+  background: linear-gradient(90deg, #9fdaee 0 var(--rp), #1d3a47 var(--rp)); animation: render 17s ease-in-out infinite alternate; }
 body.film .ws-win[data-id="globe"] #sphere { display: none; }
 body.film .ws-win[data-id="schema"] #flank-l { position: static; width: auto; flex: 1; padding: 0; }
 body.film .ws-win[data-id="schema"] #flank-l > h3 { display: none; }
-body.film .ws-win[data-id="globe"] #flank-r { left: 8px; right: 8px; top: auto; bottom: calc(100% + 4px); width: auto; background: rgba(8, 24, 32, .82); padding: 0 8px 10px; }
-body.film .ws-win[data-id="globe"] #flank-r > h3, body.film .ws-win[data-id="globe"] #flank-r::before, body.film .ws-win[data-id="globe"] #flank-r::after { display: none; }
-body.film .ws-win[data-id="globe"] #flank-r:not(:has(#dictation.on)) { display: none; }
 body.film .ws-win .hud-box { box-shadow: none; }
 
 /* --------------------------------------------------------------- telefon */

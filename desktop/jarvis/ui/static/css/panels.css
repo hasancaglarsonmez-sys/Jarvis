@@ -93,7 +93,7 @@ body.film .ws-win.ws-pn .ws-head .ws-code { color: #0f4d34; }
 .ws-pn .pn-host { position: relative; flex: 1; min-height: 0; overflow: auto; }
 .ws-pn .pn-host[data-kind="table"], .ws-pn .pn-host[data-kind="code"] { overflow: hidden; display: flex; flex-direction: column; }
 .ws-pn .pn-sub, .pn-card .pn-sub { flex: none; padding: 5px 10px; font: 600 9.5px var(--mono); letter-spacing: .12em; color: var(--cy2); border-bottom: 1px solid rgba(var(--cy-rgb), .12); background: rgba(var(--cy-rgb), .04); text-transform: uppercase; }
-.ws-pn .pn-foot, .pn-card .pn-foot { flex: none; padding: 4px 10px 6px; font: 9.5px var(--mono); letter-spacing: .08em; color: var(--muted); border-top: 1px solid rgba(var(--cy-rgb), .1); }
+.ws-pn .pn-foot, .pn-card .pn-foot { flex: none; padding: 4px 10px 12px; font: 9.5px var(--mono); letter-spacing: .08em; color: var(--muted); border-top: 1px solid rgba(var(--cy-rgb), .1); }
 .ws-win.pn-in { animation: pnbuild .6s cubic-bezier(.2, .8, .2, 1) both; }
 .ws-win.pn-in::before { content: ""; position: absolute; inset: 0; z-index: 5; pointer-events: none; border: 1px solid var(--cy);
   background: linear-gradient(180deg, transparent 0, rgba(var(--cy-rgb), .22) 48%, rgba(155, 234, 255, .55) 50%, transparent 52%) 0 0 / 100% 220% no-repeat; animation: pnscan .7s ease-out .1s both; }

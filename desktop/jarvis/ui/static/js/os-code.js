@@ -57,6 +57,8 @@ export function codeWindow(body, source = null) {
   };
   const api = {
     get busy() { return !!job?.real; },
+    /** Ekrana başka proje geldi: boşta yazılan dosya bırakılır, yenisinin kodu yazılır. */
+    fresh() { if (job && !job.real) job = null; if (!job) hold = Math.min(hold, last + (queue.length ? 0 : 0.6)); },
     push(text, lang = "", title = "") {
       const t = String(text || "").replace(/\r/g, "").slice(0, 24000);
       if (!t.trim()) return;
@@ -71,9 +73,9 @@ export function codeWindow(body, source = null) {
         const next = queue.shift();
         if (next) begin(next);
         else if (time < hold) return;   // Jarvis'in kodu bir süre ekranda kalsın
-        else { const f = source?.next(); if (!f) { hold = time + 2; return; } begin({ text: f.text.slice(0, 9000), lang: f.lang, title: f.title, project: f.project, real: false }); }
+        else { const f = source?.next(); if (!f) { hold = time + 0.4; return; } begin({ text: f.text.slice(0, 9000), lang: f.lang, title: f.title, project: f.project, real: false }); }
       }
-      const rate = job.real ? 420 : 64;
+      const rate = job.real ? 420 : 130;
       let n = calm() ? job.text.length : Math.floor((carry += dt * rate));
       carry -= n;
       if (n <= 0) return;

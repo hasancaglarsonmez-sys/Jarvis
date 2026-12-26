@@ -304,7 +304,7 @@ export function ruler(g, x, y0, y1, dpr, { hi = 275, lo = 0, step = 5, side = -1
   if (Number.isFinite(mark)) {
     const y = Y(clamp(mark, lo, hi));
     g.fillStyle = "#fff"; g.beginPath(); g.moveTo(x + 2 * dpr, y); g.lineTo(x + 9 * dpr, y - 4 * dpr); g.lineTo(x + 9 * dpr, y + 4 * dpr); g.closePath(); g.fill();
-    g.textAlign = "left"; g.font = `700 ${Math.round(9.5 * dpr)}px ${COND}`; g.fillText(Math.round(mark) + unit, x + 12 * dpr, y);
+    g.textAlign = "left"; g.font = `700 ${Math.round(9.5 * dpr)}px ${COND}`; if (unit !== null) g.fillText(Math.round(mark) + unit, x + 12 * dpr, y);
   }
   g.textBaseline = "alphabetic"; g.textAlign = "left";
 }

@@ -10,16 +10,15 @@ const MONO = "ui-monospace, 'Cascadia Mono', Consolas, monospace";
  * getBench(): Bench (yoksa null). next() → { title, lang, text, project } ya da null (henüz yüklenmedi).
  */
 export function codeSource(getBench) {
-  const OWN = ["os-stage.js", "os-render.js", "os-bench.js", "os-director.js"]; let turn = 0, own = [], asked = false;
+  const OWN = ["os-stage.js", "os-render.js", "os-bench.js", "os-director.js"], t0 = performance.now(); let turn = 0, own = [], asked = false;
   const lang = (n) => ({ py: "py", ino: "cpp", cpp: "cpp", h: "c", c: "c", js: "js", html: "html", css: "css", sh: "sh", json: "json" }[(String(n).match(/\.(\w+)$/)?.[1] || "").toLowerCase()] || "");
   const loadOwn = async () => { asked = true; for (const f of OWN) { try { const r = await fetch(new URL("./" + f, import.meta.url)); if (r.ok) own.push({ title: "jarvis/" + f, lang: "js", text: (await r.text()).split("\n").map((l) => l.slice(0, 160)).slice(0, 90).join("\n"), project: "JARVIS ARAYÜZÜ" }); } catch { /* çevrimdışı */ } } };
-  return {
-    next() {
-      const p = getBench?.()?.prj; let list = p && !p.sample ? p.code.map((c) => ({ title: c.name, lang: c.lang || lang(c.name), text: c.text, project: p.name })) : [];
-      list = list.filter((c) => c.text.trim()); if (!list.length) { if (!asked) loadOwn(); list = own; }
-      return list.length ? list[turn++ % list.length] : null;
-    },
+  const files = () => {
+    const b = getBench?.(), list = (b?.codeFiles() || []).map((c) => ({ ...c, lang: c.lang || lang(c.title) })); if (list.length) return list;
+    if (b && !b.settled && performance.now() - t0 < 9000) return [];   // projeler okunuyor: önce onların kodu beklenir
+    if (!asked) loadOwn(); return own;
   };
+  return { ready: () => files().length > 0, next() { const list = files(); return list.length ? list[turn++ % list.length] : null; } };
 }
 
 /** Kaynaktan satır satır okuyan üretici (sütunlar için). */
@@ -42,6 +41,7 @@ export function ambient(c, ws = {}, { columns = 4, fps = 12, source = codeSource
   return (time) => {
     const low = perfLevel() === "low"; if (time - last < 1 / (low ? 5 : fps)) return; const dt = last < 0 ? 0 : Math.min(0.3, time - last); last = time;
     const dpr = Math.min(PROFILE.dpr || 1, devicePixelRatio || 1), W = Math.max(1, Math.round(c.clientWidth * dpr)), H = Math.max(1, Math.round(c.clientHeight * dpr)); if (W < 40 || H < 40) return;
+    if (!key && source.ready && !source.ready()) return;   // kod gelmeden boş sütun kurma
     if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } if (key !== W + "x" + H) { key = W + "x" + H; build(W, H, dpr); for (const o of cols) for (let i = 0; i < Math.ceil(H / o.lh); i++) push(o); }
     const g = c.getContext("2d"), k = ws.state && ws.state !== "idle" ? 3.2 : 1; g.clearRect(0, 0, W, H); g.globalAlpha = alpha;
     for (const o of cols) { o.off += dt * o.sp * dpr * k; while (o.off >= o.lh) { o.off -= o.lh; push(o); } g.drawImage(o.cv, o.x, -o.off); } g.globalAlpha = 1;

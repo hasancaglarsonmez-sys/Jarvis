@@ -13,6 +13,12 @@ export function setRules(d) {
   return DATA;
 }
 export const helpItems = () => DATA?.help || [];
+/** SES penceresinde dönen örnek cümleler: her gruptan sırayla biri. */
+export function hintLines() {
+  const L = helpItems().map(([, l]) => l.filter((x) => !x.includes("/"))), out = [];
+  for (let i = 0; i < Math.max(0, ...L.map((l) => l.length)); i++) for (const l of L) if (l[i]) out.push(l[i]);
+  return out;
+}
 
 /** Cümleyi kural biçimine getirir: küçük harf, noktalama yok, "Jarvis" ve "…ır mısın" ayıklanmış. */
 export function normText(text) {

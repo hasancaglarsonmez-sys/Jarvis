@@ -17,7 +17,7 @@ import { spectralSphere, dictation, filmTheme, setFilmTheme } from "./film.js";
 import { Bench, BENCH_TOOLS } from "./os-bench.js";
 import { Director, toolLabel, autoMode, setAutoMode } from "./os-director.js";
 import { screenControl } from "./os-control.js";
-import { loadRules } from "./os-voice.js";
+import { loadRules, hintLines } from "./os-voice.js";
 import { perfMode, setPerfMode } from "./perf.js";
 import { openSimulator } from "./sim/panel.js";
 import { simulate, formatSummary, pickSimFile } from "./sim/index.js";
@@ -333,7 +333,7 @@ export function initUI(app) {
   // PROJE TEZGÂHI: yapılan projelerin canlı teknik çizimi (Jarvis OS'un ve telefonun sahnesi aynı tezgâhı çizer)
   const bench = new Bench({
     projects: () => app.projects(), read: (p, f) => app.readProjectFile(p, f), sound: (n) => { if (ws?.on) play(n); },
-    onChange: (b, why) => { if (why === "project") ws?.s2Project(); deck?.changed(why); screenChanged(); },
+    onChange: (b, why) => { if (why === "project") { ws?.s2Project(); if (ws?.on) ws.code?.fresh(); } deck?.changed(why); screenChanged(); },
   });
   bench.onCmd = (a, arg) => ws?.s2Send({ t: "view", a, arg });
   const deck = null;
@@ -346,13 +346,13 @@ export function initUI(app) {
     close: (id) => panels.close(id),
     max: () => (ws?.on ? (innerWidth >= 1500 ? 4 : 2) : 2),
     ctx: () => ({
-      phone: !ws?.on, busy: working(), bench, tele: ws?.tele, procs: ws?.procs,
+      phone: !ws?.on, busy: working(), bench, planShown: !!ws?.on && ws.visible("comms"), tele: ws?.tele, procs: ws?.procs,
       idleOk: !document.hidden && !input.value && !S.confirm && (ws?.on ? ws.vd === 1 && !ws.desk?.querySelector(".ws-app:not(.hidden)") : !!deck?.idleOk()),
     }),
   });
   panels.onClosed = (id) => director.closed(id);
   const screen = screenControl({ ws, bench, panels, director, gallery: () => (deck?.on() ? deck.gallery() : openProjects()), scene: (n) => (deck?.on() ? deck.scene(n) : openProjects()) });
-  loadRules().then(() => deck?.changed("rules"));
+  loadRules().then(() => { if (ws) ws.hints = hintLines(); deck?.changed("rules"); });
   // ekran durumu Jarvis'e bildirilir: "bunu parçala", "ekrandaki proje", "paneli kapat" sözlerini anlasın
   let stateT = 0, stateS = "";
   function screenChanged() { clearTimeout(stateT); stateT = setTimeout(() => { const st = screen.state(), sig = JSON.stringify(st); if (sig === stateS) return; stateS = sig; app.screenState?.(st); }, 350); }
@@ -564,7 +564,7 @@ export function initUI(app) {
           plan.items.forEach((h) => addMsg(h.role === "user" ? "user" : "assistant", h.text));
         }
         S.status = ev.busy ? "thinking" : "idle";
-        if (ev.voice) S.voice = ev.voice.state;
+        if (ev.voice) { S.voice = ev.voice.state; setLink({ wake: app.mode === "host" && !!ev.voice.wake && !ev.voice.muted }); }
         if (ev.live) S.live = { ...ev.live, where: ev.local ? "device" : "pc" };
         if (ev.step_confirm !== undefined) setStepBtn(ev.step_confirm);
         if (ev.game) renderGame(ev.game);

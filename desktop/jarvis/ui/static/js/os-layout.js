@@ -75,29 +75,46 @@ export function collageRects(n, area = [0, 0, 100, 100], seed = 7) {
 }
 
 /**
- * Jarvis OS açılış düzeni: pencere kimliği → [x, y, w, h] (yüzde) ve masaüstü. w, h: çalışma alanı (piksel).
+ * Jarvis OS açılış düzeni: pencere kimliği → { rect: [x, y, w, h] (yüzde), vd: masaüstü, z: katman }. w, h: çalışma alanı (piksel).
+ * Film ekranı gibi dağınık: farklı boydaki pencereler üst üste biner, hiçbir kenar hizalı değildir. Arkadaki pencerenin
+ * örtülen payı içeriğe eklenir (Workshop.covers), bu yüzden yazı ve çizim hep görünen kısımda kalır.
  * 1 ANA (konuşma, proje sahnesi, kod, ses, bağlantı) · 2 PROJE ATÖLYESİ · 3 PROJELER · 4 VERİ.
  * Sohbet (vd 0) her masaüstünde aynı yerdedir ve üstüne hiçbir pencere gelmez.
  */
-export function deskLayout(w = 1920, h = 986) {
-  const r1 = (v) => Math.round(v * 10) / 10, px = (v) => (v / Math.max(320, h)) * 100, wide = w >= 1500, o = {};
-  const put = (id, x, y, ww, hh, vd = 1) => { o[id] = { rect: [x, y, ww, hh].map(r1), vd }; };
-  const top = 0.8, end = 99.4;
+export function deskLayout(w = 1920, h = 1000) {
+  const r1 = (v) => Math.round(v * 10) / 10, px = (v) => (v / Math.max(320, h)) * 100, wide = w >= 1500, o = {}; let z = 0;
+  // yazılış sırası = katman sırası (sonra gelen önde)
+  const put = (id, x, y, ww, hh, vd = 1) => { o[id] = { rect: [x, y, ww, hh].map(r1), vd, z: ++z }; };
+  const end = 99.4, sysH = Math.min(31, Math.max(18, px(184))), mY = 0.9 + sysH - px(13), mH = px(126), cY = mY + mH - px(9);   // sol küme: sistem, çekirdekler, modlar, sohbet
   if (wide) {
-    const L = 26.6, sysH = Math.min(34, Math.max(21, px(232))), qY = top + sysH + 0.8, qH = Math.min(12, px(66)), cY = qY + qH + 0.8;
-    put("sys", 0.4, top, L, sysH); put("quick", 0.4, qY, L, qH); put("comms", 0.4, cY, L, end - cY, 0);
-    put("proje", 27.4, 0, 30.6, 79.6); put("proc", 27.8, 80.4, 29.8, end - 80.4);
-    put("code", 58.2, top, 20.2, 43.4); put("term", 58.2, 45, 20.2, end - 45); put("globe", 78.8, top, 20.9, 57.4); put("net", 78.8, 59, 20.9, end - 59);
-    put("dizin", 0.4, top, L, cY - 1.6, 2); put("atolye", 27.4, 0, 51, 99.6, 2); put("gorunus", 78.8, top, 20.9, 45, 2); put("parca", 78.8, 46.6, 20.9, end - 46.6, 2);
-    put("graphs", 0.4, top, L, cY - 1.6, 3); put("galeri", 27.4, top, 72.3, end - top, 3);
-    put("nodes", 0.4, top, L, cY - 1.6, 4); put("screen", 27.6, top, 44, 60, 4); put("activity", 72, top, 27.7, end - top, 4); put("game", 27.6, 61.6, 44, end - 61.6, 4);
+    put("proje", 23.6, 0, 43.4, 88.4); put("net", 68.4, 51.2, 31.4, end - 51.2);
+    put("sys", 0.5, 0.9, 15.4, sysH); put("quick", 24.3, end - px(98), 26.6, px(98)); put("code", 59.2, 1.3, 19.8, 45.4); put("core", 13.9, 3.4, 12.7, px(152));
+    put("proc", 48.6, 78.4, 24.4, 20.4); put("term", 55.6, 41.2, 21.8, 41); put("modes", 9.8, mY, 15.4, mH); put("globe", 77.2, 2.2, 22, 54.6);
+    put("comms", 0.9, cY, 24.6, end - cY, 0);
+    put("atolye", 22.4, 0, 60.4, 99.6, 2); put("dizin", 0.5, 1, 23.6, cY + 0.8, 2); put("gorunus", 73.4, 2.6, 22.8, 42.6, 2); put("parca", 78, 39.8, 21.4, end - 39.8, 2);
+    put("galeri", 22.6, 0.2, 77.2, end, 3); put("graphs", 0.6, 1.4, 22.8, cY + 0.4, 3);
+    put("nodes", 0.5, 1, 25.6, cY + 0.8, 4); put("screen", 26.6, 2.6, 45.4, 58.6, 4); put("activity", 69.2, 7.8, 27.6, 71.4, 4); put("game", 40.4, 47.8, 38, 50.6, 4);
   } else {
-    const L = 35, sysH = Math.min(32, Math.max(21, px(206))), cY = top + sysH + 0.9;
-    put("sys", 0.4, top, L, sysH); put("comms", 0.4, cY, L, end - cY, 0);
-    put("proje", 35.6, 0, 31, 72); put("proc", 36, 72.8, 30.2, end - 72.8); put("globe", 66.8, top, 32.8, 48.6); put("term", 66.8, 50.2, 32.8, end - 50.2);
-    put("quick", 0.4, top, L, 11, 2); put("dizin", 0.4, 12.6, L, cY - 13.4, 2); put("atolye", 35.6, 0, 42.4, 99.6, 2); put("gorunus", 78.2, top, 21.4, 42, 2); put("parca", 78.2, 43.6, 21.4, end - 43.6, 2);
-    put("graphs", 0.4, top, L, sysH, 3); put("galeri", 35.8, top, 63.8, end - top, 3);
-    put("nodes", 0.4, top, L, sysH, 4); put("net", 35.8, top, 31.6, 50, 4); put("code", 67.8, top, 31.8, 50, 4); put("screen", 35.8, 51.6, 31.6, end - 51.6, 4); put("activity", 67.8, 51.6, 31.8, end - 51.6, 4); put("game", 50, 30, 30, 40, 4);
+    put("proje", 31.4, 0, 42.4, 77.4); put("sys", 0.5, 0.9, 20.6, sysH); put("core", 17.8, 3.8, 17.4, px(152)); put("proc", 37.2, 75.6, 30.6, end - 75.6);
+    put("term", 60.2, 49.6, 33, 45); put("modes", 12.8, mY, 21, mH); put("globe", 67.6, 1.8, 31.8, 52); put("comms", 0.8, cY, 33.8, end - cY, 0);
+    put("atolye", 32, 0, 48.6, 99.6, 2); put("dizin", 2.2, px(84), 31.2, cY - px(76), 2); put("quick", 0.5, 0.9, 32.6, px(96), 2); put("gorunus", 71.4, 2.6, 26.4, 41, 2); put("parca", 75.2, 39.6, 24.2, end - 39.6, 2);
+    put("galeri", 32.4, 0.2, 67.2, end, 3); put("graphs", 0.6, 1.2, 32, cY + 0.6, 3);
+    put("net", 34, 40.6, 40, end - 40.6, 4); put("nodes", 0.6, 1.2, 32.4, cY + 0.6, 4); put("screen", 35.6, 2, 37.4, 46, 4); put("activity", 68.8, 46.8, 30.4, end - 46.8, 4); put("code", 66.4, 5.4, 31.6, 46.6, 4); put("game", 47, 30, 34, 44, 4);
+  }
+  return o;
+}
+
+/**
+ * Öndeki pencerelerin arkadakinden kapattığı kenar payları (alanla aynı birimde): { l, r, t, b }.
+ * Yalnız bir kenarı boydan boya (%42'den çok) örten pencere sayılır; köşeden binenler içeriği kaydırmaz.
+ */
+export function coverInsets([x, y, w, h], front = []) {
+  const o = { l: 0, r: 0, t: 0, b: 0 }, e = 0.6;
+  for (const [fx, fy, fw, fh] of front) {
+    const x0 = Math.max(x, fx), x1 = Math.min(x + w, fx + fw), y0 = Math.max(y, fy), y1 = Math.min(y + h, fy + fh), ow = x1 - x0, oh = y1 - y0;
+    if (ow <= 0 || oh <= 0) continue;
+    if (oh > h * 0.42 && ow < w * 0.45) { if (x0 - x < e) o.l = Math.max(o.l, x1 - x); else if (x + w - x1 < e) o.r = Math.max(o.r, x + w - x0); }
+    else if (ow > w * 0.42 && oh < h * 0.5) { if (y0 - y < e) o.t = Math.max(o.t, y1 - y); else if (y + h - y1 < e) o.b = Math.max(o.b, y + h - y0); }
   }
   return o;
 }

@@ -640,6 +640,7 @@ export class PanelHost {
     e.winCtrl?.destroy();
     e.winCtrl = renderPanel(body, p);
     e.win = true;
+    if (["list", "table", "stats", "timeline", "code"].includes(p.kind)) this.ws.fitPanel("pn-" + p.id);
   }
 
   /** Jarvis OS açıldı: açık paneller pencere olur (son MAX_PANELS). */

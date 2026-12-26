@@ -156,7 +156,14 @@ export const planPanel = (p) => (p?.steps?.length > 1 ? P("plan", "list", "GÖRE
 /** Yanıt metnindeki tablo, liste ve (telefonda) kod blokları → paneller. */
 export function textPanels(text, { prefix = "", id = "yanit", code = false } = {}) {
   const src = String(text || "").replace(/\r/g, ""), out = [], fences = [], body = src.replace(/```([\w+-]*)\n([\s\S]*?)```/g, (_, l, t) => { if (t.trim()) fences.push([l, t]); return "\n"; }), L = body.split("\n");
-  const titleAt = (i) => { for (let k = i - 1; k >= Math.max(0, i - 3); k--) { const t = plain(L[k]).replace(/[:：]\s*$/, ""); if (t && !/^[|\-*•\d]/.test(L[k].trim())) return clip(t, 64); } return ""; };
+  /** Tablonun/listenin başlığı: üstündeki başlık, kalın satır ya da ":" ile biten cümle (düz cümle başlık sayılmaz). */
+  const titleAt = (i) => {
+    for (let k = i - 1; k >= Math.max(0, i - 3); k--) {
+      const raw = L[k].trim(); if (!raw) continue; const t = plain(raw).replace(/[:：]\s*$/, "").split(/(?<=[.!?…])\s+/).pop();
+      return t && (/^#{1,6}\s/.test(raw) || /^\*\*[^*]+\*\*\s*:?$/.test(raw) || /[:：]$/.test(raw) || (t.length <= 44 && !/[.!?…]$/.test(t))) && !/^[|\-*•]/.test(raw) ? clip(t, 64) : "";
+    }
+    return "";
+  };
   for (let i = 0; i < L.length; i++) {
     if (/^\s*\|.*\|\s*$/.test(L[i]) && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(L[i + 1] || "") && /-{2,}/.test(L[i + 1])) {
       const cells = (s) => s.trim().replace(/^\||\|$/g, "").split("|").map((c) => plain(c)), cols = cells(L[i]), rows = []; let k = i + 2; while (k < L.length && /^\s*\|/.test(L[k])) rows.push(cells(L[k++]));
@@ -218,7 +225,7 @@ export class Director {
         const c = this.calls.get(ev.id) || this.calls.get(ev.name); this.lastAct = this.ended = t; if (ev.name === "set_reminder" && ev.ok !== false) this.remind(ev, c?.args);
         this.push(endPanels(ev.name, c?.args || ev.args, ev, { phone }), ev.name); break;
       }
-      case "plan": { this.lastAct = t; const p = planPanel(ev); if (p) this.push([p], "plan"); break; }
+      case "plan": { this.lastAct = t; const p = this.ctx().planShown ? null : planPanel(ev); if (p) this.push([p], "plan"); break; }
       case "assistant_message": if (ev.final !== false) { this.lastAct = this.ended = t; this.talking = false; if (!this.own && ev.text) this.push(textPanels(ev.text, { code: phone }), "yanıt"); } break;
       case "panel_show": this.lastAct = t; this.own = true; this.queue = this.queue.filter((q) => !q.p.dup); for (const [id, w] of this.live) if (w.p.dup && !w.keep) this.drop(id); break;   // model kendi panelini açtı: aynı veriyi iki kez gösterme
       case "reminder": for (const r of this.reminders) if (r.label === ev.text) r.status = "done"; this.lastAct = t; break;
