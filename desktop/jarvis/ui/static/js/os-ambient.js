@@ -27,8 +27,11 @@ export function lineFeed(source) {
   return () => { if (i >= lines.length) { const f = source.next(); i = 0; lines = f ? ["// " + f.title, ...f.text.split("\n").filter((l) => l.trim()).slice(0, 80)] : []; } return lines[i++] || ""; };
 }
 
-/** Arka plan çizicisi: (zaman) ile çağrılır. ws.state "idle" değilse sütunlar hızlanır. */
-export function ambient(c, ws = {}, { columns = 4, fps = 12, source = codeSource(() => ws.bench), alpha = 0.16 } = {}) {
+/**
+ * Arka plan çizicisi: (zaman) ile çağrılır. ws.state "idle" değilse sütunlar hızlanır.
+ * skip(): [x0, x1] (0-1) → proje çiziminin bulunduğu aralık; oraya yazı gelmez, çizimin arkası siyah kalır.
+ */
+export function ambient(c, ws = {}, { columns = 5, fps = 12, source = codeSource(() => ws.bench), alpha = 0.1, skip = null } = {}) {
   let cols = [], key = "", last = -1;
   const build = (W, H, dpr) => {
     const lh = Math.round(13 * dpr), n = Math.max(1, Math.round(columns * Math.min(1, W / dpr / 1300))), w = Math.floor(W / n);
@@ -44,6 +47,7 @@ export function ambient(c, ws = {}, { columns = 4, fps = 12, source = codeSource
     if (!key && source.ready && !source.ready()) return;   // kod gelmeden boş sütun kurma
     if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } if (key !== W + "x" + H) { key = W + "x" + H; build(W, H, dpr); for (const o of cols) for (let i = 0; i < Math.ceil(H / o.lh); i++) push(o); }
     const g = c.getContext("2d"), k = ws.state && ws.state !== "idle" ? 3.2 : 1; g.clearRect(0, 0, W, H); g.globalAlpha = alpha;
-    for (const o of cols) { o.off += dt * o.sp * dpr * k; while (o.off >= o.lh) { o.off -= o.lh; push(o); } g.drawImage(o.cv, o.x, -o.off); } g.globalAlpha = 1;
+    const [sa, sb] = skip?.() || [2, 2];
+    for (const o of cols) { const m = (o.x + o.cv.width / 2) / W; if (m > sa && m < sb) continue; o.off += dt * o.sp * dpr * k; while (o.off >= o.lh) { o.off -= o.lh; push(o); } g.drawImage(o.cv, o.x, -o.off); } g.globalAlpha = 1;
   };
 }

@@ -11,7 +11,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const pad2 = (n) => String(n).padStart(2, "0");
 const easeOut = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
-const COND = '"Bahnschrift SemiCondensed","Bahnschrift","DIN Condensed","Avenir Next Condensed","Roboto Condensed","Arial Narrow",sans-serif';
+const COND = '"Saira Semi Condensed","Bahnschrift SemiCondensed","Bahnschrift","DIN Condensed","Avenir Next Condensed","Roboto Condensed","Arial Narrow",sans-serif';
 const MONO = 'ui-monospace,"Cascadia Mono",Consolas,"SF Mono",monospace';
 const PAL = ["#9fdaee", "#f0b45a", "#7fe0a8", "#d98cf0", "#ff8a70", "#5cc8e4"];
 const NF = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 });

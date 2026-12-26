@@ -3,7 +3,7 @@ import { placeRect, MAX_PANELS } from "./panel-spec.js";
 import { SNAP, MAX_RECT, DESKS, DESK_NAMES, snapZone, tileRects, unsnapRect, wrapDesk, collageRects, deskLayout, coverInsets } from "./os-layout.js";
 import { play, wireButtons } from "./sfx.js";
 import { ambient, codeSource } from "./os-ambient.js";
-import { voiceScene, linkNet, flowBoard, vitals, cableLayer, ground, neural } from "./os-stage.js";
+import { voiceScene, linkNet, flowBoard, vitals, cableLayer, ground, neural, steps } from "./os-stage.js";
 import { codeWindow, dirWindow, execCli, diagnose, cmdLine, codeFromArgs, fencedCode } from "./os-code.js";
 import { toolLabel } from "./os-director.js";
 // JARVIS OS (atölye): tam ekran, işletim sistemi gibi çok pencereli film monitörü arayüzü. Özgün tasarım.
@@ -22,7 +22,7 @@ const VD_KEY = "jarvis.os.desk"; // açık sanal masaüstü (1..4)
 const GLYPHS = "ABCDEFGHJKLMNPRSTUVYZ0123456789#%&*+<>/=";
 const calm = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const TAU = Math.PI * 2;
-const BAR_H = 34;
+const BAR_H = 34, stepH = () => (innerHeight >= 900 ? 30 : innerHeight >= 700 ? 20 : 0);   // görev çubuğu ve üstündeki kademeli çubuklar
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const STATE_LABEL = { idle: "HAZIR", listening: "DİNLİYOR", thinking: "DÜŞÜNÜYOR", speaking: "KONUŞUYOR", acting: "UYGULUYOR", error: "HATA", offline: "BAĞLANTI YOK" };
@@ -125,6 +125,7 @@ export class Workshop {
     const desk = (this.desk = document.createElement("div"));
     desk.id = "ws-desk";
     desk.innerHTML = `<canvas id="ws-grid"></canvas><canvas id="ws-amb" aria-hidden="true"></canvas><div id="ws-scan"></div>
+      <i class="ws-edge l" aria-hidden="true"></i><i class="ws-edge r" aria-hidden="true"></i><canvas id="ws-steps" aria-hidden="true"></canvas>
       <div id="ws-wins"><div id="ws-wall" aria-hidden="true"></div><div id="ws-snapgh" class="hidden" aria-hidden="true"></div><canvas id="ws-fx" aria-hidden="true"></canvas></div>
       <nav id="ws-bar" aria-label="Görev çubuğu"><button id="ws-start" class="wsb-start" aria-haspopup="true" title="Başlat menüsü (Ctrl+Alt+Boşluk)"><i>◈</i>JARVIS</button>
         <div id="ws-vds" class="wsb-vds" role="group" aria-label="Masaüstleri"></div>
@@ -206,8 +207,8 @@ export class Workshop {
       };
       this.renderTerm();
     });
-    this.anims.unshift({ fn: ambient(desk.querySelector("#ws-amb"), this, { source: this.source }), every: 1, n: 0, dt: 0 });
-    this.anims.push({ fn: cableLayer(desk.querySelector("#ws-fx"), this), every: 1, n: 0, dt: 0 });
+    this.anims.unshift({ fn: ambient(desk.querySelector("#ws-amb"), this, { source: this.source, skip: () => { const w = ["proje", "atolye", "galeri"].map((id) => this.wins.get(id)).find((q) => q && !q.hidden && this.onDesk(q)); return w ? [w.rect[0] / 100, (w.rect[0] + w.rect[2]) / 100] : null; } }), every: 1, n: 0, dt: 0 });
+    this.anims.push({ fn: cableLayer(desk.querySelector("#ws-fx"), this), every: 1, n: 0, dt: 0 }, { fn: steps(desk.querySelector("#ws-steps"), this), every: 4, n: 1, dt: 0 });
     this.stack();
     this.bar();
     const coreWrap = document.getElementById("core-wrap");
@@ -298,7 +299,7 @@ export class Workshop {
   fitArea() {
     const top = Math.round(document.getElementById("top")?.getBoundingClientRect().bottom || 56);
     this.desk?.style.setProperty("--ws-top", top + 4 + "px");
-    this.desk?.style.setProperty("--ws-bar", BAR_H + "px");
+    this.desk?.style.setProperty("--ws-bar", BAR_H + "px"); this.desk?.style.setProperty("--ws-steps", stepH() + "px");
   }
   area() { const a = this.desk?.querySelector("#ws-wins"); return { w: a?.clientWidth || innerWidth, h: a?.clientHeight || innerHeight }; }
 
@@ -1123,7 +1124,7 @@ export class Workshop {
   drawGrid() {
     const c = this.desk?.querySelector("#ws-grid"); if (!c) return;
     const dpr = Math.min(1.5, devicePixelRatio || 1); c.width = innerWidth * dpr; c.height = innerHeight * dpr;
-    const g = c.getContext("2d"); g.scale(dpr, dpr); ground(g, innerWidth, innerHeight, this.vd, { top: parseInt(this.desk.style.getPropertyValue("--ws-top"), 10) || 44, bar: BAR_H });
+    const g = c.getContext("2d"); g.scale(dpr, dpr); ground(g, innerWidth, innerHeight, this.vd, { top: parseInt(this.desk.style.getPropertyValue("--ws-top"), 10) || 44, bar: BAR_H + stepH() });
   }
 
   // ----------------------------------------------------------- olaylar
@@ -1192,7 +1193,7 @@ export class Workshop {
   /** Her karede: akıcılık ölçümü, PC yokken yerel göstergeler, 2. monitöre ses tayfı. */
   frameTick(t, dt) {
     const L = this.ltele, ms = dt > 0 ? (dt < 1 ? dt * 1000 : dt) : 33;
-    if (this.coverDirty) this.covers();
+    if (this.coverDirty) this.covers(); if (t - (this.meterT || 0) > 0.2) { this.meterT = t; this.meters(); }
     this.fpsE = this.fpsE ? this.fpsE * 0.94 + Math.min(60, 1000 / ms) * 0.06 : 30;
     if (t - (this.lteleT || 0) > 2) {
       this.lteleT = t;
@@ -1210,6 +1211,26 @@ export class Workshop {
       if (sp || this.s2SpecOn) this.bc.postMessage({ t: "spec", a: sp ? Array.from({ length: 48 }, (_, i) => Math.round(sp[i * 2] * 100) / 100) : null });
       this.s2SpecOn = !!sp;
     }
+  }
+
+  /** Pencere altındaki kalın çubuklar, sağdaki kaydırma tutamakları ve kenar parçaları: hepsi gerçek ölçüdür. */
+  meters() {
+    const T = this.tele, L = this.ltele, B = this.bench, cpu = T.cpu.at(-1) ?? L.fps, ram = T.ram.at(-1) ?? L.mem, P = this.procs, set = (el, k, v) => { const n = String(Math.round(v * 10) / 10); if (el && el["_" + k] !== n) { el["_" + k] = n; el.style.setProperty(k, n); } };
+    const part = () => { const h = B?.hot, l = B?.items?.() || [], i = h ? l.findIndex((q) => (h.file ? h.file === q.hot.file : h.part != null ? h.part === q.hot.part : h.group === q.hot.group)) : -1; return l.length ? ((i + 1) / l.length) * 100 : 0; };
+    const M = {
+      sys: () => cpu, graphs: () => ram, core: () => { const d = [...document.querySelectorAll("#providers .dot")]; return d.length ? (d.filter((x) => x.classList.contains("on")).length / d.length) * 100 : 0; },
+      globe: () => clamp((this.specOut?.reduce((a, v) => a + v, 0) / Math.max(1, this.specOut?.length || 1)) * 240, 0, 100), proc: () => (P.length ? (P.filter((q) => q.t1).length / P.length) * 100 : 100),
+      code: () => this.code?.progress?.() ?? null, parca: part, gorunus: () => ((B?.face ?? 0) + 1) * (100 / 3), nodes: () => Math.min(100, (this.nodes?.used?.() || 0) * 8),
+    };
+    for (const w of this.wins.values()) {
+      if (w.hidden || w.app || w.def.holo || !this.onDesk(w)) continue;
+      const e = (w.scr = w.scr?.isConnected ? w.scr : w.el.querySelector(w.id === "comms" ? "#chat" : w.id === "term" ? ".ws-term" : w.id === "code" ? ".wsk-scroll" : w.id === "activity" ? "#activity" : w.dyn ? ".pn-host" : ".ws-body")), room = e ? e.scrollHeight - e.clientHeight : 0, side = (w.side ||= w.el.querySelector(":scope > .ws-side"));
+      const long = room > 6, y = long ? e.scrollTop / room : 1, size = long ? Math.max(8, (e.clientHeight / e.scrollHeight) * 100) : 100; side?.classList.toggle("on", long); if (long) { set(side, "--sh", size); set(side, "--sy", y * (100 - size)); }
+      const v = M[w.id]?.(); set(w.el, "--mp", Number.isFinite(v) ? clamp(v, 0, 100) : long ? Math.max(6, y * 100) : 100);
+    }
+    const d = new Date(), [l, r] = (this.edges ||= [...this.desk.querySelectorAll(".ws-edge")]); set(l, "--a", clamp(cpu || 0, 0, 100)); set(l, "--b", clamp(ram || 0, 0, 100)); set(r, "--a", clamp(T.x.at(-1) ?? L.bat ?? L.netV ?? 0, 0, 100)); set(r, "--b", clamp(this.planF != null ? this.planF * 100 : 0, 0, 100));
+    set((this.brandEl ||= document.querySelector("#top .brand")), "--mp", ((d.getSeconds() + d.getMilliseconds() / 1000) / 60) * 100);
+    const m = Math.max(0, ...(B?.list || []).map((p) => +p.mtime || 0)), x = m ? new Date(m < 1e12 ? m * 1000 : m) : null, two = (n) => String(n).padStart(2, "0"), txt = x ? `DEĞİŞİKLİK ${two(x.getDate())}.${two(x.getMonth() + 1)}.${two(x.getFullYear() % 100)} · ${two(x.getHours())}.${two(x.getMinutes())}` : ""; const tm = (this.modEl ||= document.getElementById("top-mod")); if (tm && tm.textContent !== txt) tm.textContent = txt;
   }
 
   // ------------------------------------------------------------ 2. monitör

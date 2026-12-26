@@ -1,4 +1,4 @@
-// Jarvis OS render motoru: projeleri filmdeki teknik çizim gibi (koyu yüzey + ince beyaz çizgi) ve gerçek malzemeyle
+// Jarvis OS render motoru: projeleri filmdeki teknik çizim gibi (siyah yüzey + çift turkuaz çizgi) ve gerçek malzemeyle
 // (render) çizer. Tek bir WebGL çizici bütün pencerelere hizmet eder: sahne çizilir, sonuç pencerenin 2D tuvaline
 // kopyalanır (tarama bandı, mercek, yazılar orada eklenir).
 //  - Bir projenin bütün parçaları tek geometride birleşir; patlatma, uçarak gelme, dönen parçalar ve parça seçimi
@@ -38,13 +38,16 @@ export function fitCam(scene, cam, W, H, box, ex = 0, yaws = [cam.yaw]) {
   for (const q of pr) for (const p of pts) { const [sx, sy] = q(p); x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy); }
   return { dist: c.dist, ox: bx + bw / 2 - (x0 + x1) / 2, oy: by + bh / 2 - (y0 + y1) / 2, rect };
 }
-/** Merkez + yarıçap: 26 yöndeki uç noktalar (hem toplu hem patlatılmış hali). */
+/** Merkez + yarıçap: 26 yöndeki uç noktalar (hem toplu hem patlatılmış hali). b.pts: parçanın gerçek köşelerinden örnek (kutudan daha sıkı). */
 function hullOf(boxes) {
   const dirs = [];
   for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) if (x || y || z) dirs.push([x, y, z]);
   const pick = (off) => dirs.map((d) => {
     let best = -Infinity, bp = null;
-    for (const b of boxes) { const p = [0, 1, 2].map((i) => (d[i] >= 0 ? b.max[i] : b.min[i]) + (off ? b.exp[i] : 0)), v = p[0] * d[0] + p[1] * d[1] + p[2] * d[2]; if (v > best) { best = v; bp = p; } }
+    for (const b of boxes) {
+      const L = b.pts || [[0, 1, 2].map((i) => (d[i] >= 0 ? b.max[i] : b.min[i]))];
+      for (const q of L) { const p = off ? q.map((x, i) => x + b.exp[i]) : q, v = p[0] * d[0] + p[1] * d[1] + p[2] * d[2]; if (v > best) { best = v; bp = p; } }
+    }
     return bp;
   });
   const a = pick(false), b = pick(true);
@@ -58,6 +61,12 @@ function finish(sc, boxes) {
   sc.center = (e = 0) => [0, 1, 2].map((i) => lerp((m0[i] + M0[i]) / 2, (m1[i] + M1[i]) / 2, e));
   sc.radius = Math.max(1, Math.hypot(...sc.size) / 2);
   return sc;
+}
+/** Çizimin ekranda kapladığı dikdörtgen (piksel, tam sayı): yalnız bu bölge kopyalanır. */
+export function bounds(sc, cam, W, H, ex = 0, pad = 8) {
+  const pr = projector(cam, W, H); let x0 = W, y0 = H, x1 = 0, y1 = 0;
+  for (const b of sc.boxes) for (let i = 0; i < 8; i++) { const [x, y] = pr([0, 1, 2].map((k) => ((i >> k) & 1 ? b.max[k] : b.min[k]) + b.exp[k] * ex)); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  x0 = clamp(Math.floor(x0 - pad), 0, W); y0 = clamp(Math.floor(y0 - pad), 0, H); return [x0, y0, clamp(Math.ceil(x1 + pad), 0, W) - x0, clamp(Math.ceil(y1 + pad), 0, H) - y0];
 }
 /** Tek parça/grup için alt sahne (parça listesi çizimleri): aynı geometri, yalnız seçilen görünür. */
 export function subScene(sc, only) {
@@ -107,7 +116,8 @@ function build3(T, data, { quality = 0.62 } = {}) {
       V.copy(m.userData.explode).applyMatrix3(N3).multiplyScalar(data.ex);
       const exp = [V.x + it.exp[0], V.y + it.exp[1], V.z + it.exp[2]];
       box.copy(geo.boundingBox).applyMatrix4(M);
-      const b = { group: it.group, part: part.index, min: box.min.toArray(), max: box.max.toArray(), exp };
+      const VP = geo.attributes.position, hop = Math.max(1, Math.floor(VP.count / 160)), pts = []; for (let i = 0; i < VP.count; i += hop) pts.push(V.fromBufferAttribute(VP, i).applyMatrix4(M).toArray());
+      const b = { group: it.group, part: part.index, min: box.min.toArray(), max: box.max.toArray(), exp, pts };
       boxes.push(b);
       for (let k = 0; k < 3; k++) { g.min[k] = Math.min(g.min[k], b.min[k]); g.max[k] = Math.max(g.max[k], b.max[k]); }
       if (!part.anchor) { part.anchor = [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2); part.exp = exp; part.size = [0, 1, 2].map((k) => b.max[k] - b.min[k]); }
@@ -133,6 +143,8 @@ function build3(T, data, { quality = 0.62 } = {}) {
     mdl.meshes.forEach((m) => (m.userData.done = true));
   }
   const no = Math.max(1, order - 1), nParts = parts.length;
+  // ikinci boya ("kırmızı ekle"): modelde hacme göre birer atlayarak parçalar, devrede birer atlayarak bileşenler; gövde hep ana renkte
+  const vol = (q) => (q.size ? q.size[0] * q.size[1] * q.size[2] * Math.max(1, q.count) : 0), rank = new Map([...parts].sort((a, b) => vol(b) - vol(a)).map((q, i) => [q.index, i])), second = (q) => (data.items.length > 1 ? q.group % 2 : rank.get(q.part) % 2);
   const merge = (list) => {
     if (!list.length) return null;
     let nv = 0; for (const q of list) nv += q.geo.index ? q.geo.index.count : q.geo.attributes.position.count;
@@ -147,7 +159,7 @@ function build3(T, data, { quality = 0.62 } = {}) {
         const tri = i % 3, k = !q.line && q.flip ? (tri === 1 ? i + 1 : tri === 2 ? i - 1 : i) : i, v = ix ? ix.getX(k) : k, j = o + i;
         V.fromBufferAttribute(P, v).applyMatrix4(q.m); V.toArray(pos, j * 3);
         if (NN) { V.fromBufferAttribute(NN, v).applyMatrix3(n3).normalize(); if (q.inv) V.negate(); V.toArray(nor, j * 3); }
-        exp.set(q.exp, j * 3); piv.set(q.pv, j * 3); axs.set(q.ax, j * 4); inf.set([ord, q.group, q.part], j * 3); clr.set(q.color, j * 3); mr.set(q.mr, j * 4);
+        exp.set(q.exp, j * 3); piv.set(q.pv, j * 3); axs.set(q.ax, j * 4); inf.set([ord, q.group, q.part], j * 3); clr.set(q.color, j * 3); mr.set([q.mr[0], q.mr[1], q.mr[2], second(q)], j * 4);
       }
       o += n;
     }
@@ -235,7 +247,7 @@ void main() {
   if (vI.x > vI.y) discard;
   vec3 n = normalize(vN); float d = 0.35 + 0.65 * max(0.0, dot(n, normalize(vec3(-0.3, 0.85, 0.45)))), s = pow(max(0.0, dot(reflect(-normalize(vV), n), normalize(vec3(-0.3, 0.85, 0.45)))), 24.0);
   float head = smoothstep(0.05, 0.0, abs(vI.x - vI.y)) * step(vI.y, 0.995), pulse = smoothstep(0.055, 0.0, abs(fract(uTime * 0.23 + vI.z) * 1.3 - 0.1 - vI.x)) * uFlow;
-  vec3 line = mix(vec3(0.42, 0.63, 0.68), pow(vC, vec3(0.8)), 0.42) * (0.55 + 0.5 * d) + vec3(0.75, 0.95, 1.0) * (pulse * 0.9 + head);
+  vec3 line = mix(vec3(0.20, 0.60, 0.67), pow(vC, vec3(0.8)), 0.26) * (0.6 + 0.5 * d) + vec3(0.75, 0.95, 1.0) * (pulse * 0.9 + head);
   vec3 real = pow(vC * d + s * 0.35, vec3(0.4545)) + pulse * 0.12;
   gl_FragColor = vec4(mix(line, real, uReal), 1.0);
 }`;
@@ -262,14 +274,16 @@ class Engine {
     canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.lost = true; deadAt = performance.now(); });
     r.setPixelRatio(1); r.autoClear = false; r.setClearColor(0x000000, 0); r.outputColorSpace = T.SRGBColorSpace; r.toneMapping = T.ACESFilmicToneMapping; r.toneMappingExposure = 0.82;
     this.cam = new T.PerspectiveCamera(24, 1, 1, 5000); this.cam.rotation.order = "YXZ";
-    this.u = { uEx: { value: 0 }, uBuild: { value: 1 }, uTime: { value: 0 }, uSpin: { value: 0 }, uOnly: { value: new T.Vector2(-1, -1) }, uHot: { value: new T.Vector2(-1, -1) }, uVp: { value: new T.Vector2(1, 1) }, uFar: { value: 1 } };
+    this.u = { uEx: { value: 0 }, uBuild: { value: 1 }, uTime: { value: 0 }, uSpin: { value: 0 }, uOnly: { value: new T.Vector2(-1, -1) }, uHot: { value: new T.Vector2(-1, -1) }, uP: { value: [0, 1, 2, 3].map(() => new T.Vector4()) }, uPm: { value: new T.Vector4() }, uSweep: { value: 1 }, uVp: { value: new T.Vector2(1, 1) }, uFar: { value: 1 } };
     const V = (r1, g, b) => new T.Vector3(r1, g, b), pre = { transparent: true, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor };
     const line = (o, px, a, c) => new T.ShaderMaterial({ vertexShader: LINE_VS, fragmentShader: LINE_FS, ...pre, depthWrite: false, ...o, uniforms: { ...this.u, uPx: { value: px }, uAlpha: { value: a }, uCol: { value: c } } });
-    this.fill = new T.ShaderMaterial({ vertexShader: FILL_VS, fragmentShader: FILL_FS, ...pre, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2, uniforms: { ...this.u, uLo: { value: V(0.02, 0.045, 0.062) }, uHi: { value: V(0.13, 0.27, 0.32) }, uFill: { value: 0.94 }, uLight: { value: 1 } } });
-    this.film = new T.ShaderMaterial({ vertexShader: FILL_VS, fragmentShader: FILL_FS, ...pre, side: T.DoubleSide, depthWrite: false, uniforms: { ...this.fill.uniforms, ...this.u, uFill: { value: 0.2 }, uLo: { value: V(0.16, 0.3, 0.34) }, uHi: { value: V(0.62, 0.82, 0.86) } } });
-    this.edge = line({}, 0, 0.62, V(0.76, 0.84, 0.85));
-    this.ghost = line({ depthTest: false }, 0, 0.085, V(0.5, 0.72, 0.77));
-    this.hull = line({ side: T.BackSide }, 1.35, 0.95, V(0.9, 0.96, 0.98));
+    this.fill = new T.ShaderMaterial({ vertexShader: FILL_VS, fragmentShader: FILL_FS, ...pre, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2, uniforms: { ...this.u, uLo: { value: V(0.014, 0.03, 0.042) }, uHi: { value: V(0.055, 0.15, 0.185) }, uFill: { value: 0.94 }, uLight: { value: 1 } } });
+    this.film = new T.ShaderMaterial({ vertexShader: FILL_VS, fragmentShader: FILL_FS, ...pre, side: T.DoubleSide, depthWrite: false, uniforms: { ...this.fill.uniforms, ...this.u, uFill: { value: 0.14 }, uLo: { value: V(0.08, 0.26, 0.31) }, uHi: { value: V(0.32, 0.72, 0.8) } } });
+    this.edge = line({}, 0, 0.7, V(0.225, 0.62, 0.69));
+    this.ghost = line({ depthTest: false }, 0, 0.07, V(0.3, 0.66, 0.74));
+    this.hull = line({ side: T.BackSide }, 1.35, 1, V(0.34, 0.78, 0.86));
+    // filmdeki çift çizgi: dış hattın biraz dışında ikinci bir turkuaz hat (önce kalın hat, sonra içi koyuyla doldurulur)
+    this.outer = line({ side: T.BackSide }, 5.4, 0.85, V(0.225, 0.62, 0.69)); this.inner = line({ side: T.BackSide }, 4.1, 0.96, V(0.032, 0.052, 0.07));
     this.wireM = new T.ShaderMaterial({ vertexShader: WIRE_VS, fragmentShader: WIRE_FS, vertexColors: true, uniforms: { uEx: this.u.uEx, uTime: this.u.uTime, uDraw: { value: 1 }, uReal: { value: 0 }, uFlow: { value: 1 }, uThick: { value: 0 } } });
     const real = (o) => { const m = new T.MeshStandardMaterial({ vertexColors: true, metalness: 1, roughness: 1, envMapIntensity: 0.62, ...o }); m.onBeforeCompile = (s) => this.patch(s); m.customProgramCacheKey = () => "jv" + (o?.transparent ? "t" : ""); return m; };
     this.realM = real({ side: T.DoubleSide }); this.glassM = real({ transparent: true, opacity: 0.38, depthWrite: false, side: T.DoubleSide });
@@ -281,20 +295,28 @@ class Engine {
   }
   patch(s) {
     Object.assign(s.uniforms, this.u);
-    s.vertexShader = PLACE + "varying vec4 vMR;\n" + s.vertexShader
+    s.vertexShader = PLACE + "varying vec4 vMR; varying float vK; uniform float uSweep;\n" + s.vertexShader
       .replace("#include <beginnormal_vertex>", "vec3 objectNormal = norA(vec3(normal));")
-      .replace("#include <begin_vertex>", "vec3 transformed = posA(position); vMR = aMR;")
+      .replace("#include <begin_vertex>", "vec3 transformed = posA(position); vMR = aMR; vK = clamp((uSweep * 1.35 - aInf.x) / 0.35, 0.0, 1.0);")
       .replace("#include <fog_vertex>", "#include <fog_vertex>\nif (hideA()) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);");
-    s.fragmentShader = "varying vec4 vMR;\n" + s.fragmentShader
-      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = vMR.y;")
-      .replace("#include <metalnessmap_fragment>", "float metalnessFactor = vMR.x;")
+    // sesle boyama: uP = [önceki ana, önceki ikinci, yeni ana, yeni ikinci] renk (a: 0 = parçanın kendi rengi), vK: yeni boyanın yayılması.
+    // İkinci renk yalnız vMR.w = 1 olan parçalara gider; ışıklı parçalar (LED) boyanmaz.
+    s.fragmentShader = "varying vec4 vMR; varying float vK; uniform vec4 uP[4]; uniform vec4 uPm;\n" + s.fragmentShader
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        float s0 = step(0.5, vMR.w) * step(0.001, uP[1].a), s1 = step(0.5, vMR.w) * step(0.001, uP[3].a), keep = vMR.z;
+        vec4 p0 = mix(uP[0], uP[1], s0), p1 = mix(uP[2], uP[3], s1); float amt = mix(p0.a, p1.a, vK) * (1.0 - keep), skin = mix(mix(uPm.x, uPm.y, s0), mix(uPm.z, uPm.w, s1), vK);
+        diffuseColor.rgb = mix(mix(mix(diffuseColor.rgb, p0.rgb, p0.a), mix(diffuseColor.rgb, p1.rgb, p1.a), vK), diffuseColor.rgb, keep);`)
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix(vMR.y, 0.3, amt);")
+      .replace("#include <metalnessmap_fragment>", "float metalnessFactor = mix(vMR.x, skin, amt);")
       .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance += vColor.rgb * vMR.z * 0.55;");
   }
   /** Proje sahnesini kurar (tek geometride). */
   build(prj, o) { const d = sceneData(prj); return d ? build3(this.T, d, o) : null; }
   /**
-   * Sahneyi çizer ve motorun tuvalini döner (sol alt W×H bölge geçerlidir; blit ile kopyala).
-   * o: { mode: "line"|"real", ex, build, wire, time, spin, hot:{group,part}, px, alpha }
+   * Sahneyi çizer (sol alt W×H bölge geçerlidir; blit ile kopyala).
+   * o: { mode: "line"|"real", ex, build, wire, time, spin, hot:{group,part}, px, alpha, twin (çift dış çizgi),
+   *      clip: [x,y,w,h] yalnız bu bölge, real: [x,y,w,h] aynı karede gerçek malzemeyle çizilecek bölge,
+   *      paint: { from, to: { base, acc: { rgb, metal } }, sweep } (sesle boyama) }
    */
   draw(sc, W, H, cam, o = {}) {
     const { T, r, u, mesh, scene } = this, g = (sc.base || sc).geo;
@@ -306,22 +328,25 @@ class Engine {
     c.rotation.set(-cam.pitch, cam.yaw, 0); c.updateProjectionMatrix(); c.updateMatrixWorld();
     u.uEx.value = o.ex || 0; u.uBuild.value = o.build ?? 1; u.uTime.value = o.time || 0; u.uSpin.value = o.spin ?? (o.time || 0) * 7; u.uVp.value.set(W, H); u.uFar.value = cam.dist;
     u.uOnly.value.set(sc.only?.group ?? -1, sc.only?.part ?? -1); u.uHot.value.set(o.hot?.group ?? -1, o.hot?.part ?? -1);
-    this.wireM.uniforms.uDraw.value = o.wire ?? 1; this.wireM.uniforms.uReal.value = o.mode === "real" ? 1 : 0; this.wireM.uniforms.uFlow.value = o.flow ?? 1; this.wireM.uniforms.uThick.value = o.mode === "real" ? 0.12 : 0;
+    const P = [o.paint?.from?.base, o.paint?.from?.acc, o.paint?.to?.base, o.paint?.to?.acc]; P.forEach((q, i) => u.uP.value[i].set(q?.rgb[0] || 0, q?.rgb[1] || 0, q?.rgb[2] || 0, q ? 1 : 0)); u.uPm.value.set(...P.map((q) => q?.metal ?? 1)); u.uSweep.value = o.paint?.sweep ?? 1;
+    const wires = g.wire && !sc.only && (o.wire ?? 1) > 0, w = this.wireM.uniforms, a = o.alpha ?? 1, px = o.px ?? 1.35; w.uDraw.value = o.wire ?? 1; w.uFlow.value = o.flow ?? 1;
+    this.hull.uniforms.uPx.value = px; this.hull.uniforms.uAlpha.value = a; this.edge.uniforms.uAlpha.value = 0.7 * a; this.fill.uniforms.uFill.value = o.fill ?? 0.94; this.outer.uniforms.uPx.value = px * 4; this.inner.uniforms.uPx.value = px * 3;
     for (const k of Object.keys(mesh)) { if (g[k]) mesh[k].geometry = g[k]; mesh[k].visible = false; }
-    r.setViewport(0, 0, W, H); r.setScissor(0, 0, W, H); r.setScissorTest(true); r.clear(true, true, false);
+    r.setViewport(0, 0, W, H); r.setScissorTest(true);
     const pass = (k, mat) => { if (!g[k]) return; mesh[k].visible = true; mesh[k].material = mat; r.render(scene, c); mesh[k].visible = false; };
-    const wires = g.wire && !sc.only && (o.wire ?? 1) > 0;
-    if (o.mode === "real") { pass("solid", this.realM); if (wires) pass("wire", this.wireM); pass("glass", this.glassM); }
-    else {
-      const a = o.alpha ?? 1; this.hull.uniforms.uPx.value = o.px ?? 1.35; this.hull.uniforms.uAlpha.value = 0.95 * a; this.edge.uniforms.uAlpha.value = 0.62 * a;
-      this.fill.uniforms.uFill.value = o.fill ?? 0.94;
+    const run = (mode, [x, y, ww, hh]) => {
+      if (ww < 1 || hh < 1) return; r.setScissor(x, H - y - hh, ww, hh); r.clear(true, true, false); w.uReal.value = mode === "real" ? 1 : 0; w.uThick.value = mode === "real" ? 0.12 : 0;
+      if (mode === "real") { pass("solid", this.realM); if (wires) pass("wire", this.wireM); pass("glass", this.glassM); return; }
+      if (o.twin) { pass("solid", this.outer); pass("solid", this.inner); }
       pass("solid", this.fill); pass("solid", this.hull); pass("glass", this.film); pass("edges", this.edge); if (wires) pass("wire", this.wireM);
       if (!o.clean) pass("edges", this.ghost);
-    }
+    };
+    const [cx, cy, cw, ch] = (this.clip = o.clip || [0, 0, W, H]), R = o.real; run(o.mode || "line", this.clip);
+    if (R) { const x = clamp(Math.round(R[0]), cx, cx + cw), y = clamp(Math.round(R[1]), cy, cy + ch); run("real", [x, y, clamp(Math.round(R[0] + R[2]), cx, cx + cw) - x, clamp(Math.round(R[1] + R[3]), cy, cy + ch) - y]); }
     return this.canvas;
   }
-  /** Son çizimi 2D bağlama kopyalar. */
-  blit(g, W, H, x = 0, y = 0, w = W, h = H) { g.drawImage(this.canvas, 0, this.canvas.height - H, W, H, x, y, w, h); }
+  /** Son çizimi 2D bağlama kopyalar (yalnız çizilen bölge). */
+  blit(g, W, H, dx = 0, dy = 0) { const [x, y, w, h] = this.clip || [0, 0, W, H]; if (w > 0 && h > 0) g.drawImage(this.canvas, x, this.canvas.height - H + y, w, h, x + dx, y + dy, w, h); }
 }
 
 // ================================================================= 2D yedek
@@ -344,7 +369,7 @@ export function build2(prj) {
 export function wire2d(g, sc, W, H, cam, o = {}) {
   const pr = projector(cam, W, H), ex = o.ex || 0, b = o.build ?? 1, only = sc.only?.group, dpr = o.dpr || 1;
   g.save(); g.lineJoin = "round"; g.lineWidth = dpr * (o.px ? o.px * 0.75 : 0.9);
-  g.strokeStyle = o.mode === "real" ? "rgba(236,190,104,.72)" : "rgba(196,214,216,.5)"; g.beginPath();
+  g.strokeStyle = o.mode === "real" ? `rgba(${o.paint?.to?.base ? o.paint.to.base.rgb.map((v) => Math.round(255 * Math.min(1, v ** 0.4545))).join() : "236,190,104"},.72)` : "rgba(66,176,194,.62)"; g.beginPath();
   for (const l of sc.lines) {
     if (only != null && l.group !== only) continue;
     const f = clamp((b * 1.36 - l.o) / 0.36, 0, 1); if (f <= 0) continue;

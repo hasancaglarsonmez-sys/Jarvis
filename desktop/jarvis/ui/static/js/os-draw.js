@@ -4,11 +4,14 @@
 export const TAU = Math.PI * 2;
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
-export const COND = '"Bahnschrift SemiCondensed","Bahnschrift","DIN Condensed","Avenir Next Condensed","Roboto Condensed","Arial Narrow","Liberation Sans Narrow",sans-serif';
+export const COND = '"Saira Semi Condensed","Bahnschrift SemiCondensed","Bahnschrift","DIN Condensed","Avenir Next Condensed","Roboto Condensed","Arial Narrow","Liberation Sans Narrow",sans-serif';
 export const MONO = "ui-monospace,'Cascadia Mono',Consolas,'DejaVu Sans Mono',monospace";
 
-/** Filmden ölçülen palet (tuval çizimleri için "r,g,b"). */
-export const INK = { line: "188,205,206", teal: "117,164,173", bright: "225,237,245", petrol: "41,100,118", blue: "18,45,64", block: "49,112,129", band: "62,82,83", gold: "240,190,96", red: "214,66,52", ok: "134,214,176" };
+// tuval yazıları yazı tipi yüklenmeden çizilirse yedek harflerle kalır: dört kalınlık baştan istenir (İşğ: Türkçe harflerin dosyası)
+if (typeof document !== "undefined" && document.fonts?.load) for (const w of [300, 500, 600, 700]) document.fonts.load(`${w} 12px "Saira Semi Condensed"`, "Aİşğ0").catch(() => {});
+
+/** Filmden ölçülen palet (tuval çizimleri için "r,g,b"). cyan: teknik çizginin rengi, steel: cetvel. */
+export const INK = { line: "188,205,206", teal: "117,164,173", cyan: "58,166,184", glow: "120,214,228", steel: "135,142,153", bright: "225,237,245", petrol: "41,100,118", blue: "18,45,64", block: "49,112,129", band: "62,82,83", gold: "240,190,96", red: "214,66,52", ok: "134,214,176" };
 
 /** Küçük, tohumlu rastgele sayı üreteci (aynı tohum: aynı çizim). */
 export function rng(seed = 7) {
@@ -23,26 +26,40 @@ export function eyeMark(g, x, y, r, dpr, a = 0.95) {
   g.fillStyle = `rgba(235,245,248,${a})`; g.beginPath(); g.arc(x, y, Math.max(dpr * 0.7, r * 0.22), 0, TAU); g.fill();
 }
 
-/** Dikey cetvel: beyaz çizgi, çentikler, sayılar (hi → lo). */
-export function ruler(g, x, y0, y1, dpr, { hi = 275, lo = 0, step = 5, side = -1, mark = null, unit = "" } = {}) {
-  const n = Math.round((hi - lo) / step), Y = (v) => y0 + ((hi - v) / (hi - lo)) * (y1 - y0);
-  g.strokeStyle = "rgba(200,208,216,.75)"; g.lineWidth = 1.4 * dpr;
-  g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y1); g.stroke();
-  g.lineWidth = dpr; g.strokeStyle = "rgba(160,170,180,.55)"; g.fillStyle = "rgba(190,202,210,.8)";
-  g.font = `${Math.round(8.5 * dpr)}px ${COND}`; g.textBaseline = "middle"; g.textAlign = side < 0 ? "right" : "left";
-  g.beginPath();
-  for (let i = 0; i <= n; i++) {
-    const v = hi - i * step, big = v % (step * 5) === 0, y = Y(v), l = (big ? 9 : 4) * dpr;
-    g.moveTo(x, y); g.lineTo(x + side * l, y);
-    if (big && i % 10 === 0) g.fillText(String(v), x + side * 13 * dpr, y);
-  }
-  g.stroke();
-  if (Number.isFinite(mark)) {
-    const y = Y(clamp(mark, lo, hi));
-    g.fillStyle = "#fff"; g.beginPath(); g.moveTo(x + 2 * dpr, y); g.lineTo(x + 9 * dpr, y - 4 * dpr); g.lineTo(x + 9 * dpr, y + 4 * dpr); g.closePath(); g.fill();
-    g.textAlign = "left"; g.font = `700 ${Math.round(9.5 * dpr)}px ${COND}`; if (unit !== null) g.fillText(Math.round(mark) + unit, x + 12 * dpr, y);
-  }
-  g.textBaseline = "alphabetic"; g.textAlign = "left";
+/**
+ * Kalın dikey cetvel (sağ kenar): açık gri çubuk, solda çentikler ve soluk sayılar, gösterilen değerde saydam yeşil daire.
+ * px: bir birimin piksel boyu, zero: sıfırın y'si; [y0, y1] boyunca sürer. mark: birim cinsinden değer (yoksa null).
+ */
+export function ruler(g, x, y0, y1, dpr, { px, zero, mark = null, unit = "", a = 1 } = {}) {
+  const st = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find((v) => v * px >= 17 * dpr) || 1000, lo = Math.ceil((zero - y1) / px / st), hi = Math.floor((zero - y0) / px / st);
+  g.save(); g.globalAlpha = a; g.fillStyle = `rgba(${INK.steel},.95)`; g.fillRect(x, y0, 4 * dpr, y1 - y0); g.fillStyle = "rgba(220,228,234,.5)"; g.fillRect(x + 3 * dpr, y0, dpr, y1 - y0);
+  g.font = `500 ${Math.round(10.5 * dpr)}px ${COND}`; g.textBaseline = "middle"; g.textAlign = "right"; g.fillStyle = `rgba(${INK.steel},.9)`;
+  const md = Number.isFinite(mark) ? mark : null; for (let i = lo; i <= hi && i - lo < 400; i++) { const y = zero - i * st * px, big = i % 5 === 0; g.fillRect(x - (big ? 16 : 8) * dpr, y - 0.6 * dpr, (big ? 16 : 8) * dpr, 1.2 * dpr); if (big && i >= 0 && (md === null || Math.abs(y - (zero - md * px)) > 15 * dpr)) { g.globalAlpha = a * 0.62; g.fillText(String(Math.round(i * st * 10) / 10), x - 22 * dpr, y + 0.5 * dpr); g.globalAlpha = a; } }
+  if (md !== null) { const y = clamp(zero - md * px, y0 + 14 * dpr, y1 - 14 * dpr); g.fillStyle = "rgba(96,170,120,.34)"; g.beginPath(); g.arc(x - 30 * dpr, y, 15 * dpr, 0, TAU); g.fill(); g.fillStyle = "rgba(206,240,214,.98)"; g.font = `600 ${Math.round(11.5 * dpr)}px ${COND}`; g.textAlign = "center"; g.fillText(String(Math.round(md)), x - 30 * dpr, y + 0.5 * dpr); if (unit) { g.font = `500 ${Math.round(8 * dpr)}px ${COND}`; g.fillStyle = "rgba(160,206,172,.9)"; g.fillText(unit, x - 30 * dpr, y + 21 * dpr); } g.fillStyle = "#fff"; g.fillRect(x - 12 * dpr, y - dpr, 12 * dpr, 2 * dpr); }
+  g.restore();
+}
+
+/** Beyaz ilerleme çubuğu: beyaz zemin, solda petrol renkli dolu kısım (filmdeki adres kutusunun altı). */
+export function whiteBar(g, x, y, w, h, f, { teal = "44,118,130", a = 1 } = {}) {
+  g.fillStyle = `rgba(230,239,241,${0.95 * a})`; g.fillRect(x, y, w, h); if (f > 0) { const p = Math.max(1, Math.round(h * 0.16)); g.fillStyle = `rgba(${teal},${a})`; g.fillRect(x + p, y + p, Math.max(0, (w - 2 * p) * clamp(f, 0, 1)), h - 2 * p); }
+}
+
+/**
+ * Büyük etiket: üstte gri şerit (küçük yazı), altında gümüş beyazı levhada koyu büyük harfler. Döner: [x, y, w, h].
+ * fit: en geniş hali; yazı sığmazsa küçülür.
+ */
+export function plate(g, x, y, dpr, { text, head = "", tail = "", h = 34 * dpr, strip = 12 * dpr, min = 0, fit = 1e9, bad = false, a = 1, chars = Infinity } = {}) {
+  let fs = h * 0.82; g.save(); g.globalAlpha = a; g.textBaseline = "middle"; g.font = `500 ${Math.round(fs)}px ${COND}`; let tw = g.measureText(text).width; const pad = 9 * dpr; if (tw + 2 * pad > fit) { fs *= Math.max(0.3, (fit - 2 * pad) / tw); g.font = `500 ${Math.round(fs)}px ${COND}`; tw = g.measureText(text).width; }
+  g.font = `600 ${Math.round(strip * 0.76)}px ${COND}`; const hw = head || tail ? g.measureText(head).width + g.measureText(tail).width + 26 * dpr : 0, w = Math.min(fit, Math.max(min, tw + 2 * pad, hw));
+  let q = g.createLinearGradient(x, 0, x + w, 0); if (bad) { q.addColorStop(0, "#7d3a33"); q.addColorStop(1, "#c98a80"); } else { q.addColorStop(0, "#5c7177"); q.addColorStop(1, "#a9b8bc"); } g.fillStyle = q; g.fillRect(x, y, w, strip); g.fillStyle = "#f3f8f9"; g.textAlign = "left"; g.fillText(head, x + 6 * dpr, y + strip / 2 + dpr * 0.5, w * 0.6); g.textAlign = "right"; g.fillStyle = "#101a20"; g.fillText(tail, x + w - 6 * dpr, y + strip / 2 + dpr * 0.5, w * 0.46);
+  const Y = y + strip + dpr; q = g.createLinearGradient(x, Y, x + w, Y + h * 0.4); if (bad) { q.addColorStop(0, "#e2a79e"); q.addColorStop(0.6, "#f6dfdb"); q.addColorStop(1, "#e9c3bd"); } else { q.addColorStop(0, "#b4c1c5"); q.addColorStop(0.55, "#f2f6f7"); q.addColorStop(1, "#d3dde0"); } g.fillStyle = q; g.fillRect(x, Y, w, h); g.fillStyle = "rgba(20,30,36,.5)"; g.fillRect(x, y + strip, w, dpr);
+  g.textAlign = "left"; g.fillStyle = "#121d24"; g.font = `500 ${Math.round(fs)}px ${COND}`; g.fillText(text.slice(0, chars), x + pad, Y + h / 2 + dpr); g.restore(); return [x, y, w, strip + dpr + h];
+}
+
+/** Pencere altındaki kablo fişi: ince beyaz çizgi, altında yelpaze. Kablonun çıktığı nokta döner. */
+export function plug(g, x, y, s, dpr, a = 1) {
+  g.fillStyle = `rgba(222,234,238,${0.9 * a})`; g.fillRect(x - s, y, s * 2, 1.4 * dpr); const y0 = y + 4 * dpr, h = s * 0.62; g.fillStyle = `rgba(70,104,116,${0.6 * a})`; g.beginPath(); g.moveTo(x - s * 0.95, y0); g.lineTo(x + s * 0.95, y0); g.lineTo(x + s * 0.3, y0 + h); g.lineTo(x - s * 0.3, y0 + h); g.closePath(); g.fill();
+  g.strokeStyle = `rgba(200,220,226,${0.7 * a})`; g.lineWidth = dpr * 0.8; g.beginPath(); for (let i = -3; i <= 3; i++) { g.moveTo(x + (i * s * 0.95) / 3, y0); g.quadraticCurveTo(x + (i * s * 0.5) / 3, y0 + h * 0.7, x, y0 + h * 1.25); } g.stroke(); return [x, y0 + h * 1.25];
 }
 
 /** Alt çubuk: küçük koyu etiket kutusu + beyaz bölüm (filmdeki pencere altları). f: 0-1 ya da null (belirsiz, kayan). */

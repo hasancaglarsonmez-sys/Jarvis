@@ -1,6 +1,17 @@
-/* Jarvis OS · film monitörü görünümü. Renkler film karelerinden ölçüldü: siyaha yakın zemin, petrol başlık bantları,
-   ince beyaz/turkuaz çizgiler, pencere kenarlarında beyaz bölmeli şeritler. Çizimler özgündür.
+/* Jarvis OS · film monitörü görünümü. Renkler film karelerinden ölçüldü: siyaha yakın zemin, petrol bantlar, ince
+   turkuaz çizgiler, pencere altlarında kalın beyaz çubuklar. Çizimler özgündür.
    En son yüklenir; film teması (telefon dâhil), Jarvis OS masaüstü ve 2. monitör bu renkleri kullanır. */
+
+/* Saira Semi Condensed (SIL Open Font License 1.1 · fonts/OFL-Saira.txt): köşeli monitör yazısı. Yükseklik değerleri, büyük harfler
+   satırın tam ortasına gelsin diye ayarlandı. */
+@font-face { font-family: "Saira Semi Condensed"; font-weight: 300; font-display: swap; src: url(../fonts/saira-sc-300.woff2) format("woff2"); ascent-override: 96%; descent-override: 26%; line-gap-override: 0%; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BC, U+02C6, U+02DA, U+02DC, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+2002, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193, U+2212; }
+@font-face { font-family: "Saira Semi Condensed"; font-weight: 300; font-display: swap; src: url(../fonts/saira-sc-300-ext.woff2) format("woff2"); ascent-override: 96%; descent-override: 26%; line-gap-override: 0%; unicode-range: U+0100-0130, U+0132-0151, U+0154-017F, U+0218-021B, U+1E9E; }
+@font-face { font-family: "Saira Semi Condensed"; font-weight: 500; font-display: swap; src: url(../fonts/saira-sc-500.woff2) format("woff2"); ascent-override: 96%; descent-override: 26%; line-gap-override: 0%; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BC, U+02C6, U+02DA, U+02DC, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+2002, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193, U+2212; }
+@font-face { font-family: "Saira Semi Condensed"; font-weight: 500; font-display: swap; src: url(../fonts/saira-sc-500-ext.woff2) format("woff2"); ascent-override: 96%; descent-override: 26%; line-gap-override: 0%; unicode-range: U+0100-0130, U+0132-0151, U+0154-017F, U+0218-021B, U+1E9E; }
+@font-face { font-family: "Saira Semi Condensed"; font-weight: 600; font-display: swap; src: url(../fonts/saira-sc-600.woff2) format("woff2"); ascent-override: 96%; descent-override: 26%; line-gap-override: 0%; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BC, U+02C6, U+02DA, U+02DC, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+2002, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193, U+2212; }
+@font-face { font-family: "Saira Semi Condensed"; font-weight: 600; font-display: swap; src: url(../fonts/saira-sc-600-ext.woff2) format("woff2"); ascent-override: 96%; descent-override: 26%; line-gap-override: 0%; unicode-range: U+0100-0130, U+0132-0151, U+0154-017F, U+0218-021B, U+1E9E; }
+@font-face { font-family: "Saira Semi Condensed"; font-weight: 700; font-display: swap; src: url(../fonts/saira-sc-700.woff2) format("woff2"); ascent-override: 96%; descent-override: 26%; line-gap-override: 0%; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BC, U+02C6, U+02DA, U+02DC, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+2002, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193, U+2212; }
+@font-face { font-family: "Saira Semi Condensed"; font-weight: 700; font-display: swap; src: url(../fonts/saira-sc-700-ext.woff2) format("woff2"); ascent-override: 96%; descent-override: 26%; line-gap-override: 0%; unicode-range: U+0100-0130, U+0132-0151, U+0154-017F, U+0218-021B, U+1E9E; }
 
 body.film, body.s2-page {
   --cy-rgb: 127, 176, 186;
@@ -8,6 +19,7 @@ body.film, body.s2-page {
   --cy: #9fd0da; --cy2: #c6dfe4; --cy-dim: rgba(127, 176, 186, .62); --cy-faint: rgba(127, 176, 186, .13);
   --ice: #f2f8f9; --text: #c9d8dc; --muted: #7f979e;
   --gold: #f0c277; --ok: #8fd6a4;
+  --cond: "Saira Semi Condensed", "Bahnschrift SemiCondensed", "Bahnschrift", "DIN Condensed", "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", sans-serif;
   --wa: .72; --ca: .8; --pa: .88;   /* saydamlık: pencere, sohbet, panel (data-glass ile değişir) */
   --panel: rgba(8, 14, 19, var(--ca)); --line: rgba(116, 164, 176, .34);
   --petrol: #1d5264; --petrol2: #123845; --petrol-hi: #3f8292;
@@ -22,62 +34,85 @@ body.film[data-glass="3"] { --wa: .58; --ca: .68; --pa: .78; } body.film[data-gl
 
 /* ================================================================= masaüstü */
 body.film.workshop #ws-desk { background: var(--ws-blue); }
-/* üst çubuk: filmdeki gibi üst üste ince bantlar */
-body.film.workshop #top { height: 38px; min-height: 38px; padding: 0 14px 7px; border-bottom: 0; box-shadow: none;
-  background: linear-gradient(90deg, rgba(232, 243, 246, .85) 0 9%, rgba(46, 124, 150, .75) 9% 24%, transparent 24% 61%, rgba(46, 124, 150, .6) 61% 78%, rgba(232, 243, 246, .8) 78% 90%, transparent 90%) 0 100% / 100% 3px no-repeat,
-    linear-gradient(180deg, rgba(38, 104, 126, .82) 0 30px, rgba(206, 232, 238, .55) 30px 31px, rgba(74, 98, 100, .5) 31px 35px, rgba(8, 14, 19, .3) 35px); }
-body.film.workshop .brand { flex-direction: row; align-items: baseline; gap: 14px; } body.film.workshop .brand .logo { font-size: 15px; }
-body.film.workshop .icon { width: 30px; height: 26px; }
+/* üst çubuk: koyu ince şerit, petrol bant, solda koyu sekme, altında parlak beyaz çizgi */
+body.film.workshop #top { height: 42px; min-height: 42px; padding: 9px 12px 4px 0; gap: 14px; border-bottom: 0; box-shadow: 0 6px 16px rgba(0, 0, 0, .35);
+  background: linear-gradient(90deg, rgba(160, 206, 218, .5), rgba(226, 243, 247, .85) 46%, #fff 78%) 0 100% / 100% 2px no-repeat,
+    linear-gradient(90deg, rgba(24, 74, 94, .96), rgba(38, 104, 124, .94) 38%, rgba(44, 118, 138, .94) 82%, rgba(30, 88, 106, .96)) 0 9px / 100% 31px no-repeat, linear-gradient(180deg, #16303d, #0f222c) 0 0 / 100% 9px no-repeat; }
+body.film.workshop #top::before { content: ""; position: absolute; left: 0; right: 0; top: 3px; height: 2px; pointer-events: none;   /* koyu şeritteki ince ayrıntı */
+  background: linear-gradient(90deg, transparent 1.6%, rgba(190, 220, 228, .5) 1.6% 5.4%, transparent 5.4% 6%, rgba(190, 220, 228, .28) 6% 13%, transparent 13% 86%, rgba(190, 220, 228, .3) 86% 97%, transparent 97%); }
+body.film.workshop .brand { position: relative; align-self: stretch; flex-direction: row; align-items: center; gap: 12px; margin: -9px 0 -2px; padding: 8px 22px 0 14px; background: linear-gradient(180deg, #0c171f, #0a1319); box-shadow: 1px 0 0 rgba(150, 196, 208, .3); }
+body.film.workshop .brand .logo { font: 700 15px/1 var(--cond); letter-spacing: .34em; } body.film.workshop .brand .sub { font: 500 9.5px/1 var(--cond); letter-spacing: .12em; color: #8fb0b8; }
+/* sekmenin beyaz çubuğu: içinde bulunulan dakikanın kaçta kaçı geçti (--mp: Workshop.meters) */
+body.film.workshop .brand::after { content: ""; position: absolute; left: 14px; right: 22px; bottom: 3px; height: 4px; background: linear-gradient(#eef6f8, #eef6f8) 0 0 / calc(var(--mp, 0) * 1%) 100% no-repeat, #1b3a47; }
+body.film.workshop .chip { font: 600 10.5px/1 var(--cond); padding: 5px 10px 5px 8px; background: rgba(8, 18, 24, .72); }
+body.film.workshop .icon { width: 29px; height: 25px; border-color: rgba(176, 216, 226, .3); background: rgba(8, 18, 24, .62); }
+body.film.workshop #clock { font: 600 13px/1 var(--cond); letter-spacing: .1em; color: #eef8fa; font-variant-numeric: tabular-nums; }
+#top-mod { display: none; } body.film.workshop #top-mod { display: block; font: 600 12px/1 var(--cond); letter-spacing: .1em; color: #a9dbe6; white-space: nowrap; }
+@media (max-width: 1240px) { body.film.workshop #top-mod, body.film.workshop .brand .sub { display: none; } }
 #ws-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 8000; }
-#ws-wall { display: flex; align-items: baseline; gap: 1.6vmin; font: 200 15vmin/1 var(--cond, var(--sans)); right: auto; left: 27.8%; bottom: 1%; color: rgba(200, 222, 228, .05); }
+#ws-wall { display: flex; align-items: baseline; gap: 1.6vmin; font: 300 13vmin/1 var(--cond, var(--sans)); right: auto; left: 27.8%; bottom: 1%; color: rgba(200, 222, 228, .05); }
 #ws-wall span { font-size: .22em; letter-spacing: .5em; }
-body.film.workshop #ws-wall { color: rgba(200, 222, 228, .05); }
+body.film.workshop #ws-wall { color: rgba(200, 222, 228, .045); }
+/* ekranın altındaki kademeli kalın çubuklar (gerçek değerler: os-stage.js steps) */
+#ws-steps { position: absolute; left: 0; right: 0; bottom: var(--ws-bar); height: var(--ws-steps, 0px); width: 100%; pointer-events: none; }
+body.film.workshop #ws-wins { inset: var(--ws-top) 0 calc(var(--ws-bar) + var(--ws-steps, 0px)) 0 !important; }
 
-/* pencereler: ince turkuaz çerçeve, içte ikinci çizgi, köşelerde beyaz noktalar, sağda beyaz bölmeli şerit */
+/* ekranın iki kenarındaki kalın beyaz parçalar: yükseklikleri işlemci/bellek ve disk/görev oranı */
+.ws-edge { position: absolute; top: var(--ws-top); bottom: calc(var(--ws-bar) + var(--ws-steps, 0px)); width: 6px; pointer-events: none; background: linear-gradient(90deg, transparent 2px, rgba(150, 190, 200, .3) 2px 3px, transparent 3px); }
+.ws-edge.l { left: 2px; } .ws-edge.r { right: 2px; }
+.ws-edge::before, .ws-edge::after { content: ""; position: absolute; left: 0; width: 6px; height: 8.5%; background: #e6f0f2; transition: top 1.2s cubic-bezier(.3, .7, .3, 1); }
+.ws-edge::before { top: calc(3% + var(--a, 0) * .38%); } .ws-edge::after { height: 11%; top: calc(48% + var(--b, 0) * .38%); }
+@media (prefers-reduced-motion: reduce) { .ws-edge::before, .ws-edge::after { transition: none; } }
+
+/* pencereler: koyu dış kutu, içinde ince açık çerçeve; altında kalın beyaz çubuk, alt köşelerin dışında iki beyaz nokta */
 body.film .ws-win, body.film.workshop .ws-win, body.s2-page .ws-win {
-  background: rgba(6, 12, 17, var(--wa)); border: 1px solid rgba(116, 164, 176, .5); backdrop-filter: none; transition: border-color .4s, background-color .4s;
-  box-shadow: inset 0 0 0 3px rgba(116, 164, 176, .09), 0 0 0 1px rgba(0, 0, 0, .5), 0 14px 30px rgba(0, 0, 0, .46); }
+  padding: 0 4px 14px; background: rgba(5, 10, 14, var(--wa)); border: 1px solid rgba(116, 164, 176, .24); backdrop-filter: none; transition: border-color .4s, background-color .4s;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), 0 14px 30px rgba(0, 0, 0, .46); }
+body.film .ws-win > .ws-body, body.s2-page .ws-win > .ws-body { outline: 1px solid rgba(188, 206, 211, .4); transition: outline-color .4s; }
 body.film .ws-win.focus, body.film.workshop .ws-win.focus, body.s2-page .ws-win.focus {
-  border-color: rgba(206, 226, 231, .82); background: rgba(6, 12, 17, calc(var(--wa) + .1));
-  box-shadow: inset 0 0 0 3px rgba(150, 200, 211, .14), 0 0 0 1px rgba(0, 0, 0, .5), 0 0 20px rgba(110, 165, 178, .2), 0 16px 34px rgba(0, 0, 0, .52); }
+  border-color: rgba(150, 196, 208, .5); background: rgba(5, 10, 14, calc(var(--wa) + .1));
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), 0 0 22px rgba(110, 165, 178, .2), 0 16px 34px rgba(0, 0, 0, .52); }
+body.film .ws-win.focus > .ws-body, body.s2-page .ws-win.focus > .ws-body { outline-color: rgba(222, 236, 240, .8); }
 body.film.workshop .ws-win.ws-pn, body.film .ws-win.ws-pn { background: rgba(6, 12, 17, var(--pa)); }
 body.film.workshop .ws-win[data-id="comms"] { background: rgba(6, 12, 17, var(--ca)); }
-body.film.workshop .ws-win.hot { border-color: rgba(220, 240, 245, .9); }   /* iş şu an bu pencerede */
+body.film.workshop .ws-win.hot { border-color: rgba(220, 240, 245, .8); } body.film.workshop .ws-win.hot > .ws-body { outline-color: #fff; }   /* iş şu an bu pencerede */
 /* örtülen kenar payı (Workshop.covers): başlık ve içerik görünen kısma sığar */
-#ws-wins > .ws-win > .ws-head { padding-left: calc(10px + var(--cl, 0px)); padding-right: calc(4px + var(--cr, 0px)); }
+#ws-wins > .ws-win > .ws-head { padding-left: calc(5px + var(--cl, 0px)); padding-right: calc(1px + var(--cr, 0px)); }
 #ws-wins > .ws-win > .ws-body { box-sizing: border-box; border: 0 solid transparent; background-clip: padding-box; }
-/* her pencerenin başlığı aynı değil: gri-yeşil, lacivert, siyah, petrol */
-body.film.workshop .ws-win:is([data-id="proc"], [data-id="modes"], [data-id="parca"]):not(.focus) { background: rgba(12, 34, 56, calc(var(--wa) - .04)); }
-body.film.workshop .ws-win:is([data-id="core"], [data-id="gorunus"]):not(.focus) { background: rgba(9, 26, 36, var(--wa)); }
-body.film.workshop .ws-win:is([data-id="proc"], [data-id="modes"], [data-id="parca"]):not(.focus) > .ws-head { background: linear-gradient(180deg, rgba(36, 86, 130, .86), rgba(20, 54, 86, .86)); }
-body.film.workshop .ws-win:is([data-id="code"], [data-id="core"], [data-id="graphs"]):not(.focus) > .ws-head { background: linear-gradient(180deg, rgba(78, 102, 104, .86), rgba(52, 72, 75, .86)); }
-body.film.workshop .ws-win:is([data-id="term"], [data-id="dizin"], [data-id="activity"], [data-id="quick"]):not(.focus) > .ws-head { background: rgba(12, 25, 32, .86); }
+/* gövdeler aynı renk değil: çoğu siyah, bazıları filmdeki gibi mavi ya da petrol ışıklı */
+body.film.workshop .ws-win:is([data-id="proc"], [data-id="modes"], [data-id="parca"]) > .ws-body { background-image: linear-gradient(160deg, rgba(20, 62, 92, .62), rgba(14, 40, 66, .5) 60%, rgba(10, 24, 38, .4)); }
+body.film.workshop .ws-win:is([data-id="core"], [data-id="graphs"]) > .ws-body { background-image: linear-gradient(180deg, rgba(20, 74, 88, .42), rgba(8, 26, 34, .3)); }
 body.film .ws-head, body.film.workshop .ws-head, body.s2-page .ws-head {
-  height: 20px; background: linear-gradient(180deg, rgba(27, 72, 87, .88), rgba(17, 47, 58, .88)); color: #cfe3e7; border-bottom: 1px solid rgba(116, 164, 176, .42);
-  font: 700 10.5px/1 var(--cond); letter-spacing: .15em; text-shadow: none; transition: background .25s, color .25s; }
-body.film .ws-win.focus > .ws-head, body.film.workshop .ws-win.focus > .ws-head, body.s2-page .s2-main > .ws-head { background: linear-gradient(180deg, rgba(84, 156, 172, .95), rgba(43, 106, 122, .95)); color: #fff; }
-body.film .ws-code, body.film.workshop .ws-code, body.s2-page .ws-code { color: rgba(214, 232, 236, .62); letter-spacing: .08em; }
-body.film .ws-win.ws-pn .ws-head .ws-code, body.film.workshop .ws-win.ws-pn .ws-head .ws-code { color: #e9f6f8; padding: 2px 5px; margin-left: -6px; background: rgba(4, 9, 12, .5); }
-body.film .ws-tick, body.film.workshop .ws-tick, body.s2-page .ws-tick { color: rgba(214, 232, 236, .72); }
-body.film .ws-b, body.film.workshop .ws-b, body.s2-page .ws-b { color: rgba(226, 240, 243, .78); height: 16px; }
+  height: 18px; background: none; color: #a9bfc5; border-bottom: 0; font: 600 10px/1 var(--cond); letter-spacing: .14em; text-shadow: none; transition: color .25s; }
+body.film .ws-win.focus > .ws-head, body.film.workshop .ws-win.focus > .ws-head, body.s2-page .s2-main > .ws-head { background: none; color: #fff; }
+body.film .ws-title { flex: 1; text-align: center; } body.film .ws-tick:empty { display: none; } body.film .ws-tick { margin-left: 0; }
+body.film .ws-code, body.film.workshop .ws-code, body.s2-page .ws-code { color: rgba(150, 178, 186, .8); letter-spacing: .06em; font-weight: 500; }
+body.film .ws-win.ws-pn .ws-head .ws-code, body.film.workshop .ws-win.ws-pn .ws-head .ws-code { color: #0c1c23; background: #cfdfe3; padding: 1px 5px; font-weight: 600; }
+body.film .ws-tick, body.film.workshop .ws-tick, body.s2-page .ws-tick { color: rgba(170, 198, 206, .8); font-size: 9px; }
+body.film .ws-b, body.film.workshop .ws-b, body.s2-page .ws-b { color: rgba(226, 240, 243, .78); height: 15px; }
 body.film .ws-b:hover, body.film.workshop .ws-b:hover, body.s2-page .ws-b:hover { border-color: rgba(226, 240, 243, .55); color: #fff; }
-body.film .ws-c, body.film.workshop .ws-c, body.s2-page .ws-c { display: block; width: 3px; height: 3px; border: 0; background: #e8f3f5; }
-body.film.workshop .ws-win.focus > .ws-c, body.s2-page .ws-win.focus > .ws-c { animation: none; width: 5px; height: 5px; background: #fff; }
-.ws-c.tl { top: -2px; left: -2px; } .ws-c.tr { top: -2px; right: -2px; } .ws-c.bl { bottom: -2px; left: -2px; } .ws-c.br { bottom: -2px; right: -2px; }
-/* pencerenin sağındaki dikey beyaz bölmeler: üstteki uzun parça ağır ağır iner */
+/* düğmeler fare pencereye gelince görünür (dokunmatik ekranda hep) */
+@media (hover: hover) { body.film.workshop .ws-win:not(.ws-app) > .ws-head > .ws-b { opacity: 0; transition: opacity .2s; } body.film.workshop .ws-win:is(:hover, :focus-within) > .ws-head > .ws-b { opacity: 1; } }
+/* canlı ekolayzır yalnız iş o penceredeyken */
+body.film .ws-eq { display: none; } body.film .ws-win.hot > .ws-head > .ws-eq { display: inline-flex; }
+body.film .ws-c, body.film.workshop .ws-c, body.s2-page .ws-c { display: block; width: 4px; height: 4px; border: 0; border-radius: 50%; background: #e8f3f5; }
+body.film.workshop .ws-win.focus > .ws-c, body.s2-page .ws-win.focus > .ws-c { animation: none; background: #fff; }
+.ws-c.tl, .ws-c.tr { display: none !important; } .ws-c.bl { bottom: 8px; left: -1px; } .ws-c.br { bottom: 8px; right: -1px; }
+/* sağ kenardaki beyaz tutamak: içeriğin gerçek kaydırma yeri (Workshop.meters) */
 .ws-side { display: none; }
-body.film.workshop .ws-win:not(.ws-holo) > .ws-side, body.s2-page .ws-win > .ws-side { display: block; position: absolute; z-index: 3; right: 2px; top: 25px; bottom: 16px; width: 3px; pointer-events: none; opacity: .8;
-  background: linear-gradient(180deg, #e6f1f3 0 26px, transparent 26px 30px, rgba(200, 222, 228, .85) 30px 40px, transparent 40px 44px, rgba(127, 176, 186, .55) 44px 49px, transparent 49px) no-repeat,
-              repeating-linear-gradient(180deg, rgba(127, 176, 186, .2) 0 4px, transparent 4px 7px);
-  background-size: 3px 60px, 3px 100%; animation: wsseg calc(16s + var(--n, 0) * 1.7s) steps(24) calc(var(--n, 0) * -2.3s) infinite alternate; }
-@keyframes wsseg { from { background-position: 0 0, 0 0; } to { background-position: 0 calc(100% - 4px), 0 0; } }
-body.film .ws-win::after, body.film.workshop .ws-win::after { left: 6px; right: 24px; bottom: 4px; height: 2px; background: linear-gradient(90deg, rgba(222, 236, 240, .8) 0 var(--rp), rgba(60, 100, 112, .5) var(--rp)); }
+body.film.workshop .ws-win:not(.ws-holo) > .ws-side.on, body.s2-page .ws-win > .ws-side.on { display: block; position: absolute; z-index: 3; right: 5px; top: 20px; bottom: 16px; width: 4px; pointer-events: none; background: rgba(60, 100, 112, .28); }
+.ws-side.on::before { content: ""; position: absolute; left: 0; right: 0; top: calc(var(--sy, 0) * 1%); height: calc(var(--sh, 100) * 1%); background: #dfebee; transition: top .25s; }
+/* pencere altındaki kalın çubuk: --mp 0-100, pencerenin gerçek ölçüsü (Workshop.meters) */
+body.film .ws-win::after, body.film.workshop .ws-win::after, body.s2-page .ws-win::after { content: ""; position: absolute; pointer-events: none; left: calc(6px + var(--bx0, 0) * 1%); right: 22px; bottom: 4px; height: 5px; animation: none;
+  background: linear-gradient(#e9f2f4, #e9f2f4) 0 0 / calc(var(--mp, 30) * 1%) 100% no-repeat, linear-gradient(90deg, rgba(36, 84, 100, .85), rgba(22, 52, 64, .85)); transition: background-size .5s; }
 .ws-win.focus > .ws-c { animation: none; }
-body.film.workshop .ws-win > .ws-sweep { inset: 21px 0 0 0; }
+body.film.workshop .ws-win > .ws-sweep { inset: 19px 4px 14px 4px; }
+body.film .ws-grip { width: 14px; height: 13px; opacity: .55; }
 
 /* çerçevesiz sahneler */
 body.film .ws-win.ws-holo, body.film.workshop .ws-win.ws-holo, body.film.workshop .ws-win.ws-holo.focus { background: none; border-color: transparent; box-shadow: none; }
-body.film.workshop .ws-win.ws-holo > .ws-head { position: absolute; left: 0; right: 0; top: 0; z-index: 5; background: rgba(14, 40, 49, .86); }
+body.film .ws-win.ws-holo, body.film.workshop .ws-win.ws-holo { padding: 0; } body.film .ws-win.ws-holo > .ws-body { outline: 0; }
+body.film.workshop .ws-win.ws-holo > .ws-head { position: absolute; left: 0; right: 0; top: 0; z-index: 5; background: rgba(10, 26, 33, .9); }
 .ws-win:is([data-id="net"], [data-id="galeri"]) > .ws-body { pointer-events: auto; } .ws-win[data-id="net"] > .ws-body { pointer-events: none; }
 body.film.workshop .ws-win.ws-holo:hover { outline: 1px dashed rgba(200, 222, 228, .16); }
 .ws-win[data-id="proje"] > .ws-body, .ws-win[data-id="atolye"] > .ws-body { pointer-events: auto; cursor: grab; }
