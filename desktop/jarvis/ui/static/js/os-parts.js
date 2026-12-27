@@ -550,6 +550,18 @@ const COMP = {
     P.push(B("bobin", 12, 7, 12, 3, 0, 0, "carbon", { ex: 10, label: "Bobin" }), C("kon1", 4, 9, -13, 0, 3, "aluminum", { ex: 12 }), C("kon2", 4, 9, 15.4, 0, 3, "aluminum", { ex: 12 }), B("cip", 10, 4.4, 9, -7, 0, -4, "carbon", { ex: 9, label: "LM2596" }), B("trim", 9.5, 9, 4.4, 5, 0, -8, "plastic", { color: "#2a62b8", ex: 8 }));
     return { parts: P, pins: [["IN+", [-20, 0.6, -8]], ["IN-", [-20, 0.6, 8]], ["OUT+", [20, 0.6, -8]], ["OUT-", [20, 0.6, 8]]], k: 0.95 };
   },
+  reed() {   // iki plastik blok: kablolu anahtar ve karşısındaki mıknatıs
+    const W = { color: "#e9edf0" }, P = [{ ...B("anahtar", 28, 8, 13, 0, 0, 0, "plastic", { ...W, ex: 0, label: "Anahtar" }), radius: 1.2 }, { ...B("miknatis", 28, 8, 13, 0, 0, 20, "plastic", { ...W, ex: [0, 0, 10], label: "Mıknatıs" }), radius: 1.2 }];
+    P.push(C("vida", 1.7, 0.4, -10, 7.9, 0, "steel", { ex: 5, mirror: ["x"] }), C("vida2", 1.7, 0.4, -10, 7.9, 20, "steel", { ex: [0, 5, 10], mirror: ["x"] }));
+    [-1.6, 1.6].forEach((z, i) => P.push({ id: "kablo" + i, shape: "tube", r: 0.7, material: "plastic", color: "#f3f4f4", explode: [0, 0, 0], path: [[-13.6, 3, z], [-19, 3, z * 1.3], [-26, 1, z * 1.6]] }));
+    return { parts: P, pins: [["1", [-26, 1, -2.6]], ["2", [-26, 1, 2.6]]], k: 1.05 };
+  },
+  water() {
+    const P = [X("sonda", [[-10, -31], [10, -31], [10, 31], [-10, 31]], 1.5, 0, 0, 0, "pcb", { color: RED, ex: 0, label: "Sonda" }), { ...B("iz", 0.9, 0.2, 38, -7.2, 1.5, 9, "gold", { ex: 3 }), ...rowX(9, 1.8) }];
+    chip(P, "cip", 3, 3, 0, -17, { y: 1.5, ex: 7 });
+    const pins = []; head(P, pins, ["S", "+", "-"], -D, -27);
+    return { parts: P, pins, k: 0.9 };
+  },
   lock() {
     const P = [B("govde", 27, 28, 16, 0, 0, 0, "steel", { ex: 0, label: "Solenoid kilit" }), B("dil", 10, 10, 8, 18, 9, 0, "aluminum", { ex: [9, 0, 0], label: "Dil" }), B("flans", 2, 28, 34, 13.4, 0, 0, "steel", { ex: [3, 0, 0] })];
     return { parts: P, pins: [["+", [-14, 6, -4]], ["-", [-14, 6, 4]]], k: 0.95 };
@@ -573,10 +585,10 @@ const TYPES = { led: "led", resistor: "resistor", pushbutton: "button", "pushbut
   "relay-module": "relay", neopixel: "neopixel", "led-ring": "ring", "photoresistor-sensor": "ldr", "pir-motion-sensor": "pir", "ir-receiver": "ir", "membrane-keypad": "keypad", "7segment": "seg7", "rgb-led": "rgbled", "slide-switch": "slide", "stepper-motor": "stepper",
   a4988: "a4988", "microsd-card": "sd", ds1307: "rtc", mpu6050: "imu", hx711: "loadcell", "analog-joystick": "joystick", ili9341: "tft", "max7219-matrix": "matrix", "ky-040": "encoder", "gas-sensor": "gas", "ntc-temperature-sensor": "to92", ds18b20: "to92", "dc-motor": "motor",
   "tm1637-7segment": "display4", diode: "diode", capacitor: "capacitor", "mosfet-module": "mosfet", "mist-module": "mist", "fan-5v": "fan", "pump-5v": "motor", "vibration-module": "vib", "i2s-amp": "amp", speaker: "speaker",
-  "power-5v": "powerbank", "power-12v": "powerbank", "battery-9v": "battery", "battery-2s": "battery", "battery-4aa": "battery", "buck-5v": "buck", "solenoid-lock": "lock", uln2003: "uln", l298n: "l298", "soil-moisture": "soil", bme280: "imu", "rfid-rc522": "rfid",
+  "power-5v": "powerbank", "power-12v": "powerbank", "battery-9v": "battery", "battery-2s": "battery", "battery-4aa": "battery", "buck-5v": "buck", "solenoid-lock": "lock", ds3231: "rtc", "reed-switch": "reed", "water-sensor": "water", uln2003: "uln", l298n: "l298", "soil-moisture": "soil", bme280: "imu", "rfid-rc522": "rfid",
   nrf24l01: "radio", "bluetooth-hc05": "radio", "gps-neo6m": "gps", "line-sensor": "ldr", "sound-sensor": "ldr", "flame-sensor": "ldr", breadboard: "breadboard", "breadboard-half": "breadboard", "breadboard-mini": "breadboard" };
 // etiketten/tipten tahmin: önce daha özel olanlar
-const GUESS = [[/toprak|soil|nem sens/i, "soil"], [/l298|l293|motor sür|motor driver/i, "l298"], [/a4988|drv8825|tmc22/i, "a4988"], [/step|nema/i, "stepper"], [/servo|sg90|mg99/i, "servo"], [/pompa|pump|fan|pervane|dc motor|\bmotor/i, "motor"], [/röle|relay/i, "relay"],
+const GUESS = [[/toprak|soil|nem sens/i, "soil"], [/su seviye|su kaça|yağmur sens|water|rain/i, "water"], [/manyetik|reed|kapı sens/i, "reed"], [/l298|l293|motor sür|motor driver/i, "l298"], [/a4988|drv8825|tmc22/i, "a4988"], [/step|nema/i, "stepper"], [/servo|sg90|mg99/i, "servo"], [/pompa|pump|fan|pervane|dc motor|\bmotor/i, "motor"], [/röle|relay/i, "relay"],
   [/hc-?sr|ultrason/i, "hcsr04"], [/dht|sht|am23|sıcaklık.*nem/i, "dht"], [/ds18|lm35|ntc|sıcaklık/i, "to92"], [/bme|bmp|basınç/i, "imu"], [/oled|ssd13/i, "oled"], [/tft|ili9|st77|ekran/i, "tft"], [/lcd/i, "lcd"], [/matris|matrix|max72/i, "matrix"], [/tm16|7.?seg|gösterge/i, "display4"],
   [/neopixel|ws28|şerit|strip/i, "ring"], [/pil|batarya|battery|lipo|18650|güç kayn|adaptör/i, "battery"], [/pir|hareket/i, "pir"], [/kamera|camera|ov\d/i, "camera"], [/mq-?\d|gaz|duman|gas/i, "gas"], [/mpu|imu|jiro|gyro|ivme|accel/i, "imu"], [/rfid|rc522|nfc/i, "rfid"], [/nrf|lora|rf\b|bluetooth|hc-?0[56]/i, "radio"],
   [/gps|neo-?6/i, "gps"], [/hoparl|speaker/i, "speaker"], [/buzzer|zil/i, "buzzer"], [/ldr|ışık/i, "ldr"], [/joystick/i, "joystick"], [/enkoder|encoder|ky-?040/i, "encoder"], [/tuş takım|keypad/i, "keypad"], [/buton|button|düğme/i, "button"], [/anahtar|switch/i, "slide"], [/potans|\bpot\b/i, "pot"],

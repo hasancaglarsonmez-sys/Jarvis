@@ -21,7 +21,7 @@ export const PART_NAMES = {
   "wokwi-hx711": "HX711 yük hücresi yükselteci", "wokwi-analog-joystick": "Analog joystick", "wokwi-ili9341": "ILI9341 TFT ekran",
   "wokwi-max7219-matrix": "MAX7219 LED matris", "wokwi-ky-040": "KY-040 döner enkoder", "wokwi-gas-sensor": "MQ gaz sensörü",
   "wokwi-ntc-temperature-sensor": "NTC sıcaklık sensörü", "wokwi-ds18b20": "DS18B20 sıcaklık sensörü", "wokwi-dc-motor": "DC motor",
-  "wokwi-tm1637-7segment": "TM1637 4 hane gösterge",
+  "wokwi-tm1637-7segment": "TM1637 4 hane gösterge", ds3231: "DS3231 saat modülü", "reed-switch": "Manyetik kapı sensörü", "water-sensor": "Su seviyesi/kaçak sensörü",
 };
 const POWER = { gnd: "black", "5v": "red", vcc: "red", vin: "red", "3v3": "orange", "3.3v": "orange", "v+": "red", "v-": "black" };
 const WIRES = ["green", "blue", "yellow", "purple", "cyan", "magenta", "orange", "gray", "white", "limegreen"];

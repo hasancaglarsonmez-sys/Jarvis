@@ -15,7 +15,7 @@ export class SimState {
     this.offsetUs = 0;
     this.stopped = false;
     this.pins = {};                    // "D13": { mode, value, pwm }
-    this.inputs = { digital: {}, analog: {}, distance: {}, dht: { temp: 24, hum: 45 }, pir: {}, serial: "", keys: "", http: [], accel: [0, 0, 9.81], gyro: [0, 0, 0] };
+    this.inputs = { digital: {}, analog: {}, distance: {}, dht: { temp: 24, hum: 45 }, pir: {}, serial: "", keys: "", http: [], accel: [0, 0, 9.81], gyro: [0, 0, 0], ir: [], cards: [], weight: 0, wtemp: 24, clock: { h: 12, m: 0, at: 0, day: 0 } };
     this.pcm = [];                     // I2S ses parçaları (gerçek zamanlı modda arayüze gider)
     this.script = [...(inputs || [])].filter((x) => x && typeof x === "object").sort((a, b) => (a.at ?? a.t ?? 0) - (b.at ?? b.t ?? 0));
     this.serialOut = "";
@@ -84,12 +84,18 @@ export class SimState {
   applyScript() {
     while (this.script.length && (this.script[0].at ?? this.script[0].t ?? 0) * 1000 <= this.vt) this.setInput(this.script.shift());
   }
-  /** { pin, value } dijital/analog, { distance_cm, pin? }, { temp, hum }, { serial }, { motion, pin? }, { key }, { http }, { accel: [x,y,z] } */
+  /** { pin, value } dijital/analog, { distance_cm, pin? }, { temp, hum }, { serial }, { motion, pin? }, { key }, { http }, { accel: [x,y,z] },
+   *  { ir: tuş kodu }, { card: "A1B2C3D4" }, { weight: gram }, { water_temp: derece }, { clock: "08:30" } */
   setInput(x) {
     const key = x.pin != null ? normPin(x.pin) : null;
     if (x.serial != null) this.inputs.serial += String(x.serial);
     if (x.key != null) this.inputs.keys += String(x.key);
     if (x.http != null) this.inputs.http.push(String(x.http));
+    if (x.ir != null) this.inputs.ir.push(Number(x.ir) & 255);
+    if (x.card != null) this.inputs.cards.push(String(x.card));
+    if (x.weight != null) this.inputs.weight = Number(x.weight);
+    if (x.water_temp != null) this.inputs.wtemp = Number(x.water_temp);
+    if (x.clock != null) { const m = /^(\d{1,2}):(\d{2})/.exec(String(x.clock)), c = this.inputs.clock, now = this.wallMinutes(); if (m) { const t = +m[1] * 60 + +m[2]; this.inputs.clock = { h: +m[1] % 24, m: +m[2] % 60, at: this.nowUs(), day: c.day + (t < now - 1 ? 1 : 0) }; } }
     if (Array.isArray(x.accel)) this.inputs.accel = x.accel.map(Number);
     if (Array.isArray(x.gyro)) this.inputs.gyro = x.gyro.map(Number);
     if (x.distance_cm != null || x.cm != null) this.inputs.distance[key || "*"] = Number(x.distance_cm ?? x.cm);
@@ -103,6 +109,9 @@ export class SimState {
     }
     for (const f of this.listeners) { try { f(key, x); } catch { /* */ } }
   }
+
+  /** Saat modülünün gösterdiği an: gün içindeki dakika (geri alınan saat ertesi güne geçer). */
+  wallMinutes() { const c = this.inputs.clock; return c.h * 60 + c.m + (this.nowUs() - c.at) / 6e7; }
 
   // ------------------------------------------------------------------- pinler
   pin(key) { return (this.pins[key] ??= { mode: "?", value: 0, pwm: null }); }
@@ -225,6 +234,10 @@ export function formatSummary(sum, { name = "", kind = "arduino" } = {}) {
     else if (c.kind === "keypad") L.push(`- Tuş takımı: son tuş ${c.last || "yok"}`);
     else if (c.kind === "stepper") L.push(`- Step motor ${id}: konum ${c.position} adım`);
     else if (c.kind === "motor") L.push(`- Motor ${id}: hız ${c.speed}`);
+    else if (c.kind === "seg4") L.push(`- 4 haneli gösterge ${id}: "${c.text}"`);
+    else if (c.kind === "ir" && c.last != null) L.push(`- Kumanda alıcısı: son tuş 0x${Number(c.last).toString(16).toUpperCase()}`);
+    else if (c.kind === "rfid" && c.last) L.push(`- Kart okuyucu: son kart ${c.last}`);
+    else if (c.kind === "rtc" && c.set) L.push(`- Saat modülü: ${c.set}`);
     else if (c.kind === "rgb") L.push(`- RGB LED ${id}: ${JSON.stringify(c.color)}`);
   }
   if (sum.serial) L.push("Seri çıktı:\n" + sum.serial.slice(0, 2500) + (sum.serial.length > 2500 ? "\n…" : ""));

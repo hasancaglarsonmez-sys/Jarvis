@@ -227,6 +227,38 @@ export async function runArduino({ code, board = "uno", fast = false, seconds = 
     },
   };
   LIBS.ESP8266WebServer = LIBS.WebServer;
+  // Kızılötesi alıcı (IRremote 4: IrReceiver · eski: IRrecv). Girdi { ir: 0x45 } bir tuş basışıdır.
+  const IrReceiver = { pin: null, decodedIRData: { command: 0, address: 0, protocol: 8, decodedRawData: 0, flags: 0 },
+    begin(p) { this.pin = key(p); st.setMode(this.pin, "INPUT"); st.comp("ir:" + this.pin, "ir", { pin: this.pin, last: null }); }, enableIRIn() {}, setReceivePin(p) { this.pin = key(p); }, start() {}, stop() {}, resume() { this.got = false; }, isIdle() { return true; }, printIRResultShort() {}, end() {},
+    decode(out) { if (!st.inputs.ir.length) return false; const c = st.inputs.ir.shift(); Object.assign(this.decodedIRData, { command: c, address: 0, decodedRawData: ((c ^ 255) << 24) | (c << 16) | 0xff00 }); if (out) { out.command = c; out.value = this.decodedIRData.decodedRawData >>> 0; } st.comp("ir:" + this.pin, "ir", { last: c }); return true; } };
+  LIBS.IRrecv = class { constructor(p) { IrReceiver.begin(p); return IrReceiver; } };
+  // Kart okuyucu: girdi { card: "A1B2C3D4" }
+  LIBS.MFRC522 = class {
+    constructor(ss) { this.id = "rfid:" + key(ss); this.uid = { size: 0, uidByte: [], sak: 8 }; } PCD_Init() { st.comp(this.id, "rfid", { last: "" }); } PCD_DumpVersionToSerial() {} PCD_SetAntennaGain() {} PICC_HaltA() { return 0; } PCD_StopCrypto1() {}
+    PICC_IsNewCardPresent() { return st.inputs.cards.length > 0; }
+    PICC_ReadCardSerial() { const c = st.inputs.cards.shift(); if (!c) return false; this.uid.uidByte = (c.match(/[0-9a-f]{2}/gi) || ["01"]).slice(0, 10).map((x) => parseInt(x, 16)); this.uid.size = this.uid.uidByte.length; st.comp(this.id, "rfid", { last: c.toUpperCase() }); return true; }
+  };
+  // Terazi: girdi { weight: gram }; açılıştaki tare() o anki ağırlığı sıfır sayar
+  LIBS.HX711 = class {
+    constructor() { this.zero = 0; this.k = 1; } begin(dt) { this.id = "weight:" + key(dt); st.comp(this.id, "weight", { pin: key(dt) }); } is_ready() { return true; } wait_ready() {} wait_ready_timeout() { return true; } wait_ready_retry() { return true; } set_gain() {} power_down() {} power_up() {}
+    set_scale(k = 1) { this.k = Number(k) || 1; } get_scale() { return this.k; } tare() { this.zero = st.inputs.weight; } set_offset() {} get_offset() { return 0; } get_units() { return st.inputs.weight - this.zero; } get_value() { return this.get_units() * this.k; } read() { return Math.round(st.inputs.weight * this.k); } read_average() { return this.read(); }
+  };
+  LIBS.OneWire = class { constructor(p) { this.pin = key(p); } reset() { return 1; } search() { return 0; } reset_search() {} write() {} read() { return 0; } select() {} skip() {} };
+  // Su sıcaklığı: girdi { water_temp: derece }
+  LIBS.DallasTemperature = class {
+    constructor(w) { this.w = w; this.wait = true; } begin() { st.comp("wtemp:" + (this.w?.pin || "D2"), "wtemp", { pin: this.w?.pin || "D2" }); } setWaitForConversion(v) { this.wait = !!v; } setResolution() {} getDeviceCount() { return 1; } getAddress() { return true; } isConversionComplete() { return true; }
+    async requestTemperatures() { if (this.wait) await st.sleepUs(750000); return true; } getTempCByIndex() { return st.inputs.wtemp; } getTempFByIndex() { return st.inputs.wtemp * 1.8 + 32; } getTempC() { return st.inputs.wtemp; }
+  };
+  LIBS.Adafruit_BME280 = class { begin() { st.comp("dht:bme", "dht", { pin: "bme", type: 22 }); return true; } readTemperature() { return st.inputs.dht.temp; } readHumidity() { return st.inputs.dht.hum; } readPressure() { return 101325; } readAltitude() { return 0; } setSampling() {} takeForcedMeasurement() { return true; } };
+  LIBS.TM1637Display = class {
+    constructor(clk) { this.id = "seg4:" + key(clk); this.t = "    "; } _e(t) { this.t = t; st.comp(this.id, "seg4", { text: t, bright: this.b ?? 5 }); } setBrightness(b) { this.b = b; this._e(this.t); } clear() { this._e("    "); }
+    showNumberDec(n, zeros = false, len = 4, pos = 0) { const s = String(Math.trunc(Number(n) || 0)).slice(-len).padStart(len, zeros ? "0" : " "); this._e((" ".repeat(pos) + s).padEnd(4).slice(0, 4)); } showNumberDecEx(n, dots = 0, zeros = false, len = 4, pos = 0) { this.showNumberDec(n, zeros, len, pos); if (dots) this._e(this.t.slice(0, 2) + ":" + this.t.slice(2)); }
+    encodeDigit(d) { return [63, 6, 91, 79, 102, 109, 125, 7, 127, 111][d & 15] ?? 0; } setSegments(a) { this._e((Array.isArray(a) ? a : []).slice(0, 4).map((x) => { const i = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111].indexOf(x & 127); return i >= 0 ? String(i) : x ? "\u25a0" : " "; }).join("").padEnd(4)); }
+  };
+  // Saat modülü (RTClib): girdi { clock: "08:30" }; ayarlanmamışsa 12:00'dan başlar
+  const dateTime = (min, day = 0) => { const D = new Date(Date.UTC(2026, 0, 5 + day)), m = ((Math.floor(min) % 1440) + 1440) % 1440, s = Math.floor((min - Math.floor(min)) * 60); return { hour: () => Math.floor(m / 60), minute: () => m % 60, second: () => s, day: () => D.getUTCDate(), month: () => D.getUTCMonth() + 1, year: () => D.getUTCFullYear(), dayOfTheWeek: () => D.getUTCDay(), unixtime: () => D.getTime() / 1000 + m * 60 + s, twelveHour: () => m / 60 % 12 || 12, isPM: () => (m >= 720 ? 1 : 0), toString: () => `${D.getUTCFullYear()}-${D.getUTCMonth() + 1}-${D.getUTCDate()} ${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`, isValid: () => true }; };
+  const wall = () => { const t = st.wallMinutes(); return dateTime(t, st.inputs.clock.day + Math.floor(t / 1440)); };
+  LIBS.RTC_DS3231 = LIBS.RTC_DS1307 = LIBS.RTC_Millis = class { begin() { st.comp("rtc:1", "rtc", {}); return true; } lostPower() { return false; } isrunning() { return true; } adjust() {} now() { return wall(); } getTemperature() { return st.inputs.dht.temp; } disable32K() {} writeSqwPinMode() {} clearAlarm() {} disableAlarm() {} };
   // LCD 16x2 / 20x4
   class LCD {
     constructor(...a) {
@@ -327,7 +359,8 @@ export async function runArduino({ code, board = "uno", fast = false, seconds = 
     DEG_TO_RAD: Math.PI / 180, RAD_TO_DEG: 180 / Math.PI, DHT11: 11, DHT22: 22, DHT21: 21, AM2301: 21,
     NEO_GRB: 1, NEO_RGB: 2, NEO_GRBW: 3, NEO_KHZ800: 0, NEO_KHZ400: 0, SSD1306_SWITCHCAPVCC: 2, SSD1306_WHITE: 1, SSD1306_BLACK: 0, WHITE: 1, BLACK: 0, SH110X_WHITE: 1,
     WS2812B: "WS2812B", WS2812: "WS2812", NEOPIXEL: "NEOPIXEL", WS2811: "WS2811", GRB: "GRB", RGB: "RGB", BRG: "BRG",
-    WL_CONNECTED: 3, WL_DISCONNECTED: 6, WIFI_STA: 1, WIFI_AP: 2, true: true, false: false, ...A,
+    WL_CONNECTED: 3, WL_DISCONNECTED: 6, WIFI_STA: 1, WIFI_AP: 2, true: true, false: false, NAN: NaN, INFINITY: Infinity, __DATE__: "Jan 05 2026", __TIME__: "12:00:00", __FILE__: "proje.ino", ENABLE_LED_FEEDBACK: true, DISABLE_LED_FEEDBACK: false, USE_DEFAULT_FEEDBACK_LED_PIN: 0, ...A,
+    IrReceiver, DateTime: (h, m, s, H = 0, M = 0) => (typeof h === "string" ? wall() : dateTime(H * 60 + M)), TimeSpan: (d = 0, h = 0, m = 0, s = 0) => d * 86400 + h * 3600 + m * 60 + s, IPAddress: (...a) => a.join("."), getLocalTime: (t) => { const w = wall(); if (t) Object.assign(t, { tm_hour: w.hour(), tm_min: w.minute(), tm_sec: w.second(), tm_mday: w.day(), tm_mon: w.month() - 1, tm_year: w.year() - 1900, tm_wday: w.dayOfTheWeek() }); return true; }, configTime() {}, configTzTime() {},
     Serial, Serial1: mkSerial("Serial1"), Serial2: mkSerial("Serial2"), String: makeString,
     pinMode(p, m) { st.setMode(key(p), m === 1 ? "OUTPUT" : m === 2 ? "INPUT_PULLUP" : "INPUT"); },
     digitalWrite(p, v) { st.write(key(p), v ? 1 : 0); },
@@ -391,7 +424,7 @@ export async function runArduino({ code, board = "uno", fast = false, seconds = 
     MDNS: { begin: () => true, addService() {}, update() {} }, ArduinoOTA: { begin() {}, handle() {}, setHostname() {}, onStart() { return this; }, onEnd() { return this; }, onProgress() { return this; }, onError() { return this; } },
     Wire: { begin() {}, beginTransmission() {}, write() { return 1; }, endTransmission() { return 0; }, requestFrom() { return 0; }, available() { return 0; }, read() { return 0; }, setClock() {} },
     SPI: { begin() {}, transfer: () => 0, beginTransaction() {}, endTransaction() {}, setClockDivider() {} },
-    EEPROM: (() => { const m = new Array(4096).fill(255); return { read: (a) => m[a] ?? 255, write: (a, v) => { m[a] = v & 255; }, update: (a, v) => { m[a] = v & 255; }, get: (a, x) => x, put: (a, x) => x, begin() { return true; }, commit() { return true; }, length: () => 1024 }; })(),
+    EEPROM: (() => { const m = new Array(4096).fill(255), big = {}; return { read: (a) => m[a] ?? 255, write: (a, v) => { m[a] = v & 255; }, update: (a, v) => { m[a] = v & 255; }, get: (a, x) => (a in big ? big[a] : x), put: (a, x) => { big[a] = x; return x; }, begin() { return true; }, commit() { return true; }, length: () => 1024 }; })(),
     WiFi: { _t: 0, begin() { this._t = st.nowUs() || 1; st.warn("WiFi taklit ediliyor (gerçek ağ yok)."); }, status() { return this._t && st.nowUs() - this._t > 1.5e6 ? 3 : 6; }, mode() {}, localIP: () => "192.168.1.50", isConnected() { return this.status() === 3; }, SSID: () => "Ev Ağı", setSleep() {}, persistent() {}, setAutoReconnect() {}, reconnect() {}, hostname() {}, waitForConnectResult() { return 3; }, softAP() { return true; }, softAPIP: () => "192.168.4.1", disconnect() {}, RSSI: () => -55, macAddress: () => "24:6F:28:00:00:01", setHostname() {} },
     ESP: { restart() { throw new StopSim("ESP.restart()"); }, getFreeHeap: () => 210000, getChipModel: () => "ESP32-SIM" },
     FastLED, CRGB: Object.assign(CRGB, { Red: 0xff0000, Green: 0x00ff00, Blue: 0x0000ff, Black: 0, White: 0xffffff, Yellow: 0xffff00, Orange: 0xffa500, Purple: 0x800080, Cyan: 0x00ffff, Magenta: 0xff00ff, Pink: 0xffc0cb }),

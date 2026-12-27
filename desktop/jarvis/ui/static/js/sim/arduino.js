@@ -11,11 +11,14 @@ const QUALS = ["const", "static", "volatile", "unsigned", "signed", "PROGMEM", "
 export const KNOWN_CLASSES = ["Servo", "LiquidCrystal", "LiquidCrystal_I2C", "hd44780_I2Cexp", "Adafruit_SSD1306", "Adafruit_SH1106G",
   "DHT", "DHTesp", "NewPing", "Adafruit_NeoPixel", "Stepper", "AccelStepper", "CRGB", "Keypad", "IRrecv", "RTC_DS1307", "RTC_DS3231",
   "Adafruit_MPU6050", "MPU6050", "HX711", "SoftwareSerial", "WebServer", "WiFiServer", "WiFiClient", "HTTPClient", "Encoder",
-  "TM1637Display", "LedControl", "OneWire", "DallasTemperature", "Bounce", "Ticker", "Preferences", "I2SClass"];
+  "TM1637Display", "LedControl", "OneWire", "DallasTemperature", "Bounce", "Ticker", "Preferences", "I2SClass", "MFRC522", "Adafruit_BME280"];
 const BLOCKING = ["delay", "delayMicroseconds", "pulseIn", "pulseInLong", "yield", "vTaskDelay"];
 const BLOCKING_METHODS = ["readString", "readStringUntil", "parseInt", "parseFloat", "readBytes", "readBytesUntil", "step", "runToNewPosition", "requestTemperatures", "handleClient"];
 // Kütüphanelerden gelen, kodda tanımı görünmeyen yapılar
-const LIB_STRUCTS = { sensors_event_t: "class sensors_event_t { constructor() { this.acceleration = { x: 0, y: 0, z: 9.81 }; this.gyro = { x: 0, y: 0, z: 0 }; this.temperature = 25; } }" };
+const LIB_STRUCTS = { sensors_event_t: "class sensors_event_t { constructor() { this.acceleration = { x: 0, y: 0, z: 9.81 }; this.gyro = { x: 0, y: 0, z: 0 }; this.temperature = 25; } }",
+  tm: "class tm { constructor() { this.tm_hour = 12; this.tm_min = 0; this.tm_sec = 0; this.tm_mday = 1; this.tm_mon = 0; this.tm_year = 126; this.tm_wday = 1; this.tm_yday = 0; } }", decode_results: "class decode_results { constructor() { this.value = 0; this.command = 0; } }" };
+// Kütüphanelerin değer türleri: "DateTime an = rtc.now();", "IPAddress ip = WiFi.localIP();"
+const VALUE_TYPES = ["DateTime", "TimeSpan", "IPAddress"];
 
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -138,6 +141,9 @@ export function transpile(source, { board = "uno" } = {}) {
   const typeNames = new Set(TYPE_WORDS), structs = new Map(), enums = new Set();
   const intVars = new Set(), charVars = new Set(), strVars = new Set(), u32Vars = new Set();
   let prelude = "", statics = 0;
+  s = s.replace(/\bstruct\s+tm\b/g, "tm");
+  for (const t of VALUE_TYPES) if (new RegExp(`\\b${t}\\s+\\w`).test(s)) { typeNames.add(t); s = s.replace(new RegExp(`(^|[\\n;{}]\\s*)((?:static\\s+|const\\s+)*)${t}\\s+(\\w+)\\s*\\(([^;{}]*)\\)\\s*;`, "g"), `$1$2${t} $3 = ${t}($4);`); }
+  s = s.replace(/\bEEPROM\.get\s*\(\s*([^,;]+),\s*([\w.\[\]]+)\s*\)\s*;/g, "$2 = EEPROM.get($1, $2);");
   for (const [n, js] of Object.entries(LIB_STRUCTS)) if (new RegExp(`\\b${n}\\b`).test(s)) { structs.set(n, []); typeNames.add(n); prelude += js + "\n"; }
 
   // --- önişlemci
