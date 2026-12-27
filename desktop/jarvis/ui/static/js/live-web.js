@@ -206,17 +206,7 @@ export class WebLive {
   async setupAudio() {
     this.ctx = new (window.AudioContext || window.webkitAudioContext)();
     await this.ctx.resume();
-    const onChunk = (pcm, level) => {
-      this.lastChunk = performance.now();
-      if (this.state === "off" || this.state === "connecting") { this.emit({ type: "live_level", mic: level * 9000 }); return; }
-      const playing = this.isPlaying();
-      let chunks = this.gate.process(pcm, level * 32767, this.outNow(), playing);
-      if (this.gate.justOpened && this.lateVoice()) this.bargeLate();   // dış ses sürerken kullanıcı araya girdi
-      // kapı kapalı ve Jarvis susuyor: gürültü yerine sessizlik (sunucu konuşma algılayıcısı doğru çalışsın)
-      if (!chunks.length && this.gate.vad && !playing && !this.gate.guarded()) chunks = [new ArrayBuffer(pcm.byteLength)];
-      for (const c of chunks) this.send({ realtimeInput: { audio: { data: b64(c), mimeType: "audio/pcm;rate=16000" } } });
-      this.emit({ type: "live_level", mic: level * 9000, hear: this.gate.vad ? this.gate.isOpen() : undefined });
-    };
+    const onChunk = (pcm, level) => this.onMic(pcm, level);
     if (this.ctx.audioWorklet) {
       const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
       await this.ctx.audioWorklet.addModule(url);
@@ -244,8 +234,21 @@ export class WebLive {
     this.playAt = 0;
     this.watchAudio();
   }
+  /** 100 ms'lik mikrofon parçası (16 kHz PCM16) ve seviyesi (0..1). */
+  onMic(pcm, level) {
+    this.lastChunk = performance.now();
+    if (this.state === "off" || this.state === "connecting") { this.emit({ type: "live_level", mic: level * 9000 }); return; }
+    const playing = this.isPlaying();
+    let chunks = this.gate.process(pcm, level * 32767, this.outNow(), playing);
+    if (this.gate.justOpened && this.lateVoice()) this.bargeLate();   // dış ses sürerken kullanıcı araya girdi
+    // kapı kapalı ve Jarvis susuyor: gürültü yerine sessizlik (sunucu konuşma algılayıcısı doğru çalışsın)
+    if (!chunks.length && this.gate.vad && !playing && !this.gate.guarded()) chunks = [new ArrayBuffer(pcm.byteLength)];
+    for (const c of chunks) this.send({ realtimeInput: { audio: { data: b64(c), mimeType: "audio/pcm;rate=16000" } } });
+    this.emit({ type: "live_level", mic: level * 9000, hear: this.gate.vad ? this.gate.isOpen() : undefined });
+  }
   async openMic() {
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    const want = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
+    this.stream = await navigator.mediaDevices.getUserMedia({ audio: this.micId ? { ...want, deviceId: { exact: this.micId } } : want });
     this.src = this.ctx.createMediaStreamSource(this.stream);
     this.src.connect(this.node);
     const tr = this.stream.getAudioTracks()[0];
@@ -366,12 +369,12 @@ export class WebLive {
   async setCamera(on, facing = this.camera_.facing) {
     if (on) { await this.camera_.start(facing); this.watch.reset(performance.now()); }
     else this.camera_.stop();
-    this.emit({ type: "live_camera", on: this.camOn, facing: this.camera_.facing, stream: this.camera_.stream, comment: this.camComment });
+    this.emit({ type: "live_camera", on: this.camOn, facing: this.camera_.facing, stream: this.camera_.stream, comment: this.camComment && !this.lookOnly, ask: !!this.lookOnly });
     if (this.active && this.ws?.readyState === 1) this.startVideo();
     return this.camOn;
   }
   flipCamera() { return this.setCamera(true, this.camera_.facing === "user" ? "environment" : "user"); }
-  setCamComment(v) { this.camComment = !!v; this.emit({ type: "live_camera", on: this.camOn, facing: this.camera_.facing, stream: this.camera_.stream, comment: this.camComment }); }
+  setCamComment(v) { this.camComment = !!v; this.emit({ type: "live_camera", on: this.camOn, facing: this.camera_.facing, stream: this.camera_.stream, comment: this.camComment && !this.lookOnly, ask: !!this.lookOnly }); }
   startVideo() {
     this.stopVideo();
     let last = "";
@@ -476,28 +479,34 @@ export class WebLive {
   }
   flushBot(cut = false) { const t = this.botText.replace(/\s+/g, " ").trim(); this.botText = ""; if (t) this.botLog.add(t); if (t) this.emit({ type: "assistant_message", text: t + (cut ? " …" : ""), final: true, provider: "gemini-live", model: this.usedModel }); }
 
+  /** Bir aracı çalıştırır (onay gerekiyorsa sorar) ve ekrana bildirir. */
+  async runTool(c) {
+    this.emit({ type: "tool_start", id: c.id, name: c.name, args: c.args || {} });
+    const t0 = performance.now();
+    let text = "", ok = true, images = [];
+    try {
+      if (c.name === "end_live") { text = "Kapanıyor."; setTimeout(() => this.stop(), 3500); }
+      else if (this.pcTools?.has(c.name) && !this.tools.some((t) => t.own && t.name === c.name)) { const r = await this.pc.callTool(c.name, c.args || {}); text = r.text; ok = r.ok !== false; }
+      else {
+        const tool = this.tools.find((t) => t.name === c.name);
+        if (!tool) throw new Error("araç yok: " + c.name);
+        const reason = tool.confirm?.(c.args || {});
+        if (reason && !(await this.confirm?.(`${c.name}: ${reason}`, JSON.stringify(c.args, null, 1)))) throw new Error("Kullanıcı bu işlemi ONAYLAMADI.");
+        const r = await tool.run(c.args || {}, this.toolCtx);
+        text = typeof r === "string" ? r : r?.text || ""; images = r?.images || [];
+      }
+    } catch (e) { text = "HATA: " + (e.message || e); ok = false; }
+    text = String(text);
+    this.emit({ type: "tool_end", id: c.id, name: c.name, ok, result: text.slice(0, 4000), elapsed: +((performance.now() - t0) / 1000).toFixed(2) });
+    return { text, ok, images };
+  }
   async runTools(calls) {
     this.setState("acting");
     const responses = [];
     for (const c of calls) {
-      this.emit({ type: "tool_start", id: c.id, name: c.name, args: c.args || {} });
-      const t0 = performance.now();
-      let text = "", ok = true;
-      try {
-        if (c.name === "end_live") { text = "Kapanıyor."; setTimeout(() => this.stop(), 3500); }
-        else if (this.pcTools.has(c.name) && !this.tools.some((t) => t.own && t.name === c.name)) { const r = await this.pc.callTool(c.name, c.args || {}); text = r.text; ok = r.ok !== false; }
-        else {
-          const tool = this.tools.find((t) => t.name === c.name);
-          if (!tool) throw new Error("araç yok: " + c.name);
-          const reason = tool.confirm?.(c.args || {});
-          if (reason && !(await this.confirm?.(`${c.name}: ${reason}`, JSON.stringify(c.args, null, 1)))) throw new Error("Kullanıcı bu işlemi ONAYLAMADI.");
-          const r = await tool.run(c.args || {}, this.toolCtx);
-          text = typeof r === "string" ? r : r?.text || "";
-          if (r?.images?.[0]) this.send({ realtimeInput: { video: { data: r.images[0].data, mimeType: r.images[0].mime || "image/jpeg" } } });
-        }
-      } catch (e) { text = "HATA: " + (e.message || e); ok = false; }
-      this.emit({ type: "tool_end", id: c.id, name: c.name, ok, result: String(text).slice(0, 4000), elapsed: +((performance.now() - t0) / 1000).toFixed(2) });
-      responses.push({ id: c.id, name: c.name, response: ok ? { result: String(text).slice(0, 9000) } : { error: String(text).slice(0, 3000) } });
+      const { text, ok, images } = await this.runTool(c);
+      if (images[0]) this.send({ realtimeInput: { video: { data: images[0].data, mimeType: images[0].mime || "image/jpeg" } } });
+      responses.push({ id: c.id, name: c.name, response: ok ? { result: text.slice(0, 9000) } : { error: text.slice(0, 3000) } });
     }
     this.send({ toolResponse: { functionResponses: responses } });
     if (this.state === "acting") this.setState("listening");

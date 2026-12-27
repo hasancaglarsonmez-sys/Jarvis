@@ -28,6 +28,7 @@ import { camPip } from "./livecam.js";
 import { summary as xferSummary } from "./transfer.js";
 import { readAttachment, splitFiles, MAX_FILES } from "./attach.js";
 import { bindVoice, voiceFields } from "./voice-ui.js";
+import { bindGpt, gptFields } from "./gpt-ui.js";
 
 const model3d = () => import("./model3d/viewer.js");  // three.js yalnızca 3D açılınca yüklenir
 const BINARY = /\.(png|jpe?g|gif|webp|stl|glb|mp4|webm|zip|bin|hex|elf)$/i;
@@ -521,7 +522,7 @@ export function initUI(app) {
   $("#conn").onclick = () => openPair();
 
   const setLink = (o) => { if (ws) Object.assign(ws.link, o); };
-  const BRAINS = { gemini: "Gemini", claude: "Claude", openai: "ChatGPT", chatgpt: "ChatGPT", abacus: "Abacus", freellm: "FreeLLMAPI", freellmapi: "FreeLLMAPI", "gemini-live": "Gemini Canlı" };
+  const BRAINS = { gemini: "Gemini", claude: "Claude", openai: "ChatGPT", chatgpt: "ChatGPT", abacus: "Abacus", freellm: "FreeLLMAPI", freellmapi: "FreeLLMAPI", "chatgpt-live": "ChatGPT Canlı", "gemini-live": "Gemini Canlı" };
   /** Yanıtın ekrana altyazı gibi yazılacak ilk cümlesi. */
   function spokenLine(t) {
     const x = String(t || "").replace(/```[\s\S]*?```/g, " ").replace(/^\s*\|.*$/gm, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
@@ -620,7 +621,7 @@ export function initUI(app) {
           break;
         }
         let el;
-        if (ev.session === "live" || ev.provider === "gemini-live") el = liveFinal("assistant", ev);
+        if (ev.session === "live" || /-live$/.test(ev.provider || "")) el = liveFinal("assistant", ev);
         else {
           el = ensureAssistant();
           if (!el._raw.trim() || !el._raw.includes(ev.text.slice(0, 40))) setText(el, (el._raw.trim() ? el._raw + "\n\n" : "") + ev.text);
@@ -631,7 +632,7 @@ export function initUI(app) {
         meta.textContent = [ev.fast ? "⚡ yerel komut" : ev.provider ? `${ev.provider} · ${ev.model || ""}` : "", ev.elapsed != null ? `${ev.elapsed} sn` : ""].filter(Boolean).join(" · ");
         if (meta.textContent) el.appendChild(meta);
         S.current = null; S.step = -1;
-        if (ev.provider && ev.provider !== "gemini-live") { const b = $("#brain"); b.textContent = `${ev.provider} · ${ev.model || ""}`; }
+        if (ev.provider && !/-live$/.test(ev.provider)) { const b = $("#brain"); b.textContent = `${ev.provider} · ${ev.model || ""}`; }
         if (ev.provider) setLink({ brain: BRAINS[ev.provider] || ev.provider, model: ev.model || "", ...(ev.elapsed != null && !ev.fast ? { ms: ev.elapsed * 1000 } : {}) });
         if (ev.session !== "webagent") band.final("assistant", spokenLine(ev.text));
         app.onFinal?.(ev);
@@ -742,11 +743,12 @@ export function initUI(app) {
         break;
       case "device_paired": sys(`📱 ${ev.name} eşleştirildi`); if (!$("#pair").classList.contains("hidden")) openPair(); break;
       case "settings_changed": app.refreshState?.(); break;
+      case "gpt_account": gptAccount?.(ev); break;   // ChatGPT hesabına giriş bitti (Ayarlar açıksa güncellenir)
       case "live_state": {
         const was = S.live?.active;
         S.live = { ...ev, where: ev.where || "pc" };
         if (!was !== !ev.active) ws?.notify({ title: ev.active ? "CANLI MOD AÇIK" : "CANLI MOD KAPANDI", text: ev.active ? "Sizi dinliyorum; arayüz sesleri bu sırada susar." : "", kind: "live", quiet: true, ttl: 3500 });
-        if (!was && ev.active) { sweepSound(true); sys("◉ Canlı Mod açıldı — konuşabilirsiniz" + (ev.where === "device" ? "" : "; ekranınızı canlı görüyorum")); }
+        if (!was && ev.active) { sweepSound(true); sys("◉ Canlı Mod açıldı — konuşabilirsiniz" + (ev.provider === "chatgpt" ? " (ChatGPT hesabınızla)" : ev.where === "device" ? "" : "; ekranınızı canlı görüyorum")); }
         if (was && !ev.active) { sweepSound(false); sys("○ Canlı Mod kapandı"); S.livePartial = { user: null, assistant: null }; S.liveHear = false; }
         if (ev.note) sub(ev.note);
         setLink({ live: !!ev.active });
@@ -770,7 +772,7 @@ export function initUI(app) {
         const was = !!S.cam?.on;
         S.cam = { on: !!ev.on, facing: ev.facing, comment: ev.comment };
         if (ev.on && ev.stream) pip.show(ev); else pip.hide();
-        if (!was && ev.on) { sys("📷 Kamera açık — Jarvis sizi görüyor" + (ev.comment ? "; yeni bir şey olunca kendiliğinden yorum yapar" : "")); }
+        if (!was && ev.on) { sys(ev.ask ? "📷 Kamera açık — “bu ne?”, “elimde ne var?” deyince Jarvis bakar" : "📷 Kamera açık — Jarvis sizi görüyor" + (ev.comment ? "; yeni bir şey olunca kendiliğinden yorum yapar" : "")); }
         if (was && !ev.on) sys("📷 Kamera kapandı");
         refreshCore();
         break;
@@ -1269,7 +1271,7 @@ export function initUI(app) {
   };
   HELP.claude = "Claude Pro/Max hesabınızla çalışır: PC'de Claude Code kurulu olmalı ve <b>Hesapla giriş yap</b> ile bir kez oturum açılmalı. Kullanım hesabınızın limitinden düşer.";
   HELP.chatgpt = "ChatGPT Plus/Pro hesabınızla çalışır: PC'de Codex CLI kurulu olmalı ve <b>Hesapla giriş yap</b> ile ChatGPT hesabınızla oturum açılmalı.";
-  let hostSettings = null;
+  let hostSettings = null, gptAccount = null;
 
   function collect(root, base) {
     const out = structuredClone(base);
@@ -1396,8 +1398,9 @@ export function initUI(app) {
       ${fld("Oyun öndeyken oyna", chk("game.pause_when_unfocused", gm.pause_when_unfocused))}`;
     const lv = s.live || {};
     html += `</fieldset><fieldset><legend>Canlı Mod (ekranı canlı görür, sürekli dinler)</legend>
-      ${fld("Model", txt("live.model", lv.model), "Gemini Live modeli. Kabul edilmezse yedek modeller denenir.")}
-      ${fld("Ses", sel("live.voice", lv.voice, LIVE_VOICES.includes(lv.voice) ? LIVE_VOICES : [lv.voice, ...LIVE_VOICES]))}
+      ${gptFields(s, { fld, sel })}
+      ${fld("Gemini modeli", txt("live.model", lv.model), "Kabul edilmezse yedek modeller denenir.")}
+      ${fld("Gemini'nin sesi", sel("live.voice", lv.voice, LIVE_VOICES.includes(lv.voice) ? LIVE_VOICES : [lv.voice, ...LIVE_VOICES]))}
       ${fld("Ekranı gönder", chk("live.send_screen", lv.send_screen))}
       ${fld("Kare/sn", txt("live.fps", lv.fps, "number"))}
       ${fld("Kare genişliği", txt("live.frame_width", lv.frame_width, "number"))}
@@ -1522,6 +1525,7 @@ export function initUI(app) {
     // ses bölümü: anahtar yazıldıysa listelemeden önce kaydedilir; "Seç" hemen geçerli olur
     const put = (body) => app.api("/api/settings", { method: "PUT", body }).then((r) => { hostSettings = r; });
     const keep = async (n) => { const i = $(`[data-path="voice.${n}.api_key"]`, b), key = i?.value.trim(); if (key) { await put({ voice: { [n]: { api_key: key } } }); i.value = ""; i.placeholder = hostSettings.voice[n].api_key; } };
+    gptAccount = bindGpt(b, { esc, host: true, pc: () => true, api: app.api });
     bindVoice(b, {
       esc, list: async (n, o) => { await keep(n); return app.voiceList(n, o); }, play: (n, id) => app.voicePreview(n, id),
       choose: (r) => put({ voice: { tts_engine: r.engine, ...(r.engine === "edge" ? { tts_voice: r.id } : { [r.engine]: { voice_id: r.id, voice_name: r.name } }) }, live: { voice_engine: ["cartesia", "fish"].includes(r.engine) ? "auto" : hostSettings.live.voice_engine } }),
@@ -1577,8 +1581,9 @@ export function initUI(app) {
     s.providers.forEach((p, i) => { if (p.kind !== "gemini") html += dcard(p, i); });
     html += `</details><p class="muted">Not: Tarayıcıdan doğrudan erişimde sağlayıcının CORS'a izin vermesi gerekir (Gemini izin verir). İzin vermeyen sağlayıcılar PC'ye bağlıyken PC üzerinden çalışır.</p>
       </fieldset><fieldset><legend>Canlı Mod (bu cihaz)</legend>
-      ${fld("Model", txt("live.model", s.live.model))}
-      ${fld("Ses", sel("live.voice", s.live.voice, LIVE_VOICES))}
+      ${gptFields(s, { fld, sel })}
+      ${fld("Gemini modeli", txt("live.model", s.live.model))}
+      ${fld("Gemini'nin sesi", sel("live.voice", s.live.voice, LIVE_VOICES))}
       ${fld("Açılışta başlat", chk("live.autoStart", !!s.live.autoStart), "Eller serbest: uygulama açılınca ekrana ilk dokunuşunuzla Canlı Mod başlar; sonrasında yalnızca konuşursunuz.")}
       ${fld("Kamerayla başla", chk("live.camera", s.live.camera), "PC bağlı değilken Canlı Mod kamera açık başlasın. Oturum sırasında 📷 düğmesiyle her zaman açıp kapatabilirsiniz (PC bağlıyken de).")}
       ${fld("Kamera yönü", sel("live.cameraFacing", s.live.cameraFacing || "user", [["user", "Ön kamera — Jarvis sizi görsün"], ["environment", "Arka kamera — çevreyi göstersin"]]))}
@@ -1658,6 +1663,7 @@ export function initUI(app) {
     };
     bindInterview(b, saveDevice);
     const form = () => collect(b, app.settings).voice;
+    gptAccount = bindGpt(b, { esc, host: false, pc: app.pcConnected, api: app.api });
     bindVoice(b, {
       esc, list: (n, o) => app.voiceList(n, o, form()), play: (n, id) => app.voicePreview(n, id, form()),
       choose: async (r) => {

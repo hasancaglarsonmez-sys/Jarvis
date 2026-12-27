@@ -9,6 +9,8 @@ from typing import Literal
 from ..llm.types import ImagePart, Message
 from .registry import ToolResult, tool
 
+LIVE_FRAME_S = 3.0      # Canlı Mod'un açık kamerasından gelen kare bu kadar tazeyse yeniden çekilmez
+
 
 def _hub(ctx):
     return getattr(getattr(ctx, "agent", None), "media", None)
@@ -27,6 +29,12 @@ async def camera_snapshot(facing: Literal["environment", "user"] = "environment"
     hub = _hub(ctx)
     if hub is None:
         return ToolResult.error("Kamera modülü hazır değil.")
+    live = getattr(hub, "live_frame", None)
+    if live and time.time() - live[1] < LIVE_FRAME_S and _prefer(ctx) == "host":
+        # Canlı Mod'da kamera zaten açık: geri sayımla ikinci kez açma, o anki görüntüye bak
+        hub.last_photo = (live[0], "image/jpeg", time.time())
+        return ToolResult(text="Açık olan kameradan o anki görüntü (aşağıda). Gördüğünü kısaca anlat.",
+                          images=[ImagePart(live[0], "image/jpeg")])
     try:
         data, mime = await hub.snapshot(_prefer(ctx), facing, countdown)
     except RuntimeError as e:

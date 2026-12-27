@@ -188,11 +188,30 @@ class LiveSession:
 
     # ---------------------------------------------------------- dış arayüz
     @property
-    def active(self) -> bool:
+    def running(self) -> bool:
+        """Buradaki (Gemini) oturum açık mı?"""
         return self._task is not None and not self._task.done()
 
+    @property
+    def gpt(self):
+        """ChatGPT Live; PC'de konuşuluyorsa onu, yoksa None verir."""
+        g = getattr(self.core, "gpt_live", None)
+        return g if g is not None and g.host_active else None
+
+    @property
+    def active(self) -> bool:
+        return self.running or self.gpt is not None
+
+    def ready(self) -> bool:
+        """Sorulmadan bilinebildiği kadarıyla Canlı Mod açılabilir mi?"""
+        g = getattr(self.core, "gpt_live", None)
+        return bool(self.api_key() or (g and g.available() and (self.core.cfg.live.provider == "chatgpt"
+                                                                or g.logged_in)))
+
     def status(self) -> dict:
-        return {"active": self.active, "state": self.state, "model": self.model,
+        if self.gpt and not self.running:
+            return self.gpt.status()
+        return {"active": self.running, "state": self.state, "model": self.model, "provider": "gemini",
                 "screen": self.core.cfg.live.send_screen,
                 "camera": time.time() < self._cam_until,
                 "voice": self._voice.engine.name if self._voice else "model",
@@ -214,9 +233,21 @@ class LiveSession:
             if first:
                 await self.send_text(first)
             return self.status()
+        idle = max(0.0, self.core.cfg.live.idle_minutes) * 60 if first else 0.0
+        g = getattr(self.core, "gpt_live", None)
+        use = self.core.cfg.live.provider == "chatgpt"
+        if g and not use and not self.api_key() and g.available():
+            use = (await g.account())["logged_in"]     # Gemini anahtarı yok ama ChatGPT hesabı var
+        if g and use:
+            g.open(first.strip(), idle)
+            return self.status()
+        return await self.start_gemini(first)
+
+    async def start_gemini(self, first: str = "") -> dict:
         if not self.api_key():
-            await self.core.bus.emit("error", message="Canlı Mod için Ayarlar'dan bir Gemini API "
-                                                      "anahtarı girin (aistudio.google.com).")
+            await self.core.bus.emit("error", message="Canlı Mod için Ayarlar'dan bir Gemini API anahtarı girin "
+                                                      "(aistudio.google.com) ya da ChatGPT hesabıyla giriş yapın "
+                                                      "(Ayarlar → Canlı Mod).")
             return self.status()
         self._stopping = False
         self._handle = None
@@ -227,6 +258,8 @@ class LiveSession:
         return self.status()
 
     async def stop(self) -> dict:
+        if self.gpt:
+            await self.gpt.stop()
         self._stopping = True
         if self._ws is not None:
             try:
@@ -246,6 +279,9 @@ class LiveSession:
     async def send_text(self, text: str, note: str = ""):
         """Canlı oturuma yazılı mesaj (HUD'dan veya iPhone'dan). note: yalnızca modele giden ön bilgi
         (ör. "az önceki kare kullanıcının gönderdiği resim"); sohbette görünmez."""
+        if self.gpt:
+            await self.gpt.send_text(text, note)
+            return
         if self._ws is not None and text.strip():
             await self._send({"realtimeInput": {"text": (note.strip() + " " if note.strip() else "") + text}})
             self.core.memory.add_message("default", "user", text.strip())   # yazılan da sohbete/hafızaya girer
@@ -255,6 +291,13 @@ class LiveSession:
         """Arayüzün yakaladığı kamera karesi (PC web kamerası ya da telefon). Kamera açıkken ekran
         gönderimi durur; Jarvis kullanıcıyı görür. comment=True: sahne değişti — kullanıcı
         sessizse ve Jarvis konuşmuyorsa ara sıra kendiliğinden kısa bir yorum yapar."""
+        media = getattr(self.core, "media", None)
+        if jpeg and not force and media is not None:
+            media.live_frame = (jpeg, time.time())      # "elimde ne var?": camera_snapshot bu kareye bakar
+        if self.gpt and jpeg:
+            if force:       # ses modeli görüntü almaz: gönderilen resmi iş modeli, arkadan gelen yazıyla görür
+                self.gpt.image(jpeg)
+            return force
         if self._ws is None or not jpeg:
             return False
         now = time.time()
@@ -302,7 +345,9 @@ class LiveSession:
         """Ses ayarı değişti: konuşma kesilmeden yeni sesle sürer. Modelin kendi sesi değiştiyse
         bağlantı (oturum devam ettirilerek) yenilenir."""
         self._timbre.set_mode(self.core.cfg.voice.timbre)
-        if not self.active:
+        if self.gpt:
+            await self.gpt.voice_changed()
+        if not self.running:
             return
         self._voice_off = False
         old, self._voice = self._voice, self._make_voice()
@@ -315,6 +360,13 @@ class LiveSession:
     def _play(self, pcm: bytes):
         if self.speaker:
             self.speaker.feed(self._timbre.process(pcm))
+
+    def hush(self):
+        """Durdur düğmesi / kısayolu: Canlı Mod'un sesini kes (ChatGPT Live'da süren iş de kesilir)."""
+        if self.gpt:
+            asyncio.ensure_future(self.gpt.interrupt())
+        if self.running:
+            self._hush()
 
     def _hush(self):
         """Çalan ve hazırlanan bütün sesi bırak (araya girildi ya da yanıt susturuldu)."""
@@ -900,7 +952,7 @@ class LiveSession:
 
     # --------------------------------------------------------- onaylar
     async def _on_bus(self, ev: dict):
-        if not self.active:
+        if not self.running:
             return
         t = ev.get("type")
         if t == "confirm_request":

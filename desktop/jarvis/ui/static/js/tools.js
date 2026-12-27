@@ -624,11 +624,12 @@ export function buildTools() {
   // ------------------------------------------------- kamera + reklam (PC'siz de çalışır)
   let lastPhoto = null;
   add("camera_snapshot", "Bu cihazın kamerasıyla fotoğraf çeker ve görür (\"kameraya bak\", \"elimde ne var\"). facing: environment (arka) / user (ön).",
-    S({ facing: P("string", "Kamera", { enum: ["environment", "user"] }), countdown: P("integer", "Geri sayım (sn)") }), async (a) => {
-      const url = await captureCamera({ facing: a.facing || "environment", countdown: a.countdown ?? 3 });
+    S({ facing: P("string", "Kamera", { enum: ["environment", "user"] }), countdown: P("integer", "Geri sayım (sn)") }), async (a, ctx) => {
+      const live = ctx?.liveFrame?.();   // Canlı Mod kamerası zaten açık: ikinci kez açma, o anki görüntüye bak
+      const url = live ? "data:image/jpeg;base64," + live.data : await captureCamera({ facing: a.facing || "environment", countdown: a.countdown ?? 3 });
       lastPhoto = { url, at: Date.now() };
       return { text: "Kamera fotoğrafı ekte. Gördüğünü kısaca anlat.", images: [{ data: url.split(",")[1], mime: "image/jpeg" }] };
-    });
+    }, { own: true });
   add("ad_create", "SİNEMATİK REKLAM FİLMİ: ürünün fotoğrafını çeker (ya da son çekileni kullanır), senaryo yazar, seslendirir, efektli filmi oluşturup video olarak verir (~1 dk). Önce kullanıcıdan ürünü kameraya göstermesini iste. aspect: 16:9 yatay, 9:16 Reels/TikTok, 1:1 gönderi.",
     S({ product: P("string", "Ürün adı (biliniyorsa)"), style: P("string", "Stil, ör. sinematik premium / enerjik spor / lüks"), seconds: P("integer", "Süre 10-45 sn"), aspect: P("string", "Biçim", { enum: ["16:9", "9:16", "1:1"] }), new_photo: P("boolean", "Yeni fotoğraf çek") }),
     async (a, ctx) => {

@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -118,3 +119,25 @@ async def test_camera_tool_returns_image():
                           agent=SimpleNamespace(media=hub), confirm=None, step_mode=False)
     res = await registry.call("camera_snapshot", {"countdown": 2}, ctx)
     assert res.ok and res.images[0].data.startswith(b"\xff\xd8") and hub.last_photo
+
+
+async def test_camera_tool_uses_the_open_live_camera():
+    """Canlı Mod'un kamerası açıkken geri sayımla ikinci kez çekim yapılmaz; kare eskiyse yapılır."""
+    asked = []
+
+    async def snapshot(prefer, facing, countdown):
+        asked.append(prefer)
+        return b"yeni", "image/jpeg"
+    hub = SimpleNamespace(live_frame=(b"o anki", time.time()), last_photo=None, snapshot=snapshot)
+    ctx = SimpleNamespace(cfg=Config(), agent=SimpleNamespace(media=hub), source="live", session="live",
+                          confirm=None, step_mode=False)
+
+    async def look(c):
+        return await registry.call("camera_snapshot", {}, c)
+    r = await look(ctx)
+    assert r.images[0].data == b"o anki" and asked == [] and hub.last_photo[0] == b"o anki"
+    hub.live_frame = (b"eski", time.time() - 30)
+    r = await look(ctx)
+    assert r.images[0].data == b"yeni" and asked == ["host"]
+    hub.live_frame, ctx.source = (b"PC kamerasi", time.time()), "ios"      # telefondan sorulursa telefonun kamerası
+    assert (await look(ctx)).images[0].data == b"yeni" and asked[-1] == "remote"

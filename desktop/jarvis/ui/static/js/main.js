@@ -10,6 +10,7 @@ import { PCBackend } from "./backend-pc.js";
 import { LocalBackend } from "./backend-local.js";
 import { DeviceVoice } from "./voice.js";
 import { WebLive } from "./live-web.js";
+import { GptLive } from "./live-gpt.js";
 import { initUI, deviceName, localProjects } from "./ui.js";
 import { parsePairLink, installGuide, isIOS, isStandalone } from "./phone.js";
 import { GeminiProvider } from "./llm.js";
@@ -151,7 +152,7 @@ async function start() {
     stop() {
       st.follow = false;
       voice.cancelSpeech();
-      st.live?.hush?.();
+      if (st.live?.interrupt) st.live.interrupt(); else st.live?.hush?.();
       st.active?.stop();
       if (st.active !== st.pc) st.pc?.stop();
     },
@@ -176,7 +177,7 @@ async function start() {
     liveCamOn: () => (st.mode === "host" ? !!st.hostCam?.cam.on : !!st.live?.camOn),
     // Canlı Mod (cihazda) ses çıkışının frekans verisi: Jarvis OS'ta kürenin çevresindeki ses tayfı
     liveSpectrum: () => {
-      const m = st.live?.active && st.live.outMeter;
+      const m = (st.live?.active ? st.live : st.gpt)?.outMeter;
       if (!m) return null;
       if (!st.specBuf || st.specBuf.length !== m.frequencyBinCount) st.specBuf = new Uint8Array(m.frequencyBinCount);
       m.getByteFrequencyData(st.specBuf);
@@ -193,16 +194,23 @@ async function start() {
       let pctx;
       try { pctx = await pcContext(pc); } finally { st.liveStarting = false; }
       if (st.live?.active) return;   // beklerken başka yerden açıldı
-      st.live = new WebLive({
-        apiKey: gem?.apiKey || "", model: settings.live.model, voice: settings.live.voice, camera: settings.live.camera, cameraFacing: settings.live.cameraFacing || "user", camComment: settings.live.camComment !== false, speechGate: settings.live.speechGate !== false, micSensitivity: settings.live.micSensitivity || "normal",
-        tools: st.local.allTools || st.local.tools, pc,
-        systemPrompt: livePrompt(!!pc, pctx), extraPrompt: settings.userName ? `Kullanıcının adı: ${settings.userName}` : "",
+      const common = {
+        camera: settings.live.camera, cameraFacing: settings.live.cameraFacing || "user", camComment: settings.live.camComment !== false, speechGate: settings.live.speechGate !== false, micSensitivity: settings.live.micSensitivity || "normal",
+        tools: st.local.allTools || st.local.tools, pc, extraPrompt: settings.userName ? `Kullanıcının adı: ${settings.userName}` : "",
         speech: liveVoice, timbre: () => settings.voice.timbre || "jarvis",
-        toolCtx: { router: st.local.router, emit: (e) => route(e, "live"), settings, pc, state: {} },
+        toolCtx: { router: st.local.router, emit: (e) => route(e, "live"), settings, pc, state: {}, liveFrame: () => (st.live?.camOn ? st.live.camera_.grab(1024, 0.8) : null) },
         confirm: (title, detail) => st.local.requestConfirm(title, detail),
         emit: (e) => route(e, "live"),
-      });
+      };
       if (pc && !ui.state.screenOn) ui.toggleScreen(true);
+      // ChatGPT hesabıyla: seçiliyse, ya da Gemini anahtarı yokken PC'deki hesap girişliyse
+      if (settings.live.provider === "chatgpt" || (!gem && pc)) {
+        const why = await startGpt(pc, common, mergeHistory(memory.history(), pctx.history || []));
+        if (why === null) return;
+        if (!gem) { ui.handle({ type: "error", message: settings.live.provider === "chatgpt" ? `ChatGPT Live açılamadı: ${why}` : "Canlı Mod için Ayarlar'a Gemini API anahtarı girin ya da ChatGPT hesabıyla giriş yapın (Ayarlar → Canlı Mod)." }); return; }
+        ui.handle({ type: "llm_notice", text: `ChatGPT Live açılamadı: ${why} Gemini Live ile sürüyorum.` });
+      }
+      st.live = new WebLive({ ...common, apiKey: gem?.apiKey || "", model: settings.live.model, voice: settings.live.voice, systemPrompt: livePrompt(!!pc, pctx) });
       await st.live.start();
     },
     mic() {
@@ -321,7 +329,7 @@ async function start() {
     onDelta(t) { if (st.voiceTurn && speakOn() && st.mode !== "host") voice.feed(t); },
     onFinal(ev) {
       if (ev.session === "screen") return;   // ekran komutunun yanıtı: süren görevin seslendirmesine karışmaz
-      if (st.voiceTurn && speakOn() && st.mode !== "host" && ev.provider !== "gemini-live") { st.follow = followOn(); voice.flush(ev.text); }
+      if (st.voiceTurn && speakOn() && st.mode !== "host" && !/-live$/.test(ev.provider || "")) { st.follow = followOn(); voice.flush(ev.text); }
       st.voiceTurn = false;
     },
     // ------------------------------------------------------ Jarvis'in sesi (ayarlar, sesli komut)
@@ -341,7 +349,7 @@ async function start() {
     async handsFree(on) {
       if (st.mode === "host") {
         const cur = on && await st.pc.api("/api/settings");
-        if (cur && !cur.llm.providers.some((p) => p.type === "gemini" && p.enabled && p.api_key_set)) throw new Error("Bunun için Ayarlar'da bir Gemini anahtarı gerekiyor, efendim.");
+        if (cur && cur.live?.provider !== "chatgpt" && !cur.llm.providers.some((p) => p.type === "gemini" && p.enabled && p.api_key_set)) throw new Error("Bunun için Ayarlar'da bir Gemini anahtarı ya da ChatGPT hesabı gerekiyor, efendim.");
         await st.pc.api("/api/settings", { method: "PUT", body: { live: { wake_opens: !!on } } });
         if (!on) return "“Hey Jarvis” yeniden tek komut dinliyor";
         const wake = (await st.pc.api("/api/state")).voice?.wake;
@@ -353,6 +361,33 @@ async function start() {
     },
   };
   const ui = initUI(app);
+  /** Telefonda ChatGPT Live. Açıldıysa ya da kullanıcı vazgeçtiyse null, olmadıysa sebebi. */
+  async function startGpt(pc, common, history) {
+    if (!pc) return "ChatGPT hesabı PC'deki Jarvis üzerinden çalışır; PC açık ve bağlı olmalı.";
+    const live = (st.live = new GptLive({ ...common, where: "device", history: history.slice(-24).map((m) => ({ role: m.role, text: String(m.text || "").slice(0, 600) })) }));
+    try { await live.start(); return null; }
+    catch (e) { return String(e.message || e).replace(/([^.!?])$/, "$1."); }
+  }
+  /** PC penceresi: Canlı Mod ChatGPT ile açılıyor; sesi (mikrofon, hoparlör) bu pencere taşır. */
+  async function hostGpt({ sid, mic }) {
+    if (!sid || st.gpt?.sid === sid) return;
+    // birden çok pencere açıksa öndeki konuşsun; diğerleri PC'den "taken" yanıtı alır
+    if (document.hidden || !document.hasFocus()) await new Promise((r) => setTimeout(r, document.hidden ? 400 : 150));
+    if (st.gptClosed === sid) return;
+    st.gpt?.finish();
+    const g = (st.gpt = new GptLive({
+      where: "host", sid, micName: mic || "", pc: st.pc, micSensitivity: settings.live.micSensitivity || "normal", emit: (e) => ui.handle(e),
+      speech: (i) => (i.voice ? new PcVoice(st.pc, i.voice) : null), timbre: (i) => i.timbre,
+    }));
+    await g.start().catch((e) => console.info("ChatGPT Live penceresi:", e.message));
+  }
+  function gptEvent(ev) {
+    if (ev.ev === "account") { ui.handle({ type: "gpt_account", ok: ev.ok, error: ev.error }); return; }
+    if (st.mode === "host" && ev.ev === "open") { hostGpt(ev); return; }
+    if (ev.ev === "closed") st.gptClosed = ev.sid;
+    const live = st.mode === "host" ? st.gpt : st.live;
+    if (live?.sid === ev.sid) live.on?.(ev);
+  }
 
   // ------------------------------------------------------------ yönlendirme
   // Etkin arka ucun bütün olayları arayüze gider; diğerlerinden yalnızca ilgili olanlar.
@@ -380,6 +415,7 @@ async function start() {
     ev.done?.(r.text, r.ok);
   }
   function route(ev, from) {
+    if (ev.type === "gpt_live") { if (from === "pc") gptEvent(ev); return; }
     if (ev.type === "voice_control") { voiceEvent(ev, from); return; }
     if (ev.type === "voice_changed" && from === "pc") { st.pcVoice = ev.voice; if (st.mode === "device") { voice.changed(); st.live?.refreshVoice(); } return; }
     try { journal(ev, from); } catch { /* kota vb. */ }
@@ -393,7 +429,7 @@ async function start() {
     if (ev.type === "confirm_request" && st.mode === "device" && !ev.local_only && speakOn() && (st.live?.active || st.voiceTurn)) {
       // sesle çalışan kullanıcı ekrana bakmadan yanıtlasın (PC'de soruyu PC'nin kendisi okur)
       const q = confirmQuestion(ev.title, ev.detail);
-      if (st.live?.active) app.navSpeak(q); else { st.follow = followOn(); voice.say(q); }
+      if (st.live?.active) { if (st.live.ask) st.live.ask(q); else app.navSpeak(q); } else { st.follow = followOn(); voice.say(q); }
     }
     if (ev.type === "confirm_request") st.confirmOwner.set(ev.id, from === "pc" ? st.pc : from === "live" ? (ev.fromPC ? st.pc : st.local) : st.local);
     if (from === "live") {
@@ -414,10 +450,11 @@ async function start() {
         if (ev.type === "user_message" && !ev.queued) { pcCache.append("user", ev.text); st.pcHist = pcCache.history(); }
         else if (ev.type === "assistant_message" && ev.final) { pcCache.append("assistant", ev.text); st.pcHist = pcCache.history(); }
       }
-      if (ev.type === "hello" && st.mode === "host") { st.pcLive = !!ev.live?.active; st.pcMuted = !!ev.voice?.muted; ui.setSpeakBtn(); }
+      if (ev.type === "hello" && st.mode === "host") { st.pcLive = !!ev.live?.active; st.pcMuted = !!ev.voice?.muted; ui.setSpeakBtn(); if (ev.live?.waiting) hostGpt({ sid: ev.live.waiting, mic: ev.live.mic }); }
       if (ev.type === "online" || ev.type === "offline" || ev.type === "unauthorized") return onPcConn(ev);
       if (ev.type === "live_state" && st.mode === "host") { st.pcLive = ev.active; onLiveState(ev); if (!ev.active && st.hostCam) hostCam(false); }
       if (ev.type === "live_transcript" && ev.role === "user" && st.hostCam) st.hostCam.lastUser = performance.now();
+      if (st.mode === "host" && st.gpt?.active && /^(live_transcript|assistant_message)$/.test(ev.type) && (ev.type === "live_transcript" || ev.provider === "chatgpt-live")) st.gpt.heard(ev.type, ev);
       if (ev.type === "voice_state" && st.mode === "host") { st.pcMuted = !!ev.muted; ui.setSpeakBtn(); }
       if (ev.type === "profile_changed" && st.mode === "device") { applyProfile(settings, ev.profile); saveSettings(settings); st.local?.reload(settings); }
       if (st.active === st.pc || FROM_PC_WHEN_LOCAL.has(ev.type) || (ev.type === "assistant_message" && ev.session === "webagent")) {
@@ -431,7 +468,7 @@ async function start() {
   // PC arayüzü (host): web kamerası kareleri WS ile PC'nin Canlı Mod'una gider; sahne değişince yorum işareti
   function emitHostCam() {
     const c = st.hostCam?.cam;
-    ui.handle({ type: "live_camera", on: !!c?.on, facing: c?.facing || "user", stream: c?.stream || null, comment: settings.live.camComment !== false });
+    ui.handle({ type: "live_camera", on: !!c?.on, facing: c?.facing || "user", stream: c?.stream || null, comment: settings.live.camComment !== false && !st.gpt?.active, ask: !!st.gpt?.active });
   }
   async function hostCam(on) {
     if (!on) {

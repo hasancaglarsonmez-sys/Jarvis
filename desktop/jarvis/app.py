@@ -23,6 +23,7 @@ from .config import Config, data_dir, load_config
 from .game.env import default_env
 from .game.pilot import GamePilot, router_llm
 from .llm.router import build_router
+from .live.chatgpt_live import ChatGptLive
 from .live.session import LiveSession
 from .llm.types import ImagePart
 from .server.pairing import Advertiser, Pairing
@@ -71,6 +72,7 @@ class JarvisCore:
         self.agent.media = self.media
         self.agent.intents = FastIntents(self.registry)
         self.pairing = Pairing()
+        self.gpt_live = ChatGptLive(self)   # hesapla ChatGPT Live (PC penceresi ya da telefon)
         self.live = LiveSession(self)
         self.agent.on_live = self._live_switch
         self.agent.refresh_voice = self.refresh_voice
@@ -120,7 +122,7 @@ class JarvisCore:
 
     def hands_free_ready(self) -> bool:
         """"Hey Jarvis" ile kesintisiz konuşma (Canlı Mod) açık ve kullanılabilir mi?"""
-        return bool(self.cfg.live.wake_opens and self.loop and not self.live.active and self.live.api_key())
+        return bool(self.cfg.live.wake_opens and self.loop and not self.live.active and self.live.ready())
 
     def hands_free(self, text: str):
         """Uyandırma kelimesinden sonraki ilk söz: ekran komutuysa hemen yapılır, değilse Canlı Mod bu
@@ -321,14 +323,40 @@ def start_hotkeys(core: JarvisCore):
                     core.loop.call_soon_threadsafe(core.agent.cancel)
                     if core.voice:
                         core.voice.tts.stop()
-                    if core.live.speaker:
-                        core.live.speaker.clear()
+                    core.loop.call_soon_threadsafe(core.live.hush)
                 elif msg.wParam == 3:
                     core.bus.emit_threadsafe("show_window")
                 elif msg.wParam == 4:
                     core.live_toggle_threadsafe()
 
     threading.Thread(target=run, daemon=True, name="hotkeys").start()
+
+
+def allow_own_media(window, url: str) -> bool:
+    """Windows penceresi (WebView2): Jarvis'in KENDİ sayfası mikrofon ya da kamera isteyince ayrıca sorulmaz.
+
+    Canlı Mod'u sesle açınca ekranda "izin ver" kutusu beklememek için. Başka adresler ve öteki izin türleri
+    (konum, bildirim, pano…) olduğu gibi sorulur. Kurulamazsa WebView2'nin kendi izin kutusu çıkar."""
+    if sys.platform != "win32" or getattr(window, "_jarvis_media", None):
+        return False
+    try:
+        from Microsoft.Web.WebView2.Core import (  # type: ignore
+            CoreWebView2PermissionKind as Kind, CoreWebView2PermissionState as State)
+        from System import Action  # type: ignore
+        base, form = url.rstrip("/") + "/", window.native
+
+        def on_request(_sender, args):
+            if str(args.Uri).startswith(base) and args.PermissionKind in (Kind.Microphone, Kind.Camera):
+                args.State = State.Allow
+
+        def attach():
+            form.webview.CoreWebView2.PermissionRequested += on_request
+        form.Invoke(Action(attach))
+        window._jarvis_media = on_request      # .NET tarafı zayıf tutabilir: işlevi canlı tut
+        return True
+    except Exception as e:
+        log.info("Pencerenin mikrofon izni ayarlanamadı (%s); ilk kullanımda pencere sorar", e)
+        return False
 
 
 def start_tray(core: JarvisCore, url: str, on_quit, on_show):
@@ -566,6 +594,7 @@ def main(argv: list[str] | None = None):
             except TypeError:
                 w = webview.create_window("J.A.R.V.I.S.", url + ("#atolye" if full else ""), **opts)
             window_ref["w"] = w
+            w.events.loaded += lambda: allow_own_media(w, url)
             # Pencere kapatılınca tepsiye küçül (tepsi varsa)
             if tray is not None:
                 def on_closing():

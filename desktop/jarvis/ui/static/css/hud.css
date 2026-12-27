@@ -549,3 +549,8 @@ body.perf-noblur *, body.perf-noblur *::before, body.perf-noblur *::after { -web
 body.perf-noblur .ws-win, body.perf-noblur .panel { background-color: rgba(3, 16, 30, .9); }
 body.perf-still #bg::after, body.perf-still #ws-scan, body.perf-still .spin, body.perf-still .sweep { animation: none !important; }
 body.perf-still #ws-scan { display: none; }
+
+/* ChatGPT Live: hesap kutusu */
+.gpt-card #gpt-info { margin: 4px 0 8px; }
+.gpt-code { line-height: 1.7; }
+.gpt-code b { font-size: 1.15em; letter-spacing: .12em; user-select: all; }

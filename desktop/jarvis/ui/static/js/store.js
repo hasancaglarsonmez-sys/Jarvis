@@ -20,7 +20,8 @@ const DEFAULTS = {
     cartesia: { apiKey: "", voiceId: "", voiceName: "", model: "sonic-3.6", speed: 1, volume: 1, emotion: "" },
     fish: { apiKey: "", voiceId: "", voiceName: "", model: "s3-pro", speed: 1, latency: "balanced" },
   },
-  live: { model: "gemini-live-1", voice: "Charon", voiceEngine: "auto", camera: false, cameraFacing: "user", camComment: true, speechGate: true, micSensitivity: "normal", autoStart: false },
+  live: { provider: "gemini",         // gemini | chatgpt (hesapla; PC'deki Jarvis üzerinden)
+    model: "gemini-live-1", voice: "Charon", voiceEngine: "auto", camera: false, cameraFacing: "user", camComment: true, speechGate: true, micSensitivity: "normal", autoStart: false },
   userName: "",
   address: "efendim",                 // Jarvis'in hitabı
   wit: "orta",                        // mizah dozu: az | orta | çok

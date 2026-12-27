@@ -483,6 +483,52 @@ def create_app(core: "JarvisCore") -> FastAPI:
             return core.live.status()
         return await core.live.toggle()
 
+    # ------------------------------------------------ ChatGPT Live (hesapla)
+    @app.get("/api/live/gpt", dependencies=[Depends(auth)])
+    async def gpt_account():
+        """Kurulu mu, girişli mi, plan, ChatGPT sesi ve kalan kullanım (Ayarlar ekranı)."""
+        return await core.gpt_live.account()
+
+    @app.post("/api/live/gpt", dependencies=[Depends(auth)])
+    async def gpt_action(request: Request, body: dict[str, Any]):
+        from ..live.chatgpt_live import GptLiveError
+        from ..llm.cli_providers import open_install_window
+        action, local = body.get("action", "status"), is_trusted_local(request)
+        gpt = core.gpt_live
+        try:
+            if action == "login":   # PC'de tarayıcı sayfası açılır; telefonda sayfa adresi + kısa kod gösterilir
+                r = await gpt.login(device=not local or bool(body.get("device")))
+                if local and r["url"] and not r["code"]:
+                    import webbrowser
+                    r["opened"] = await asyncio.to_thread(webbrowser.open, r["url"])
+                return r
+            if action == "voice":
+                return await gpt.set_voice(str(body.get("voice", ""))[:80])
+            if action == "install":
+                if not local:
+                    return {"error": "Kurulum bilgisayardan başlatılır.", "code": "local"}
+                return open_install_window(gpt.provider())
+        except GptLiveError as e:
+            return {"error": str(e), "code": e.code}
+        return await gpt.account()
+
+    @app.post("/api/live/gpt/start", dependencies=[Depends(auth)])
+    async def gpt_start(request: Request, body: dict[str, Any]):
+        """Ses bağlantısı teklifi (WebRTC SDP) → OpenAI'nin yanıtı. where=host yalnız PC'nin kendi penceresi."""
+        from ..live.chatgpt_live import GptLiveError
+        host = body.get("where") == "host" and is_trusted_local(request)
+        sid, sdp = str(body.get("sid") or "")[:60], str(body.get("sdp") or "")
+        if not sid or "m=audio" not in sdp:
+            raise HTTPException(400, "Ses bağlantısı bilgisi eksik")
+        try:
+            return await core.gpt_live.offer(
+                sid, sdp, "host" if host else "device", tools=[t for t in body.get("tools") or [] if isinstance(t, dict)][:120],
+                history=body.get("history") if isinstance(body.get("history"), list) else None,
+                note=str(body.get("note") or ""), first=str(body.get("first") or "")[:2000],
+                again=int(bool(body.get("again"))))
+        except GptLiveError as e:
+            return {"error": str(e), "code": e.code}
+
     @app.post("/api/step_mode", dependencies=[Depends(auth)])
     async def step_mode(body: dict[str, Any]):
         core.cfg.agent.step_confirm = bool(body.get("enabled"))
@@ -755,8 +801,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
                     core.agent.cancel()
                     if core.voice:
                         core.voice.tts.stop()
-                    if core.live.speaker:
-                        core.live.speaker.clear()
+                    core.live.hush()
                 elif kind == "confirm":
                     core.bus.resolve_confirm(msg.get("id"), bool(msg.get("approved")), local=ws_local)
                 elif kind == "screen_subscribe":
@@ -798,6 +843,8 @@ def create_app(core: "JarvisCore") -> FastAPI:
                     action = kind.removeprefix("live_")
                     await (core.live.start() if action == "start" else core.live.stop()
                            if action == "stop" else core.live.toggle())
+                elif kind == "gpt_live":     # ChatGPT Live: sesi taşıyan pencere/telefon
+                    await core.gpt_live.client(msg)
                 elif kind == "live_text":
                     await core.live.send_text(str(msg.get("text", "")), str(msg.get("note", ""))[:400])
                 elif kind == "live_frame":

@@ -118,7 +118,10 @@ class VoiceConfig(BaseModel):
 
 
 class LiveConfig(BaseModel):
-    """Canlı Mod (Gemini Live API): gerçek zamanlı ses + canlı ekran + araç çağırma."""
+    """Canlı Mod: gerçek zamanlı ses + canlı ekran + araç çağırma."""
+    # gemini: Gemini Live API (ücretsiz anahtar) · chatgpt: kullanıcının ChatGPT hesabı (Codex girişi, anahtar yok)
+    provider: Literal["gemini", "chatgpt"] = "gemini"
+    chatgpt_model: str = ""         # işleri yapan model (boş: hesabın varsayılanı)
     model: str = "gemini-live-1"
     fallback_models: list[str] = Field(default_factory=lambda: [
         "gemini-2.5-flash-native-audio-preview-12-2025", "gemini-live-2.5-flash-preview"])
