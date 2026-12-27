@@ -1072,6 +1072,14 @@ export class Workshop {
     return this.apps.find((a) => a.id === id) || this.apps.find((a) => a.title.toLocaleLowerCase("tr") === s) || this.apps.find((a) => a.title.toLocaleLowerCase("tr").includes(s)) || null;
   }
 
+  /** Jarvis OS kapalıyken (telefon) üstte duran uygulama: adıyla ya da q boşsa en üstteki → { title, close } */
+  overlay(q = "") {
+    const $ = (s) => document.querySelector(s), hide = (s) => () => $(s).classList.add("hidden");
+    const open = [...Object.entries(APPS).map(([id, a]) => ({ el: document.getElementById(id), id, title: a.title, close: () => $(a.close)?.click() })), { el: $("#projects"), id: "files", title: "PROJELER", close: hide("#projects") }, { el: $("#pair"), id: "pair", title: "EŞLEŞTİRME", close: hide("#pair") }, { el: $("#settings"), id: "settings", title: "AYARLAR", close: () => $("#settings-close")?.click() }]
+      .filter((x) => x.el && !x.el.classList.contains("hidden") && x.el.getClientRects().length); if (!q) return open.at(-1) || null;
+    const app = this.findApp(q), s = String(q).toLocaleLowerCase("tr"); return open.find((x) => x.title === app?.title || x.id === app?.id || x.title.toLocaleLowerCase("tr").includes(s)) || null;
+  }
+
   /** os_control aracının istekleri (Jarvis kendi masaüstünü yönetir). Sonuç metni döner. */
   control(ev = {}) {
     const extra = this.extra?.(ev); if (extra !== undefined) return extra;   // proje sahnesi ve panel komutları (os-control.js)
@@ -1229,7 +1237,7 @@ export class Workshop {
       case "proc": return P.length ? (P.filter((q) => q.t1).length / P.length) * 100 : 100;
       case "code": return code?.progress?.() ?? null;
       case "parca": { const h = B?.hot, l = B?.items?.() || [], i = h ? l.findIndex((q) => (h.file ? h.file === q.hot.file : h.part != null ? h.part === q.hot.part : h.group === q.hot.group)) : -1; return l.length ? ((i + 1) / l.length) * 100 : 0; }
-      case "gorunus": return ((B?.face ?? 0) + 1) * (100 / 3);
+      case "gorunus": return ((B?.viewIx ?? 0) + 1) * (100 / 3);
       case "yakin": return (((B?.zi ?? 0) + 1) / Math.max(1, B?.sc ? B?.cl?.length || 1 : B?.prj?.code?.length || 1)) * 100;
       case "dunya": { const d = new Date(); return ((d.getHours() * 60 + d.getMinutes()) / 1440) * 100; }
       case "nodes": return Math.min(100, this.nodes.used() * 8);

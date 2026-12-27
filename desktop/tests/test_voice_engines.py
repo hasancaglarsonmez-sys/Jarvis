@@ -518,7 +518,8 @@ async def test_voice_api_streams_pc_voice_to_the_phone(tmp_path, monkeypatch):
             h = {"Authorization": "Bearer " + tok}
             conf = (await cl.get("/api/voice/config", headers=h)).json()
             assert conf["engine"] == "cartesia" and KEY not in str(conf)
-            assert [e["id"] for e in conf["engines"] if e["ready"]] == ["edge", "cartesia"]
+            windows = ["sapi"] if sys.platform == "win32" else []      # Windows'un kendi sesi yalnız orada hazırdır
+            assert [e["id"] for e in conf["engines"] if e["ready"]] == ["edge", *windows, "cartesia"]
             rows = (await cl.get("/api/voice/voices?engine=cartesia&own=true", headers=h)).json()["voices"]
             assert [r["id"] for r in rows] == ["own-klon-1", "own-klon-2"]
             r = await cl.post("/api/voice/synth", json={"text": "**Hazırım** efendim."}, headers=h)

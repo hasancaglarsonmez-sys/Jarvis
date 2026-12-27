@@ -631,7 +631,7 @@ export class PanelHost {
   exitFull() { const f = this.fullOff; this.fullOff = null; this.fullOf = ""; f?.(); return !!f; }
 
   toWindow(e) {
-    const p = e.p, auto = !!p.auto, size = panelSize(p).map((v) => (auto ? v * 0.86 : v));
+    const p = e.p, auto = !!p.auto, size = panelSize(p).map((v, i) => (auto ? Math.min(v * 0.86, i ? 38 : 31) : v));   // kendiliğinden açılanlar küçük kalır: sahne görünsün
     const body = this.ws.panelWindow({
       id: "pn-" + p.id, title: upper(p.title), code: p.code, kind: KINDS[p.kind], size, position: p.position, soft: auto, quiet: false, from: e.from, bad: p.bad,
       subtitle: p.subtitle, note: p.note, onClose: () => { e.winCtrl?.destroy(); e.winCtrl = null; e.win = false; if (p.auto) this.panels.delete(p.id); else e.closed = true; this.onClosed?.(p.id); this.save(); },

@@ -270,7 +270,7 @@ export async function loadProject(p, read) {
 /** Projenin 3D gövdesi: aynı projenin ikinci yüzü (devre ↔ gövde). Gövde yoksa null. */
 export function bodyOf(prj) {
   if (!prj?.body) return null; const w = wireModel(prj.body, { maxPoints: 60000 }), n = prj.body.parts.length;
-  return { ...prj, id: prj.id + "#govde", face: "body", kind: "model", kindName: prj.own === false ? "MONTAJ" : "GÖVDE", circuit: null, spec: prj.body, dims: w.size, code: prj.code,
+  return { ...prj, id: prj.id + "#govde", face: "body", kind: "model", kindName: prj.own === false ? "MONTAJ" : "GÖVDE", circuit: null, net: prj.circuit, spec: prj.body, dims: w.size, code: prj.code,
     facts: [["PARÇA", String(n)], ["ÖLÇÜ", w.size.map((v) => Math.round(v)).join(" × ") + " mm"], ...prj.facts.filter(([k]) => k === "KART" || k === "KOD")] };
 }
 /** Motorun taslağı (dosyalar yazılmadan önce) → sahne nesnesi. */

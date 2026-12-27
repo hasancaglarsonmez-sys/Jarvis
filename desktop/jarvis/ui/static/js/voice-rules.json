@@ -37,7 +37,7 @@
   },
   "windows": [
     ["sohbet(?:i|e)?(?: penceresi(?:ni)?)?", "sohbet"], ["harita(?:yı|ya)?", "harita"], ["navigasyon(?:u|a)?", "navigasyon"], ["kimya(?:yı| penceresi(?:ni)?| laboratuvarı(?:nı)?)?", "kimya"],
-    ["fizik(?: penceresi(?:ni)?| simülasyonu(?:nu)?| laboratuvarı(?:nı)?)", "fizik"], ["simülatör(?:ü|e)?", "simülatör"], ["web ajanı(?:nı)?", "web ajanı"],
+    ["fizik(?: penceresi(?:ni)?| simülasyonu(?:nu)?| laboratuvarı(?:nı)?)", "fizik"], ["simülatör(?:ü|e)?(?: penceresi(?:ni)?)?", "simülatör"], ["(?:3 ?d|üç boyutlu)(?: (?:tasarım|model|görüntüleyici))?(?:ı|i|yi)?(?: penceresi(?:ni)?)?", "3d"], ["ayarlar(?:ı)?(?: penceresi(?:ni)?)?", "ayarlar"], ["web ajanı(?:nı)?", "web ajanı"],
     ["kod penceresi(?:ni)?", "kod"], ["terminal penceresi(?:ni)?", "terminal"], ["sistem penceresi(?:ni)?", "sistem"], ["ekran penceresi(?:ni)?", "ekran"], ["aktivite penceresi(?:ni)?", "aktivite"],
     ["işlemler(?:i| penceresi(?:ni)?)", "işlemler"], ["bağlantı penceresi(?:ni)?", "bağlantı"], ["ses penceresi(?:ni)?", "ses"], ["hızlı komutlar(?:ı)?", "hızlı komut"],
     ["proje (?:sahnesi|penceresi)(?:ni)?|sahneyi", "proje"], ["parça listesi(?:ni)?|parçalar penceresi(?:ni)?|malzeme(?:ler|leri| listesi(?:ni)?)", "parçalar"], ["görünüşler(?:i| penceresi(?:ni)?)", "görünüşler"], ["yakın plan(?:ı| penceresi(?:ni)?)?|detay penceresi(?:ni)?", "yakın plan"], ["(?:dünya|yerküre)(?:yı| penceresi(?:ni)?| haritası(?:nı)?)", "dünya"], ["telemetri(?:yi| penceresi(?:ni)?)?", "telemetri"], ["(?:dizin|klasör) penceresi(?:ni)?", "dizin"], ["yetenekler(?:i| penceresi(?:ni)?)", "yetenekler"], ["jarvis ayarları(?:nı)?", "ayarlar"]
