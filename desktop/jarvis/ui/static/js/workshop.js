@@ -1,9 +1,10 @@
 import { animate, canvasFitter } from "./perf.js";
 import { placeRect, MAX_PANELS } from "./panel-spec.js";
-import { SNAP, MAX_RECT, DESKS, DESK_NAMES, snapZone, tileRects, unsnapRect, wrapDesk, collageRects, deskLayout, coverInsets } from "./os-layout.js";
+import { SNAP, MAX_RECT, DESKS, DESK_NAMES, snapZone, tileRects, unsnapRect, wrapDesk, collageRects, deskLayout, coverInsets, sceneRects, stageRects } from "./os-layout.js";
+import { SCENE_TR, sceneOf, setSceneMode } from "./os-scenes.js";
 import { play, wireButtons } from "./sfx.js";
 import { ambient, codeSource } from "./os-ambient.js";
-import { voiceScene, linkNet, flowBoard, vitals, cableLayer, ground, neural, skillStats, steps } from "./os-stage.js";
+import { voiceScene, linkNet, flowBoard, vitals, cableLayer, ground, neural, skillStats, steps, dayBoard } from "./os-stage.js";
 import { globeScene } from "./os-globe.js";
 import { codeWindow, dirWindow, logHtml, execCli, diagnose, cmdLine, codeFromArgs, fencedCode } from "./os-code.js";
 import { toolLabel } from "./os-director.js";
@@ -34,8 +35,9 @@ const WINS = {
   comms:    { title: "İLETİŞİM", code: "C-01" },
   sys:      { title: "SİSTEM", code: "S-01" },
   core:     { title: "ÇEKİRDEKLER", code: "S-03" },
-  modes:    { title: "MODLAR", code: "S-04" },
-  quick:    { title: "HIZLI KOMUT", code: "Q-01" },
+  modes:    { title: "MODLAR", code: "S-04", hidden: true },
+  quick:    { title: "HIZLI KOMUT", code: "Q-01", hidden: true },
+  gun:      { title: "GÜNÜNÜZ", code: "U-01" },
   code:     { title: "KOD", code: "K-01" },
   globe:    { title: "SES", code: "C-00" },
   term:     { title: "TERMİNAL", code: "T-01" },
@@ -64,7 +66,7 @@ const APPS = {
   sim: { title: "SİMÜLATÖR", close: "#sim-close" },
 };
 // Panel yerleşiminde pencerelerin önemi (örtülmesi ne kadar kötü)
-const WEIGHT = { proje: 2.5, atolye: 2.5, comms: 9, globe: 3, code: 0.6, term: 0.6, net: 0.7, proc: 0.7, sys: 0.8, core: 0.5, modes: 0.4, quick: 0.3, galeri: 0.5, parca: 0.7, gorunus: 0.8, yakin: 0.8, dunya: 0.6, dizin: 0.5, graphs: 0.6, nodes: 0.4, screen: 1.5, activity: 0.5, game: 0.6 };
+const WEIGHT = { proje: 2.5, atolye: 2.5, comms: 9, globe: 3, code: 0.6, term: 0.6, net: 0.7, proc: 0.7, sys: 0.8, gun: 1.2, core: 0.5, modes: 0.4, quick: 0.3, galeri: 0.5, parca: 0.7, gorunus: 0.8, yakin: 0.8, dunya: 0.6, dizin: 0.5, graphs: 0.6, nodes: 0.4, screen: 1.5, activity: 0.5, game: 0.6 };
 // Araç hangi pencerede "çalışır": kablo oraya gider
 const TOOL_WIN = [[/^(arduino_|make_project|create_project|design_3d|make_3d|open_3d|simulate_)/, "proje"], [/^(run_|git$|pi_|micropython|serial_|install_)/, "term"], [/^(write_file|save_file|edit_file|read_file)/, "code"]];
 const ARG_KEYS = ["query", "command", "path", "name", "project", "url", "destination", "message", "request", "task", "code", "text", "target", "city", "action"];
@@ -183,7 +185,7 @@ export class Workshop {
     });
     // dikte bandı: söylenen söz ve Jarvis'in yanıtı film altyazısı gibi sahnenin üstünde
     const band = (this.bandEl = $("#flank-r")); if (band) { this.moved.push([band, band.parentNode, band.nextSibling]); desk.querySelector("#ws-wins").appendChild(band); }
-    draw("net", linkNet, 2); draw("proc", flowBoard, 2); draw("graphs", vitals, 3); draw("nodes", neural, 2); draw("dunya", globeScene, 2);
+    draw("net", linkNet, 2); draw("proc", flowBoard, 2); draw("graphs", vitals, 3); draw("nodes", neural, 2); draw("dunya", globeScene, 2); draw("gun", dayBoard, 12);
     this.source = codeSource(() => this.bench);
     this.make("code", (body) => { this.code = codeWindow(body, this.source); this.anim("code", (t) => this.code?.tick(t)); });
     this.make("dizin", (body) => { this.anim("dizin", dirWindow(body, this)); });
@@ -211,7 +213,7 @@ export class Workshop {
       };
       this.renderTerm();
     });
-    this.anims.unshift({ fn: ambient(desk.querySelector("#ws-amb"), this, { source: this.source, skip: () => { const w = ["proje", "atolye", "galeri"].map((id) => this.wins.get(id)).find((q) => q && !q.hidden && this.onDesk(q)); return w ? [w.rect[0] / 100, (w.rect[0] + w.rect[2]) / 100] : null; } }), every: 1, n: 0, dt: 0 });
+    this.anims.unshift({ fn: ambient(desk.querySelector("#ws-amb"), this, { source: this.source, skip: () => { const w = ["proje", "atolye", "galeri"].map((id) => this.wins.get(id)).find((q) => q && !q.hidden && this.onDesk(q)); const r = w && this.rectOf(w); return r ? [r[0] / 100, (r[0] + r[2]) / 100] : null; } }), every: 1, n: 0, dt: 0 });
     this.anims.push({ fn: cableLayer(desk.querySelector("#ws-fx"), this), every: 1, n: 0, dt: 0 }, { fn: steps(desk.querySelector("#ws-steps"), this), every: 4, n: 1, dt: 0 });
     this.stack();
     this.bar();
@@ -280,7 +282,7 @@ export class Workshop {
   exit() {
     if (!this.on) return;
     for (const f of this.hooks.exit) { try { f(); } catch (e) { console.error(e); } }
-    this.on = false;
+    this.on = false; this.scn = "ana";
     localStorage.setItem(ON_KEY, "0");
     this.loop?.stop(); this.loop = null; clearInterval(this.hexTimer); clearInterval(this.clockTimer); clearInterval(this.computeT); clearTimeout(this.bootT);
     this.ready = false;
@@ -339,7 +341,7 @@ export class Workshop {
     fill(el.querySelector(".ws-body"));
     this.place(w);
     el.classList.toggle("hidden", w.hidden);
-    el.addEventListener("pointerdown", () => { this.handAt = performance.now(); this.focus(w); }, true);
+    el.addEventListener("pointerdown", () => { this.handAt = performance.now(); if (id !== "comms") this.scenes?.on("hand"); this.focus(w); }, true);
     el.querySelector('[data-a="min"]').onclick = () => this.show(id, false);
     el.querySelector('[data-a="max"]').onclick = () => this.toggleMax(w);
     this.drag(w, el.querySelector(".ws-head"), "move");
@@ -347,9 +349,68 @@ export class Workshop {
     return w;
   }
 
+  /** Pencerenin şu anki yeri: büyütülmüş, sahnedeki ya da kendi yeri. */
+  rectOf(w) { return w.max ? this.maxRect(w) : w.scn?.r || w.rect; }
   place(w) {
-    const [x, y, ww, hh] = w.max ? this.maxRect(w) : w.rect;
+    const [x, y, ww, hh] = this.rectOf(w);
     Object.assign(w.el.style, { left: x + "%", top: y + "%", width: ww + "%", height: hh + "%" }); this.coverSoon();
+  }
+
+  // ------------------------------------------------------------- sahneler
+  /** Pencere sahneden çıkar, kendi yerine döner. */
+  own(w) { if (!w.scn) return; w.scn = null; w.el.style.opacity = ""; w.el.style.setProperty("--op", 1); w.el.classList.remove("ws-back"); }
+  /** Sahnedeki pencere elle alındı (taşındı, yaslandı): artık yeri orası. Başka masaüstünden gelen pencere sahne değişince evine döner. */
+  take(w) {
+    if (!w.scn) return; const r = this.rectOf(w).slice(); if (w.vd && w.vd !== this.vd) { w.guest = { rect: w.rect, vd: w.vd, hidden: w.hidden, moved: w.moved, scene: true }; w.vd = this.vd; } w.rect = r; this.own(w);
+  }
+  home(w) { const g = w.guest; if (g?.scene) { w.guest = null; Object.assign(w, { rect: g.rect, vd: g.vd, hidden: g.hidden, moved: g.moved }); } }
+  /** Sahneyi hareketsiz bırakır (masaüstü değişiyor, düzen sıfırlanıyor). quiet: bir süre kendiliğinden kurulmasın (ms). */
+  dropScene(quiet = 0) {
+    this.scenes?.reset({ quiet }); if (!this.scn || this.scn === "ana") return; this.scn = "ana"; this.desk.dataset.scene = "ana"; for (const w of this.wins.values()) { this.home(w); this.own(w); this.place(w); w.el.classList.toggle("ws-off", !this.onDesk(w)); } this.stack();
+  }
+  /**
+   * Ekranı işe göre yeniden kurar (os-scenes.js): baskın pencere büyür, bir kısmı çevresine dizilir, ötekiler çizgiye kapanır.
+   * "ana" açılış düzenine (kullanıcının kendi yerlerine) döner. Yalnız ANA masaüstünde; küçültülmüş pencereye dokunmaz.
+   */
+  scene(name, { why = "" } = {}) {
+    if (!this.on || !this.ready || this.vd !== 1 || !SCENE_TR[name]) return false; if (name === this.scn) return true;
+    const L = sceneRects(name, this.wide), hero = Object.keys(L).find((id) => L[id]?.hero), h = this.wins.get(hero); if (hero && (!h || h.hidden || h.max)) return false;
+    const box0 = (w) => [w.el.offsetLeft, w.el.offsetTop, w.el.offsetWidth, w.el.offsetHeight], base = [...this.wins.values()].filter((w) => !w.dyn && !w.app && (!w.guest || w.guest.scene)), was0 = new Map(base.map((w) => [w, !w.hidden && this.onDesk(w) ? box0(w) : null])), move = [], come = [], go = [];
+    for (const w of base) { this.home(w); if (w.hidden || w.max) this.own(w); } const all = base.filter((w) => !w.hidden);
+    this.scn = name; this.desk.dataset.scene = name;
+    for (const w of all) {
+      const box = was0.get(w), was = !!box, q = L[w.id]; if (w.max) continue;
+      w.scn = q === undefined ? null : q ? { r: q.r, dim: q.dim || 0, hero: !!q.hero } : { out: true }; const on = this.onDesk(w); if (was && on) move.push([w, box]); else if (on) come.push(w); else if (was) go.push(w);
+    }
+    for (const w of go) this.vanish(w, () => { if (!this.onDesk(w)) w.el.classList.add("ws-off"); }, { sound: false });
+    for (const [w] of move) this.place(w); for (const w of come) { w.el.classList.remove("ws-off", "ws-out"); this.place(w); }
+    for (const w of all) { const k = w.scn?.dim; w.el.style.opacity = k ? String(k) : ""; w.el.style.setProperty("--op", k || 1); w.el.classList.toggle("ws-back", !!k); }
+    // katman: sahnedeki sıra, sonra paneller, en üstte sohbet
+    const Z = (w) => +w.el.style.zIndex || 0, order = Object.keys(L).filter((id) => L[id] && this.wins.has(id)).map((id) => this.wins.get(id));
+    if (order.length) { const top = [...this.wins.values()].filter((w) => (w.dyn || w.app) && w.id !== "comms").sort((a, b) => Z(a) - Z(b)); for (const w of [...order, ...top]) w.el.style.zIndex = ++this.z; this.raiseChat(); } else this.stack();
+    this.fly(move); come.forEach((w, i) => this.build(w, { sound: null, delay: 160 + i * 110 }));
+    if (h) { h.el.classList.add("hot"); clearTimeout(h.hotT); h.hotT = setTimeout(() => h.el.classList.remove("hot"), 1500); }
+    if (name === "sonuc") this.stagePanels(); play(name === "ana" ? "sceneOut" : "scene"); this.coverSoon(); this.tasks(); this.onScene?.(name, why); return true;
+  }
+  /** Sonuç sahnesi: elle taşınmamış paneller sahnenin ortasına dağınık dizilir, boyları içeriklerine göredir. */
+  stagePanels() {
+    const l = [...this.wins.values()].filter((w) => w.dyn && !w.hidden && !w.moved && !w.max && this.onDesk(w)); if (!l.length) return; const R = stageRects(l.length, this.wide), was = l.map((w) => [w, [w.el.offsetLeft, w.el.offsetTop, w.el.offsetWidth, w.el.offsetHeight]]);
+    l.forEach((w, i) => { w.rect = R[i].slice(); this.place(w); if (w.fit) this.fitPanel(w.id); }); this.fly(was);
+  }
+  /** İş sahnesinde gereken pencere (kod yazılırken KOD, komut çalışırken TERMİNAL) sol altta kurulur. */
+  callIn(id) {
+    const w = this.wins.get(id); if (!w || w.hidden || this.scn !== "ag" || !w.scn?.out) return false; for (const q of this.wins.values()) if (q !== w && q.scn?.called) { q.scn = { out: true }; this.vanish(q, () => { if (!this.onDesk(q)) q.el.classList.add("ws-off"); }, { sound: false }); }
+    w.scn = { r: this.wide ? [23.6, 50.6, 27, 47.6] : [32, 55, 33, 43.4], called: true }; w.el.classList.remove("ws-off", "ws-out"); this.place(w); w.el.style.zIndex = ++this.z; this.raiseChat(); this.build(w); this.cable("net", id, { ms: 2600 }); this.tasks(); return true;
+  }
+  /** Yeni yerine tek seferde yerleşir, görüntü eskisinden oraya akar: tuvaller bir kez boyutlanır. Çerçevenin izi ws-fx tuvalindedir. */
+  fly(list, { ms = 640 } = {}) {
+    if (calm()) return;
+    list.forEach(([w, a], i) => {
+      const el = w.el, b = [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight]; if (!a?.[2] || !b[2] || a.every((v, k) => Math.abs(v - b[k]) < 3)) return;
+      el.classList.remove("ws-anim", "ws-build"); const o = el.style.opacity || "1";
+      el.animate([{ transformOrigin: "0 0", transform: `translate(${a[0] - b[0]}px, ${a[1] - b[1]}px) scale(${a[2] / b[2]}, ${a[3] / b[3]})`, opacity: el._op ?? o }, { transformOrigin: "0 0", transform: "none", opacity: o }], { duration: ms, delay: i * 26, easing: "cubic-bezier(.2,.85,.18,1)", fill: "backwards" });
+      el._op = o; this.trace?.(a, b, ms, i * 26);
+    });
   }
 
   // --------------------------------------------------- üst üste binme
@@ -357,7 +418,7 @@ export class Workshop {
   coverSoon() { this.coverDirty = true; }
   /** Her pencerenin, önündekilerce kapatılan kenar payı: içerik görünen kısma sığar (kenarlık), sahneler kayar (inset). */
   covers() {
-    const { w: aw, h: ah } = this.area(), R = (w) => (w.max ? this.maxRect(w) : w.rect).map((v, i) => (v * (i % 2 ? ah : aw)) / 100), Z = (w) => +w.el.style.zIndex || 0, on = [...this.wins.values()].filter((w) => !w.hidden && this.onDesk(w));
+    const { w: aw, h: ah } = this.area(), R = (w) => this.rectOf(w).map((v, i) => (v * (i % 2 ? ah : aw)) / 100), Z = (w) => +w.el.style.zIndex || 0, on = [...this.wins.values()].filter((w) => !w.hidden && this.onDesk(w));
     this.coverDirty = false; this.seatBand();
     for (const w of on) {
       const c = coverInsets(R(w), on.filter((q) => q !== w && !q.def.holo && Z(q) > Z(w)).map(R)); w.cover = c;
@@ -377,7 +438,7 @@ export class Workshop {
   lift(id) {
     const w = this.wins.get(id), now = performance.now(); if (!w || !this.ready || w.hidden || w.dyn || w.app || id === "comms" || !this.onDesk(w)) return;
     w.el.classList.add("hot"); clearTimeout(w.hotT); w.hotT = setTimeout(() => w.el.classList.remove("hot"), 2600);
-    if (w.def.holo || now - (this.handAt || -1e9) < 6000 || now - (w.liftAt || -1e9) < 2500) return; w.liftAt = now;
+    if (w.def.holo || (this.scn || "ana") !== "ana" || now - (this.handAt || -1e9) < 6000 || now - (w.liftAt || -1e9) < 2500) return; w.liftAt = now;
     const Z = (q) => +q.el.style.zIndex || 0, base = [...this.wins.values()].filter((q) => !q.dyn && !q.app && q.id !== "comms").sort((a, b) => Z(a) - Z(b)); if (base.at(-1) === w) return;
     const top = [...this.wins.values()].filter((q) => (q.dyn || q.app) && q.id !== "comms").sort((a, b) => Z(a) - Z(b)); this.z = 10;
     for (const q of [...base.filter((q) => q !== w), w, ...top]) q.el.style.zIndex = ++this.z; this.raiseChat();
@@ -405,6 +466,7 @@ export class Workshop {
   show(id, on = true) {
     const w = this.wins.get(id);
     if (!w) return;
+    if (on && w.scn?.out && (!w.vd || w.vd === this.vd)) { this.own(w); w.el.classList.remove("ws-off", "ws-out"); this.place(w); this.build(w); }   // sahneden çekilmişti: kendi yerine gelir
     if (on && !this.onDesk(w)) this.setDesk(w.vd);   // başka masaüstündeki pencere: oraya geç
     if (!on) {
       if (w.hidden) return;
@@ -433,12 +495,12 @@ export class Workshop {
       const box = this.desk.querySelector("#ws-wins").getBoundingClientRect();
       const aw = box.width || innerWidth, ah = box.height || innerHeight, ux = aw / 100, uy = ah / 100;
       const gh = this.desk.querySelector("#ws-snapgh");
-      let sx = e.clientX, sy = e.clientY, r0 = (w.max ? this.maxRect(w) : w.rect).slice(), before = w.rect.slice(), started = false, zone = null;
+      let sx = e.clientX, sy = e.clientY, r0 = this.rectOf(w).slice(), before = w.rect.slice(), started = false, zone = null;
       const snap = (v, unit) => Math.round((v * unit) / 8) * 8 / unit;   // 8 piksellik ızgaraya otur
       const move = (ev) => {
         if (!started) {
           if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
-          started = true;
+          started = true; if (w.scn) { this.take(w); before = w.rect.slice(); }
           if (mode === "move" && (w.max || w.prev)) {
             // büyütülmüş/yapışmış pencere: eski boyutuna dönüp imleçle birlikte gelir
             const cur = w.max ? this.maxRect(w) : w.rect, prev = w.max ? w.rect : w.prev;
@@ -460,7 +522,7 @@ export class Workshop {
         if (!started) return;
         if (zone) this.snapTo(w, zone, before);
         else if (mode === "move") w.prev = null;
-        w.moved = true; this.save();
+        if (!w.guest) w.moved = true; this.save();
         if (w.app) dispatchEvent(new Event("resize"));   // harita/3D yeni boyuta uysun
       };
       handle.addEventListener("pointermove", move);
@@ -477,6 +539,7 @@ export class Workshop {
   }
 
   reset() {
+    this.dropScene(20000);
     setTimeout(() => this.stack(), 0);
     localStorage.removeItem(layoutKey()); this.layout = {}; this.buildDefs();
     const list = [];
@@ -666,7 +729,7 @@ export class Workshop {
   // ------------------------------------------------------ Jarvis panelleri
   /** Pencerelerin kapladığı yerler (panel yerleşimi için). */
   obstacles() {
-    return [...this.wins.values()].filter((w) => !w.hidden && this.onDesk(w)).map((w) => ({ rect: w.max ? this.maxRect(w) : w.rect, weight: w.dyn ? 7 : w.app ? 5 : w.guest ? 3 : WEIGHT[w.id] ?? 1 }));
+    return [...this.wins.values()].filter((w) => !w.hidden && this.onDesk(w)).map((w) => ({ rect: this.rectOf(w), weight: w.dyn ? 7 : w.app ? 5 : w.guest ? 3 : w.scn?.dim ? 0.3 : WEIGHT[w.id] ?? 1 }));
   }
   /** Sesli komutlardaki "panel": en son açılan ya da odaktaki panel. */
   lastPanel() { const l = [...this.wins.values()].filter((w) => w.dyn && !w.hidden), f = this.wins.get(this.focused); return f?.dyn && !f.hidden ? f : l.sort((a, b) => (b.touch || b.born) - (a.touch || a.born))[0] || null; }
@@ -677,7 +740,7 @@ export class Workshop {
    */
   panelWindow(o) {
     if (!this.on) return null;
-    let w = this.wins.get(o.id); const fresh = !w;
+    let w = this.wins.get(o.id); const fresh = !w; if (!o.idle) this.scenes?.on("panel");
     if (!w) {
       const rect = placeRect(o.size || [30, 40], this.obstacles(), o.position);
       w = this.make(o.id, () => {}, { title: o.title, code: o.code, rect, dyn: true });
@@ -703,12 +766,13 @@ export class Workshop {
     if (o.soft) { if (fresh) { w.el.style.zIndex = ++this.z; this.raiseChat(); } this.tasks(); } else this.focus(w);
     if (o.from && fresh) this.cable(o.from, o.id, { ms: 3200, ok: !o.bad });
     if (!o.quiet) this.log("sys", `PANEL ${o.code} · ${o.title}`);
+    if (fresh && this.scn === "sonuc") { clearTimeout(this.stageT); this.stageT = setTimeout(() => { if (this.scn === "sonuc") this.stagePanels(); }, 420); }
     return body.querySelector(".pn-host");
   }
 
   /** İçeriği kısa olan panel içeriği kadar yer kaplar (boş alt kısım kesilir; hiç büyümez). */
   fitPanel(id) {
-    const w = this.wins.get(id), H = this.area().h; if (!w || w.max || !H) return; const s = w.el.style, h0 = w.el.offsetHeight;
+    const w = this.wins.get(id), H = this.area().h; if (!w || w.max || !H) return; w.fit = true; const s = w.el.style, h0 = w.el.offsetHeight;
     s.height = "auto"; const need = w.el.offsetHeight + 8; s.height = w.rect[3] + "%"; if (need < 60 || need >= h0) return;
     const h = Math.round((need / H) * 1000) / 10, low = w.rect[1] + w.rect[3] > 96; if (low) w.rect[1] = Math.round((w.rect[1] + w.rect[3] - h) * 10) / 10; w.rect[3] = h; this.place(w);
   }
@@ -790,11 +854,11 @@ export class Workshop {
   }
 
   /** Kapanış: pencere yatay bir çizgiye çöküp kaybolur, sonra fn. */
-  vanish(w, fn) {
+  vanish(w, fn, { sound = true } = {}) {
     const el = w.el;
     if (calm() || !el.isConnected || el.classList.contains("hidden") || el.classList.contains("ws-off")) { fn(); return; }
     el.classList.remove("ws-build"); el.classList.add("ws-out");
-    play("close");
+    if (sound) play("close");
     setTimeout(() => { el.classList.remove("ws-out"); fn(); }, 230);
   }
 
@@ -839,12 +903,13 @@ export class Workshop {
 
   /** "sağa al", "sola yasla", "ortaya": boyutunu koruyarak taşır; sola alınan pencere sohbetin yanına gelir. */
   moveSide(w, side = "") {
-    const s = String(side).toLocaleLowerCase("tr"), c = this.wins.get("comms"), L = c && w !== c && !c.hidden && c.rect[0] < 20 ? c.rect[0] + c.rect[2] + 0.5 : 0.4; w.max = false; let [x, y, ww, hh] = w.rect;
+    const s = String(side).toLocaleLowerCase("tr"), c = this.wins.get("comms"), L = c && w !== c && !c.hidden && c.rect[0] < 20 ? c.rect[0] + c.rect[2] + 0.5 : 0.4; w.max = false; this.take(w); let [x, y, ww, hh] = w.rect;
     if (/sağ|right/.test(s)) x = 99.6 - ww; if (/sol|left/.test(s)) x = L; if (/yuk|üst|top/.test(s)) y = 0.8; if (/aşa|alt|bottom/.test(s)) y = 99.4 - hh; if (/orta|cent/.test(s)) { x = L + (99.6 - L - ww) / 2; y = (100 - hh) / 2; }
     w.rect = [clamp(x, 0, 99), clamp(y, 0, 96), ww, hh]; w.moved = true; w.touch = Date.now(); this.glide([w]); this.place(w); this.focus(w); play("snap"); this.save(); this.onPanelTouch?.(w.id);
   }
 
   snapTo(w, zone, before) {
+    this.take(w);
     if (zone === "max") { w.rect = before.slice(); w.max = true; w.prev = null; }
     else { w.prev = before.slice(); w.rect = SNAP[zone].slice(); w.max = false; }
     this.glide([w]); this.place(w); this.focus(w); play("snap");
@@ -868,7 +933,7 @@ export class Workshop {
 
   /** Pencereleri düzenler: "tile" ızgara (sohbet ve uygulamalar önde), "focus" odaktaki büyük + diğerleri sağda, "collage" açılış düzeni. */
   arrange(mode = "collage") {
-    if (mode === "reset") { this.reset(); return 0; }
+    if (mode === "reset") { this.reset(); return 0; } this.dropScene(20000);
     const rank = (w) => (w.id === "comms" ? 0 : w.app ? 1 : w.dyn ? 2 : 3);
     let list = [...this.wins.values()].filter((w) => !w.hidden && this.onDesk(w)).sort((a, b) => rank(a) - rank(b));
     if (!list.length) return 0;
@@ -910,7 +975,7 @@ export class Workshop {
   }
 
   // ---------------------------------------------------- sanal masaüstleri
-  onDesk(w) { return !w.vd || w.vd === this.vd; }
+  onDesk(w) { return w.scn ? !w.scn.out : !w.vd || w.vd === this.vd; }
 
   applyVd(dir = 0) {
     for (const w of this.wins.values()) {
@@ -928,7 +993,7 @@ export class Workshop {
     n = wrapDesk(n);
     if (n === this.vd || !this.on) return;
     const dir = n > this.vd ? 1 : -1;
-    this.vd = n;
+    this.dropScene(); this.vd = n;
     localStorage.setItem(VD_KEY, String(n));
     this.applyVd(dir); this.drawGrid(); this.coverSoon();
     play(dir > 0 ? "deskR" : "deskL");
@@ -1053,7 +1118,7 @@ export class Workshop {
     const s = String(q ?? "").trim().toLocaleLowerCase("tr");
     if (!s) return this.wins.get(this.focused) || null;
     if (/^(son )?panel$/.test(s)) return this.lastPanel();
-    const alias = { kod: "code", code: "code", hologram: "proje", proje: "proje", şema: "proje", göstergeler: "graphs", sohbet: "comms", chat: "comms", iletişim: "comms", terminal: "term", sistem: "sys", ekran: "screen", ses: "globe", küre: "globe", çekirdek: "globe", çekirdekler: "core", modlar: "modes", yetenekler: "nodes", "sinir ağı": "nodes", işlemler: "proc", bağlantı: "net", ağ: "net", telemetri: "graphs", aktivite: "activity", oyun: "game", "hızlı komut": "quick", atölye: "atolye", parçalar: "parca", görünüşler: "gorunus", "yakın plan": "yakin", yakınplan: "yakin", detay: "yakin", dünya: "dunya", yerküre: "dunya", dizin: "dizin", projeler: "galeri", galeri: "galeri" };
+    const alias = { kod: "code", code: "code", hologram: "proje", proje: "proje", şema: "proje", göstergeler: "graphs", sohbet: "comms", chat: "comms", iletişim: "comms", terminal: "term", sistem: "sys", ekran: "screen", ses: "globe", küre: "globe", çekirdek: "globe", çekirdekler: "core", modlar: "modes", yetenekler: "nodes", "sinir ağı": "nodes", işlemler: "proc", bağlantı: "net", ağ: "net", telemetri: "graphs", aktivite: "activity", oyun: "game", "hızlı komut": "quick", "hızlı komutlar": "quick", gün: "gun", günüm: "gun", gününüz: "gun", bugün: "gun", atölye: "atolye", parçalar: "parca", görünüşler: "gorunus", "yakın plan": "yakin", yakınplan: "yakin", detay: "yakin", dünya: "dunya", yerküre: "dunya", dizin: "dizin", projeler: "galeri", galeri: "galeri" };
     const id = alias[s] || s;
     if (this.wins.has(id)) return this.wins.get(id);
     if (this.wins.has("app-" + id)) return this.wins.get("app-" + id);
@@ -1127,6 +1192,11 @@ export class Workshop {
         return "bildirim gösterildi";
       case "fullscreen": this.fullscreen(); return "tam ekran değişti";
       case "reset_layout": needOs(); this.reset(); return "düzen sıfırlandı";
+      case "scene": {   // "ağ sahnesi", "ana sahneye dön", "sahneleri kapat"
+        needOs(); if (/^(off|kapal[ıi]|kapat)$/i.test(ev.mode || "")) { setSceneMode("off"); this.scenes?.hold(""); return "ekran sabit kalacak"; }
+        if (/^(on|auto|task|aç[ıi]k|otomatik)$/i.test(ev.mode || "")) { setSceneMode(ev.mode === "task" ? "task" : "all"); this.scenes?.hold(""); return "ekran işe göre kendiliğinden düzenlenecek"; }
+        const name = sceneOf(ev.mode || target); if (!name) throw new Error("öyle bir sahne yok"); if (this.vd !== 1) this.setDesk(1); if (!(this.scenes ? this.scenes.hold(name) : this.scene(name))) throw new Error("bu sahne şu an kurulamıyor"); return SCENE_TR[name] + " ekranda";
+      }
       case "glass": return "saydamlık: " + GLASS[this.glass(/^(more|less|\d)$/.test(ev.mode) ? ev.mode : /^(off|kapal[ıi])$/i.test(ev.mode) ? 0 : 2)].toLocaleLowerCase("tr");
       case "list": {
         const ws = [...this.wins.values()].map((w) => `${w.def.code} ${w.def.title}${w.hidden ? " (küçük)" : ""}${w.vd ? " @" + w.vd : ""}`);
@@ -1145,7 +1215,7 @@ export class Workshop {
 
   // ----------------------------------------------------------- olaylar
   setState(s) {
-    this.state = s;
+    this.state = s; this.scenes?.state(s);
     this.s2Send({ t: "state", s });
     const w = this.wins.get("globe");
     if (w) w.el.querySelector(".ws-tick").textContent = STATE_LABEL[s] || s.toUpperCase();
@@ -1190,7 +1260,7 @@ export class Workshop {
   /** Jarvis'in yazdığı kod KOD penceresinde (ve 2. monitörde) harf harf yazılır. */
   pushCode(text, lang = "", title = "") {
     if (!String(text || "").trim()) return;
-    this.code?.push(text, lang, title); this.lift("code"); this.onCode?.(text, lang, title);
+    this.code?.push(text, lang, title); this.callIn("code"); this.lift("code"); this.onCode?.(text, lang, title);
     this.s2Send({ t: "code", text: String(text).slice(0, 24000), lang, title });
     const w = this.wins.get("code");
     if (w && w.hidden && this.on && this.ready && this.onDesk(w)) this.show("code", true);
@@ -1231,7 +1301,7 @@ export class Workshop {
   meterOf(id, code = this.code) {
     const T = this.tele, L = this.ltele, B = this.bench, P = this.procs;
     switch (id) {
-      case "sys": return T.cpu.at(-1) ?? L.fps; case "graphs": return T.ram.at(-1) ?? L.mem;
+      case "gun": { const d = new Date(); return ((d.getHours() * 60 + d.getMinutes()) / 1440) * 100; } case "sys": return T.cpu.at(-1) ?? L.fps; case "graphs": return T.ram.at(-1) ?? L.mem;
       case "core": { const d = [...document.querySelectorAll("#providers .dot")]; return d.length ? (d.filter((x) => x.classList.contains("on")).length / d.length) * 100 : 0; }
       case "globe": return clamp((this.specOut?.reduce((a, v) => a + v, 0) / Math.max(1, this.specOut?.length || 1)) * 240, 0, 100);
       case "proc": return P.length ? (P.filter((q) => q.t1).length / P.length) * 100 : 100;
@@ -1349,7 +1419,7 @@ export class Workshop {
         this.procs.push({ name: String(ev.name || "araç"), id: ev.id, info: firstArg(ev.args), out: "", t0: performance.now(), t1: 0, ok: true });
         if (this.procs.length > 40) this.procs.shift();
         this.s2Send({ t: "proc", p: { id: ev.id, name: String(ev.name || "araç"), info: firstArg(ev.args) } });
-        const to = TOOL_WIN.find(([re]) => re.test(ev.name))?.[1] || "proc"; if (this.visible(to)) this.cable("net", to, { ms: 2400 }); this.lift(to === "proje" ? "proc" : to);
+        const to = TOOL_WIN.find(([re]) => re.test(ev.name))?.[1] || "proc"; if (to === "term") this.callIn("term"); if (this.visible(to)) this.cable("net", to, { ms: 2400 }); this.lift(to === "proje" ? "proc" : to);
         play("toolStart");
         break;
       }

@@ -552,7 +552,7 @@ export class PanelHost {
     // 2. monitör açıkken bilgi panelleri oraya, işin kendisi ana ekrana
     if (auto) { p.auto = true; if (!p.screen) p.screen = raw.work ? 1 : 2; }
     const e = prev || {};
-    e.p = p; e.closed = false; e.restored = false; e.from = from;
+    e.p = p; e.closed = false; e.restored = false; e.from = from; e.idle = !!raw?.idle;
     this.panels.delete(p.id); this.panels.set(p.id, e);   // en sona (en yeni)
     if (this.ws?.toScreen2?.(p)) { e.s2 = true; if (e.win) { this.ws.removeWindow("pn-" + p.id); e.win = false; } this.save(); return p; }
     e.s2 = false;
@@ -633,7 +633,7 @@ export class PanelHost {
   toWindow(e) {
     const p = e.p, auto = !!p.auto, size = panelSize(p).map((v, i) => (auto ? Math.min(v * 0.86, i ? 38 : 31) : v));   // kendiliğinden açılanlar küçük kalır: sahne görünsün
     const body = this.ws.panelWindow({
-      id: "pn-" + p.id, title: upper(p.title), code: p.code, kind: KINDS[p.kind], size, position: p.position, soft: auto, quiet: false, from: e.from, bad: p.bad,
+      id: "pn-" + p.id, title: upper(p.title), code: p.code, kind: KINDS[p.kind], size, position: p.position, soft: auto, idle: e.idle, quiet: false, from: e.from, bad: p.bad,
       subtitle: p.subtitle, note: p.note, onClose: () => { e.winCtrl?.destroy(); e.winCtrl = null; e.win = false; if (p.auto) this.panels.delete(p.id); else e.closed = true; this.onClosed?.(p.id); this.save(); },
     });
     if (!body) return auto ? null : this.toCard(e);

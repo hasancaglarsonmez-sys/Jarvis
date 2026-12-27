@@ -18,6 +18,8 @@ import { Bench, BENCH_TOOLS } from "./os-bench.js";
 import { Director, toolLabel, autoMode, setAutoMode } from "./os-director.js";
 import { screenControl, ACTION_TR } from "./os-control.js";
 import { Deck } from "./os-deck.js";
+import { SceneDirector } from "./os-scenes.js";
+import { labelText, whenText } from "./agenda.js";
 import { loadRules, hintLines } from "./os-voice.js";
 import { perfMode, setPerfMode } from "./perf.js";
 import { openSimulator } from "./sim/panel.js";
@@ -387,11 +389,21 @@ export function initUI(app) {
       idleOk: !document.hidden && !input.value && !S.confirm && (ws?.on ? ws.vd === 1 && !ws.desk?.querySelector(".ws-app:not(.hidden)") : !!deck?.idleOk()),
     }),
   });
+  // SAHNE YÖNETMENİ: ekran işe göre yeniden kurulur (proje · konuşma · bağlantı ağı · sonuç), iş bitince açılış düzenine döner
+  let touchAt = performance.now(); if (typeof document !== "undefined") for (const k of ["pointermove", "pointerdown", "keydown", "wheel"]) addEventListener(k, () => { touchAt = performance.now(); }, { passive: true, capture: true });
+  const scenes = new SceneDirector({
+    set: (name, o) => (ws?.on ? ws.scene(name, o) : deck?.on() ? deck.stage?.(name, o) ?? false : false),
+    ctx: () => ({ ok: !document.hidden && (ws?.on ? ws.ready && ws.vd === 1 && !ws.desk?.querySelector(".ws-app:not(.hidden)") : !!deck?.on()), live: !!S.live?.active, busy: working(), panels: panels.open().filter((e) => !e.idle && !e.s2).length, away: performance.now() - touchAt }),
+  });
+  if (ws) {
+    ws.scenes = scenes; let day = null, dayT = 0;   // GÜNÜNÜZ penceresi ve ağdaki kutu: sıradaki iş, hava, kaldığınız yer
+    ws.day = () => { const t = Date.now(), c = app.care; if (!c || t - dayT < 2000) return day; dayT = t; const f = c.facts(), n = (f.agenda || []).filter((x) => x.at > t && x.kind !== "brief").sort((a, b) => a.at - b.at)[0]; return (day = { next: n ? { at: n.at, text: labelText(n.text), when: whenText(n.at, t) } : null, weather: f.weather, project: f.project, last: bench.prj && !bench.prj.sample ? bench.prj.name : "" }); };
+  }
   const drawDraft = (p) => bench.draft(p).then(() => director.project(bench.prj)).catch((e) => console.warn("Taslak çizilemedi:", e));
   panels.onClosed = (id) => director.closed(id);
   // dikte bandı 2. monitörde de aynı anda akar
   if (ws) { const own = { ...band }; for (const k of Object.keys(own)) band[k] = (...a) => { own[k](...a); ws.s2Send({ t: "say", k, a }); }; }
-  const screen = screenControl({ ws, bench, panels, director, deck, files: () => openProjects(), tab: (t) => { if (document.body.dataset.tab !== t) setTab(t); }, handsFree: (on) => app.handsFree(on), voice: (o) => app.voiceRun(o), care: () => app.care, onGuide: () => screenChanged(),
+  const screen = screenControl({ ws, bench, panels, director, deck, files: () => openProjects(), tab: (t) => { if (document.body.dataset.tab !== t) setTab(t); }, handsFree: (on) => app.handsFree(on), voice: (o) => app.voiceRun(o), care: () => app.care, onGuide: () => screenChanged(), onStage: () => scenes.on("project"),
     // projenin kendi girdileriyle (düğme, algılayıcı) simülatör
     simulate: (p) => { const c = p.code?.find((x) => /\.ino$/i.test(x.name)) || p.code?.[0]; if (!c) throw new Error("Bu projede çalıştırılacak kod yok, efendim."); const raw = (f) => (p.src?.files || []).find((x) => x.name === f), net = p.circuit || p.net;
       const go = (d) => simOpen({ name: p.name, kind: /\.py$/i.test(c.name) ? "pi" : "arduino", board: net?.board || p.board || p.src?.board || "uno", code: c.text, file: c.name, diagram: d, inputs: p.sim?.inputs || [], components: net?.comps, connections: net?.conns });
@@ -403,13 +415,15 @@ export function initUI(app) {
   function screenChanged() { clearTimeout(stateT); stateT = setTimeout(sendScreen, 350); }
   function sendScreen() { clearTimeout(stateT); const st = screen.state(), sig = JSON.stringify(st); if (sig === stateS) return; stateS = sig; app.screenState?.(st); }
   if (typeof document !== "undefined") { for (const [t, on] of [[document, "visibilitychange"], [window, "focus"], [window, "blur"]]) t.addEventListener(on, screenChanged); }
+  const QUIET_TOOLS = /^(os_control|show_panel|close_panel|load_tools|show_plan|update_plan|current_time|remember|voice_control|jarvis_settings)$/;   // ekranı kendisi yöneten araçlar ağ sahnesini açmaz
   /** Görev olayları: proje araçları sahnede kurulur, yönetmen panelleri açar. */
   function stageEvents(ev) {
     if (app.isRemote() && !app.sentRecently()) return;   // telefonda yalnız telefondan verilen görevler sahneye gelir
     if (ev.screen || ev.session === "screen") return;   // ekran komutu bir görev değildir
-    if (ev.type === "tool_start") { S.tools = (S.tools || 0) + 1; if (BENCH_TOOLS[ev.name]) bench.startWork(ev.name, ev.args || {}); }
+    if (ev.type === "tool_start") { S.tools = (S.tools || 0) + 1; if (!QUIET_TOOLS.test(ev.name)) scenes.on(BENCH_TOOLS[ev.name] ? "project" : "tool"); if (BENCH_TOOLS[ev.name]) bench.startWork(ev.name, ev.args || {}); }
     else if (ev.type === "tool_end") { S.tools = Math.max(0, (S.tools || 0) - 1); if (bench.work?.tool === ev.name) bench.endWork(ev.ok !== false); }
     else if (ev.type === "user_message" || (ev.type === "assistant_message" && ev.final)) S.tools = 0;
+    if (ev.type === "user_message" || (ev.type === "live_transcript" && ev.role === "user")) scenes.on("say");
     director.handle(ev);
   }
   if (ws) {
@@ -458,7 +472,7 @@ export function initUI(app) {
     if (Workshop.wanted() && Workshop.fits()) setTimeout(() => { ws.enter(); wsBtn?.classList.add("on"); }, 60);
     else deck.sync();
   }
-  director.start();
+  director.start(); scenes.start();
 
   // ---------------------------------------------------------- oyun modu
   function renderGame(g) {

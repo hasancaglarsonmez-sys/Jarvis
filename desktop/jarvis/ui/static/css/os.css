@@ -117,8 +117,10 @@ body.film.workshop .ws-win.ws-holo > .ws-head { position: absolute; left: 0; rig
 body.film.workshop .ws-win.ws-holo:hover { outline: 1px dashed rgba(200, 222, 228, .16); }
 .ws-win[data-id="proje"] > .ws-body, .ws-win[data-id="atolye"] > .ws-body { pointer-events: auto; cursor: grab; }
 .ws-win[data-id="proje"] > .ws-body:active, .ws-win[data-id="atolye"] > .ws-body:active { cursor: grabbing; }
-.ws-win:is([data-id="proc"], [data-id="net"], [data-id="graphs"], [data-id="nodes"], [data-id="parca"], [data-id="gorunus"], [data-id="galeri"], [data-id="globe"]) > .ws-body { padding: 0; overflow: hidden; }
+.ws-win:is([data-id="proc"], [data-id="net"], [data-id="graphs"], [data-id="nodes"], [data-id="parca"], [data-id="gorunus"], [data-id="galeri"], [data-id="globe"], [data-id="gun"]) > .ws-body { padding: 0; overflow: hidden; }
 .ws-win:is([data-id="parca"], [data-id="gorunus"], [data-id="galeri"]) canvas { cursor: pointer; }
+/* sonuç sahnesinde az söz, büyük yazı: tablo, liste ve göstergeler büyür */
+#ws-desk[data-scene="sonuc"] .ws-pn > .ws-body > .pn-host:is([data-kind="stats"], [data-kind="list"], [data-kind="table"], [data-kind="timeline"]) { zoom: var(--pz, 1.28); }
 
 /* bildik kutular (sistem, sohbet, hızlı komut…) pencerede sade durur */
 body.film.workshop .ws-win .hud-box { background: none; border: 0; box-shadow: none; padding: 0; }
@@ -137,7 +139,7 @@ body.film.workshop #quick button:hover { background: #1d5264; border-left-color:
 /* ==================================================== ses penceresi ve dikte bandı */
 body.film.workshop .ws-win[data-id="globe"] #core-wrap { inset: 0; height: auto; background: none; pointer-events: none; display: block; }
 body.film.workshop .ws-win[data-id="globe"] #core-wrap > :is(#core, #sphere) { display: none !important; }
-body.film.workshop .ws-win[data-id="globe"] #core-label { position: absolute; left: var(--bx, 36%); right: auto; bottom: auto; width: var(--bw, 60%); top: calc(var(--by, 40%) + var(--bh, 40%) - 36px); text-align: center; }
+body.film.workshop .ws-win[data-id="globe"] #core-label { position: absolute; left: var(--bx, 36%); right: auto; bottom: auto; width: var(--bw, 60%); top: calc(var(--by, 40%) + var(--bh, 40%) - min(36px, var(--bh, 160px) * .24)); text-align: center; }
 body.film.workshop #status-text { font: 700 11px var(--cond); letter-spacing: .4em; color: #f2f8f9; }
 body.film.workshop #status-sub { font: 600 9.5px var(--cond); letter-spacing: .1em; color: #9fc1c9; }
 /* dikte SES penceresinin bandında; başka masaüstünde sahnenin altında altyazı gibi */
@@ -152,6 +154,8 @@ body.film #dictation.on { padding: 9px 12px 10px; background: linear-gradient(18
 body.film.workshop .ws-win[data-id="globe"] #dictation.on { box-sizing: border-box; height: 100%; padding: 9px 12px 0; background: none; border: 0; display: flex; flex-direction: column; justify-content: flex-end; }
 body.film.workshop .ws-win[data-id="globe"] #dictation .dl.step:nth-last-child(n+4) { display: none; }
 body.film.workshop #dictation { display: block; min-height: 0; } body.film.workshop #dictation .dl + .dl { margin-top: 5px; }
+/* ses sahnesinde pencere büyüyünce dikte de film altyazısı kadar büyür (--dpt: os-stage.js voiceScene) */
+body.film.workshop .ws-win[data-id="globe"] #dictation :is(.dl, .dl.cmd) { font-size: var(--dpt, 16px); line-height: 1.5; } body.film.workshop .ws-win[data-id="globe"] #dictation .dl.ai { font-size: calc(var(--dpt, 16px) * .8); } body.film.workshop .ws-win[data-id="globe"] #dictation .dl.old { font-size: calc(var(--dpt, 16px) * .62); } body.film.workshop .ws-win[data-id="globe"] #dictation .dl.step { font-size: calc(6px + var(--dpt, 16px) * .28); }
 @keyframes dlin { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
 body.film #dictation .dl, body.film #dictation .dl.cmd, body.film #dictation .dl.step { padding: 0; background: none; border: 0; font: 700 16px/1.62 var(--cond); letter-spacing: .06em; color: #f2f9fb; }
 body.film #dictation .dl > span { background: #0f1f2b; padding: 2px 8px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }

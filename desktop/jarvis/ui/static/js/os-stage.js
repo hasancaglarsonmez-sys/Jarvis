@@ -44,10 +44,11 @@ const wrap = (s, n) => { const o = []; let l = ""; for (const w of String(s || "
  * solda son saniyelerin gerçek ses düzeyi, ortada "şimdi" çizgisi, sağda tayfın kademeli çubukları.
  */
 export function voiceScene(c, ws) {
-  const fit = canvasFitter(c), ball = hairBall(1500); onPerf((l, p) => ball.build(2700 * p.particles)); const hist = new Float32Array(160), hold = new Float32Array(8); let hi = 0, ht = 0, bar = 1, said = null, box = "";
+  const fit = canvasFitter(c), ball = hairBall(1500); onPerf((l, p) => ball.build(2700 * p.particles)); const hist = new Float32Array(160), hold = new Float32Array(8); let hi = 0, ht = 0, bar = 1, said = null, box = "", fpt = 0, ridgeT = 0; const ridge = [];
   return (time, dt) => {
     const { g, W, H, dpr } = fit(); g.clearRect(0, 0, W, H); if (W < 40 || H < 40) return;
-    const st = ws.state, spec = ws.spectrum(64, time), tall = H > 250 * dpr, bandH = tall ? Math.round(H * 0.4) : 0, top = tall ? Math.round(H * 0.06) : 0, L = ws.link || {}, talk = st === "speaking" || st === "listening"; let lv = 0; if (spec) for (const v of spec) lv += v / spec.length; lv = clamp(lv * 2.4, 0, 1);
+    const pt = Math.round(clamp(W / dpr / 29, 15, 34)); if (pt !== fpt) { fpt = pt; c.parentElement?.style.setProperty("--dpt", pt + "px"); }   // dikte puntosu pencereyle büyür
+    const st = ws.state, spec = ws.spectrum(64, time), tall = H > (document.getElementById("dictation")?.classList.contains("on") ? 185 : 250) * dpr, bandH = tall ? Math.round(H * 0.4) : 0, top = tall ? Math.round(H * 0.06) : 0, L = ws.link || {}, talk = st === "speaking" || st === "listening"; let lv = 0; if (spec) for (const v of spec) lv += v / spec.length; lv = clamp(lv * 2.4, 0, 1);
     for (ht += dt; ht > 0.05; ht -= 0.05) hist[hi++ % hist.length] = lv; if (ht < 0) ht = 0;
     const by2 = Math.round(H * (tall ? 0.775 : 0.8)), bh2 = Math.round(H * (tall ? 0.125 : 0.16));   // zaman bandı
     if (bandH) {
@@ -74,10 +75,15 @@ export function voiceScene(c, ws) {
     g.fillStyle = "rgba(2,4,7,.86)"; g.fillRect(bx, by, bw, bh); g.strokeStyle = "rgba(120,160,172,.35)"; g.lineWidth = dpr; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
     g.save(); g.beginPath(); g.rect(bx, by, bw, bh); g.clip(); ball.draw(g, sx, by + bh * 0.45, Math.min(bw, bh) * 0.34, dpr, time, dt, { mode: st, level: Math.max(lv * 0.92, synthLevel(st, time) * 0.5), spec }); g.restore();
     bar += ((talk ? 0.3 + 0.7 * lv : 1) - bar) * Math.min(1, dt * 9); if (bandH) { g.fillStyle = "rgba(240,247,249,.97)"; const w = bw * 0.72; g.fillRect(bx + bw - w * bar + 6 * dpr, by - 5 * dpr, w * bar, 5 * dpr); }
+    if (W > 640 * dpr && bandH) {   // büyük pencerede: son saniyelerin gerçek ses tayfı, arkaya doğru sıralanan ince çizgiler
+      for (ridgeT += dt; ridgeT > 0.09; ridgeT -= 0.09) { ridge.unshift(spec ? Float32Array.from({ length: 48 }, (_, i) => spec[Math.floor((i / 48) * spec.length * 0.5)]) : new Float32Array(48)); if (ridge.length > 22) ridge.pop(); }
+      const x0 = W * 0.17, x1 = bx - 26 * dpr, y0 = bandH + 34 * dpr, y1 = by2 - 22 * dpr, w = x1 - x0; g.font = `500 ${Math.round(9 * dpr)}px ${COND}`; g.fillStyle = "rgba(140,180,192,.8)"; g.fillText("SES TAYFI", x0, bandH + 18 * dpr); g.fillStyle = "rgba(150,190,202,.25)"; g.fillRect(x0, bandH + 23 * dpr, w, dpr);
+      for (let k = ridge.length - 1; k >= 0; k--) { const r = ridge[k], u = 1 - k / 22, y = y0 + (y1 - y0) * u, a = (y1 - y0) * 0.5, sk = (1 - u) * 34 * dpr; g.strokeStyle = `rgba(${Math.round(110 + 120 * u)},${Math.round(190 + 50 * u)},${Math.round(206 + 40 * u)},${0.1 + 0.62 * u * u})`; g.lineWidth = (0.7 + u * 0.7) * dpr; g.beginPath(); for (let i = 0; i < 48; i++) { const x = x0 + sk + ((w - sk * 1.4) * i) / 47, yy = y - Math.min(1, r[i] * 1.5) * a; i ? g.lineTo(x, yy) : g.moveTo(x, yy); } g.stroke(); }
+    }
     if (bx > 74 * dpr) {   // küçük bilgi tablosu
-      const rows = [["SAAT", new Date().toLocaleTimeString("tr-TR", { hour12: false })], ["DURUM", STATE[st] || up(st)], ["DİNLEME", L.live ? "SÜREKLİ" : L.wake ? "“HEY JARVIS”" : "DÜĞMEYLE"], ["BEYİN", L.brain || "—"], ["YANIT", L.ms ? secs(L.ms) : "—"], ["SES", "%" + Math.round(lv * 100)]], y0 = bandH + 10 * dpr, th = by2 - y0 - 12 * dpr, w = bx - 18 * dpr, one = th / rows.length < 21 * dpr, rh = one ? 14 * dpr : Math.min(27 * dpr, th / rows.length);
+      const rows = [["SAAT", new Date().toLocaleTimeString("tr-TR", { hour12: false })], ["DURUM", STATE[st] || up(st)], ["DİNLEME", L.live ? "SÜREKLİ" : L.wake ? "“HEY JARVIS”" : "DÜĞMEYLE"], ["BEYİN", L.brain || "—"], ["YANIT", L.ms ? secs(L.ms) : "—"], ["SES", "%" + Math.round(lv * 100)]], y0 = bandH + 10 * dpr, th = by2 - y0 - 12 * dpr, w = W > 640 * dpr ? W * 0.14 : bx - 18 * dpr, one = th / rows.length < 21 * dpr, rh = one ? 14 * dpr : Math.min((W > 640 * dpr ? 34 : 27) * dpr, th / rows.length);
       if (one) rows.slice(0, Math.floor(th / rh)).forEach(([k, v], i) => { const y = y0 + (i + 0.75) * rh; g.font = `500 ${Math.round(8 * dpr)}px ${COND}`; g.fillStyle = "rgba(127,176,190,.95)"; g.fillText(k, 9 * dpr, y); g.font = `600 ${Math.round(9.5 * dpr)}px ${COND}`; g.fillStyle = "#eef7f9"; g.fillText(v, 9 * dpr + Math.min(52 * dpr, w * 0.42), y, w * 0.6); });
-      else rows.forEach(([k, v], i) => { const y = y0 + i * rh; g.font = `500 ${Math.round(8 * dpr)}px ${COND}`; g.fillStyle = "rgba(127,176,190,.95)"; g.fillText(k, 9 * dpr, y + 8 * dpr, w); g.font = `600 ${Math.round(Math.min(10.5 * dpr, rh * 0.5))}px ${COND}`; g.fillStyle = "#eef7f9"; g.fillText(v, 9 * dpr, y + 8 * dpr + Math.min(11.5 * dpr, rh * 0.48), w); });
+      else rows.forEach(([k, v], i) => { const y = y0 + i * rh; g.font = `500 ${Math.round(8 * dpr)}px ${COND}`; g.fillStyle = "rgba(127,176,190,.95)"; g.fillText(k, 9 * dpr, y + 8 * dpr, w); g.font = `600 ${Math.round(Math.min((W > 640 * dpr ? 14 : 10.5) * dpr, rh * 0.5))}px ${COND}`; g.fillStyle = "#eef7f9"; g.fillText(v, 9 * dpr, y + 8 * dpr + Math.min(11.5 * dpr, rh * 0.48), w); });
     }
   };
 }
@@ -104,6 +110,8 @@ export function linkNet(c, ws) {
     const { g, W: W0, H: H0, dpr } = fit(); g.clearRect(0, 0, W0, H0); if (W0 < 60 || H0 < 60) return;
     const q = ws.inset?.("net") || { l: 0, r: 0, t: 0, b: 0 }, X = (q.l + 10) * dpr, Y = (q.t + 8) * dpr, W = W0 - X - (q.r + 16) * dpr, H = H0 - Y - (q.b + 6) * dpr; if (W < 130 * dpr || H < 110 * dpr) return;
     const now = performance.now(), L = ws.link || {}, act = ws.procs.filter((p) => !p.t1).at(-1), last = act || ws.procs.at(-1), recent = ws.procs.slice(-3).reverse(), busy = ws.state === "thinking" || ws.state === "acting", off = ws.state === "offline";
+    const name = act ? toolLabel(act.name) : busy ? "DÜŞÜNÜYOR" : ws.state === "listening" ? "DİNLİYOR" : ws.state === "speaking" ? "KONUŞUYOR" : last ? toolLabel(last.name) : "JARVIS HAZIR"; if (name !== big) { big = name; bigT = time; }
+    if (W > 740 * dpr && H > 440 * dpr) return wideNet(g, ws, { X, Y, W, H, dpr, time, dt, now, L, act, last, busy, off, big, bigT, heat });
     const lab = clamp(H * 0.2, 48 * dpr, 78 * dpr), gh = H - lab - 12 * dpr, hx = X + W * 0.5, hy = Y + gh * 0.74, R = clamp(Math.min(W * 0.055, gh * 0.1), 13 * dpr, 34 * dpr), box = ([x, y, w, h]) => [X + x * W, Y + y * gh, w * W, Math.max(h * gh, 32 * dpr)];
     // arkada büyük saydam pencere: başlık şeridi, açık bloklar, ince halka
     { const x = X - 4 * dpr, y = Y + gh * 0.47, w = W * 0.5, h = gh * 0.56, b = g.createLinearGradient(x, y, x + w * 0.4, y + h); b.addColorStop(0, "rgba(26,62,108,.5)"); b.addColorStop(1, "rgba(20,46,92,.4)"); g.fillStyle = b; g.fillRect(x, y, w, h); g.fillStyle = "rgba(70,116,164,.34)"; g.fillRect(x, y, w, 13 * dpr); g.fillRect(x + w - 11 * dpr, y + 13 * dpr, 11 * dpr, h - 13 * dpr); g.fillStyle = "rgba(196,220,232,.5)"; g.fillRect(x + w * 0.05, y + 20 * dpr, w * 0.6, 2.4 * dpr); g.fillStyle = "rgba(206,224,232,.32)"; g.fillRect(x + w * 0.16, y + 14 * dpr, 13 * dpr, 17 * dpr); g.fillStyle = "rgba(6,12,18,.42)"; g.fillRect(x + w * 0.66, y + 24 * dpr, w * 0.29, h - 34 * dpr); g.strokeStyle = "rgba(126,168,214,.4)"; g.lineWidth = dpr; g.beginPath(); g.arc(x + w * 0.35, y + h * 0.6, Math.min(w, h) * 0.24, 0, TAU); g.stroke(); }
@@ -123,11 +131,8 @@ export function linkNet(c, ws) {
     });
     const ends = wires.map((f) => f()), [sx, sy, sw, sh] = box([0.345, 0, 0.3, 0.4]); burst(g, ws, sx, sy, sw, sh, dpr, time);
     for (const [x0, y0, x1, y1, o] of ends) loop(g, x0, y0, x1, y1, dpr, Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined))); if (ends.length > 3) { const [x, y] = ends[3]; loop(g, sx + sw * 0.5, sy + sh + 7 * dpr, x, y, dpr, { a: 0.42, sag: 34, time: time * 0.6, dots: 1 }); }
-    // Jarvis halkası: iki yay, iki beyaz uç
-    const turn = Math.sin(time * 0.5) * 0.35, pr = R * (1 + (busy ? 0.07 * Math.sin(time * 9) : 0)); g.fillStyle = "rgba(6,12,18,.82)"; g.beginPath(); g.arc(hx, hy, pr, 0, TAU); g.fill(); g.strokeStyle = "rgba(238,246,248,.96)"; g.lineWidth = Math.max(1.6 * dpr, pr * 0.1); for (const a of [-1.15, Math.PI - 1.15]) { g.beginPath(); g.arc(hx, hy, pr, a + turn, a + turn + 2.3); g.stroke(); } g.strokeStyle = "rgba(117,164,173,.6)"; g.lineWidth = dpr; g.beginPath(); g.arc(hx, hy, pr * 0.8, 0, TAU); g.stroke();
-    g.fillStyle = "#fff"; for (const s of [-1, 1]) { g.beginPath(); g.arc(hx + s * R, hy, 3 * dpr, 0, TAU); g.fill(); } g.font = `600 ${Math.round(clamp(pr * 0.44, 6.5 * dpr, 13 * dpr))}px ${COND}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("JARVIS", hx, hy + dpr * 0.5); g.textAlign = "left"; g.textBaseline = "alphabetic";
+    ring(g, hx, hy, R * (1 + (busy ? 0.07 * Math.sin(time * 9) : 0)), R, dpr, time);
     // gümüş levha: çalışan (ya da son) araç
-    const name = act ? toolLabel(act.name) : busy ? "DÜŞÜNÜYOR" : ws.state === "listening" ? "DİNLİYOR" : ws.state === "speaking" ? "KONUŞUYOR" : last ? toolLabel(last.name) : "JARVIS HAZIR"; if (name !== big) { big = name; bigT = time; }
     const bad = last?.ok === false && !act && !busy, y = Y + H - lab, strip = clamp(lab * 0.19, 10 * dpr, 13 * dpr), two = W > 330 * dpr, pw = two ? W * 0.56 : W; plate(g, X, y, dpr, { text: big, head: "BAĞLANTI", tail: act ? "SÜRÜYOR · " + secs(now - act.t0) : bad ? "HATA" : last ? "TAMAM · " + secs((last.t1 || now) - last.t0) : `${(ws.on ? ws.wins?.size : ws.deckWins) || 0} PENCERE`, h: lab - strip - 14 * dpr, strip, min: pw * 0.72, fit: pw, bad, chars: Math.ceil((time - bigT) * 26) });
     segBar(g, X, y + lab - 7 * dpr, pw, 5 * dpr, act || busy ? (ws.planF ?? null) : 1, time, { dpr, color: bad ? "214,90,76" : undefined });
     if (two) {   // adres kutusu
@@ -136,6 +141,46 @@ export function linkNet(c, ws) {
       g.font = `300 ${Math.round(clamp(hb * 0.42, 9 * dpr, 15 * dpr))}px ${COND}`; g.fillStyle = "#e8f0f3"; g.fillText(location.host || "yerel", x + 9 * dpr, yb + hb * 0.74, w - 18 * dpr); g.textBaseline = "alphabetic"; whiteBar(g, x + w * 0.2, y + h - 12 * dpr, w * 0.72, 10 * dpr, act || busy ? ws.planF ?? (time * 0.25) % 1 : 1);
     }
   };
+}
+/** Geniş ağda pencerelerin yeri [x, y, büyüklük]: soldakiler Jarvis'in kendisi ve cihazlar, ortadakiler araçlar (yenisi halkaya yakın ve büyük). */
+const SPOT_L = [[0.015, 0.055, 1], [0.165, 0.02, 0.92], [0.09, 0.225, 0.88], [0.0, 0.40, 0.96], [0.315, 0.075, 0.9]], SPOT_T = [[0.345, 0.515, 1.36], [0.265, 0.29, 1.04], [0.0, 0.635, 1], [0.155, 0.47, 0.92], [0.475, 0.735, 0.92]];
+/**
+ * Bağlantı ağı bütün sahneyi kaplayınca (film 1:20, sol monitör): dağınık küçük pencereler, uzun sarkan kablolar, sol altta büyük saydam
+ * pencere, ortada ışın penceresi, sağda gümüş levha ve adres kutusu. Pencerelerdeki her satır gerçektir: durum, model, ölçüm, araç sonucu, proje.
+ */
+function wideNet(g, ws, { X, Y, W, H, dpr, time, dt, now, L, act, last, busy, off, big, bigT, heat }) {
+  const B = ws.bench, T = ws.tele, bw = clamp(W * 0.128, 104 * dpr, 190 * dpr), bh = clamp(H * 0.098, 54 * dpr, 92 * dpr), hx = X + W * 0.305, hy = Y + H * 0.845, R = clamp(H * 0.05, 26 * dpr, 46 * dpr), chars = (w) => Math.floor((w - 9 * dpr) / (5.4 * dpr)), at = ([x, y, k]) => [X + x * W, Y + y * H, bw * k, bh * k];
+  // sol altta büyük saydam pencere: açık başlık şeridi, sağ sütun, halka, içinden geçen ışık çizgisi
+  { const x = X - 6 * dpr, y = Y + H * 0.42, w = W * 0.45, h = H * 0.55, b = g.createLinearGradient(x, y, x + w * 0.5, y + h); b.addColorStop(0, "rgba(28,68,116,.56)"); b.addColorStop(1, "rgba(20,46,92,.42)"); g.fillStyle = b; g.fillRect(x, y, w, h); g.fillStyle = "rgba(84,132,178,.36)"; g.fillRect(x, y, w, 15 * dpr); g.fillRect(x + w - 15 * dpr, y + 15 * dpr, 15 * dpr, h - 15 * dpr); g.fillStyle = "rgba(208,228,236,.6)"; g.fillRect(x + w * 0.04, y + 23 * dpr, w * 0.52, 2.6 * dpr); g.fillStyle = "rgba(206,224,232,.36)"; g.fillRect(x + w * 0.14, y + 15 * dpr, 17 * dpr, 23 * dpr); g.fillStyle = "rgba(6,12,18,.4)"; g.fillRect(x + w * 0.64, y + 30 * dpr, w * 0.29, h - 44 * dpr);
+    g.strokeStyle = "rgba(136,178,222,.44)"; g.lineWidth = dpr; const cx = x + w * 0.34, cy = y + h * 0.5, r = Math.min(w, h) * 0.2; for (const k of [1, 1.06]) { g.beginPath(); g.arc(cx, cy, r * k, 0, TAU); g.stroke(); } const a = time * 0.6; g.strokeStyle = "rgba(220,238,246,.7)"; g.lineWidth = 2 * dpr; g.beginPath(); g.arc(cx, cy, r * 1.03, a, a + 0.7); g.stroke(); const ly = y + h * (0.12 + 0.8 * ((time * 0.11) % 1)); g.fillStyle = "rgba(150,206,232,.12)"; g.fillRect(x, ly, w - 15 * dpr, 16 * dpr); g.fillStyle = "rgba(196,232,244,.4)"; g.fillRect(x, ly, w - 15 * dpr, dpr); }
+  const cpu = T.cpu.at(-1), ram = T.ram.at(-1), F = ws.day?.() || {}, prj = B?.prj && !B.prj.sample ? B.prj : null, S = STATE[ws.state] || up(ws.state), own = [
+    ["SES", S, ws.lastSay ? "“" + ws.lastSay + "”" : "“Hey Jarvis” deyin ya da yazın", ws.state === "listening" || ws.state === "speaking"], ["BEYİN", L.ms ? secs(L.ms) : "", [L.brain || "—", L.model || "", ...(busy ? ["yanıt bekleniyor…"] : [])].filter(Boolean), ws.state === "thinking"],
+    [up(L.where || "BU CİHAZ"), L.live ? "CANLI" : "", [L.host || location.host || "yerel", Number.isFinite(cpu) ? `işlemci %${Math.round(cpu)} · bellek %${Math.round(ram || 0)}` : L.version ? "sürüm " + L.version : ""].filter(Boolean), false],
+    F.next ? ["GÜNÜNÜZ", F.next.when || "", F.next.text, false] : null, prj ? ["PROJE", (prj.parts || prj.components || []).length ? (prj.parts || prj.components).length + " PARÇA" : "", up(prj.name), false, prj] : null].filter(Boolean);
+  const wires = [], drawn = ws.procs.slice(-SPOT_T.length).reverse(), fill = drawn.length < 3 ? (B?.list || []).filter((p) => p.path !== B.prj?.src?.path).slice(0, 4 - drawn.length).map((p) => ({ prj: p })) : [];
+  own.forEach(([t, tag, lines, on, pr], i) => { const h = heat.get(t) || 0, k = h + ((on ? 1 : 0.1) - h) * Math.min(1, dt * 4), [x, y, w, hh] = at(SPOT_L[i]); heat.set(t, k); wires.push(() => [...mini(g, x, y, w, hh, dpr, { title: t, tag, lines: Array.isArray(lines) ? lines : wrap(lines, chars(w)), hot: k, f: on ? null : 1, time, img: pr ? shot(B, B.list.find((p) => p.name === pr.name), w, hh, dpr) : null }), hx - R, hy, { a: 0.4 + k * 0.5, w: 1 + k * 0.8, time: time * (1 + k), dots: on ? 3 : 1, side: -1, sag: 26 + i * 17, twin: i % 2 === 0 }]); });
+  [...drawn, ...fill].forEach((p, i) => {
+    const [x, y, w, h] = at(SPOT_T[i + (drawn.length ? 0 : 1)] || SPOT_T.at(-1)), run = !p.prj && !p.t1, age = p.t0 ? (now - p.t0) / 1000 : 9;
+    wires.push(() => { const pt = p.prj ? mini(g, x, y, w, h, dpr, { title: up(p.prj.name), lines: ["PROJE", (p.prj.files || []).length + " dosya"], f: 1, time, img: shot(B, p.prj, w, h, dpr) }) : mini(g, x, y, w, h, dpr, { title: toolLabel(p.name), tag: secs((p.t1 || now) - p.t0), lines: wrap(run ? p.info || p.name : p.out || p.info || "tamam", chars(w)), hot: run ? 1 : clamp(1 - (now - p.t1) / 2500, 0, 1) * 0.8, bad: p.ok === false, a: clamp(age / 0.3, 0, 1), f: run ? null : 1, time }); return [...pt, hx + R, hy, { a: run ? 0.95 : 0.46, w: run ? 2 : 1, f: clamp(age / 0.45, 0, 1), time: time * (run ? 2 : 0.8), dots: run ? 4 : 1, color: p.ok === false ? "226,110,98" : undefined, side: 1, sag: 26 + i * 16, twin: i < 2 }]; });
+  });
+  const ends = wires.map((f) => f()), sx = X + W * 0.475, sy = Y + H * 0.015, sw = W * 0.255, sh = H * 0.43; burst(g, ws, sx, sy, sw, sh, dpr, time);
+  for (const [x0, y0, x1, y1, o] of ends) loop(g, x0, y0, x1, y1, dpr, Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined))); for (const [a, b, z] of [[0, 1, 30], [2, 0, 52]]) if (ends[a] && ends[b]) loop(g, ends[a][0], ends[a][1], ends[b][0], ends[b][1], dpr, { a: 0.3, sag: z, time: time * 0.5, dots: 1 });
+  loop(g, sx + sw * 0.2, sy + sh + 7 * dpr, hx + R, hy, dpr, { a: act ? 0.8 : 0.42, w: act ? 1.6 : 1, sag: 60, side: 1, time: time * (act ? 1.4 : 0.6), dots: act ? 3 : 1, twin: true });
+  ring(g, hx, hy, R * (1 + (busy ? 0.07 * Math.sin(time * 9) : 0)), R, dpr, time);
+  // sağ orta: gümüş levha, ince çubuk, adres kutusu, görev çubuğu
+  const bad = last?.ok === false && !act && !busy, px = X + W * 0.60, py = Y + H * 0.50, pw = W * 0.385, ph = clamp(H * 0.105, 58 * dpr, 96 * dpr), strip = clamp(ph * 0.17, 10 * dpr, 14 * dpr);
+  plate(g, px, py, dpr, { text: big, head: "BAĞLANTI", tail: act ? "SÜRÜYOR · " + secs(now - act.t0) : bad ? "HATA" : last ? "TAMAM · " + secs((last.t1 || now) - last.t0) : `${ws.wins?.size || 0} PENCERE`, h: ph - strip, strip, min: pw * 0.6, fit: pw, bad, chars: Math.ceil((time - bigT) * 26) }); segBar(g, px, py + ph + 9 * dpr, pw * 0.86, 7 * dpr, act || busy ? (ws.planF ?? null) : 1, time, { dpr, color: bad ? "214,90,76" : undefined });
+  const ax = px + W * 0.03, ay = py + ph + 34 * dpr, aw = W * 0.25, ah = clamp(H * 0.12, 62 * dpr, 100 * dpr), warn = off || bad; g.fillStyle = "rgba(84,108,118,.62)"; g.fillRect(ax, ay, aw, 13 * dpr); g.fillStyle = "rgba(196,214,220,.5)"; for (const u of [0.16, 0.5, 0.83]) g.fillRect(ax + aw * u, ay, dpr, 13 * dpr); g.fillStyle = "rgba(4,8,12,.84)"; g.fillRect(ax + 3 * dpr, ay + 15 * dpr, aw - 6 * dpr, ah - 15 * dpr); g.strokeStyle = "rgba(150,180,190,.45)"; g.lineWidth = dpr; g.strokeRect(ax + 3.5 * dpr, ay + 15.5 * dpr, aw - 7 * dpr, ah - 16 * dpr);
+  g.textBaseline = "alphabetic"; g.font = `500 ${Math.round(10.5 * dpr)}px ${COND}`; g.fillStyle = "rgba(140,172,184,.95)"; g.fillText(up(L.host || L.where || "ADRES"), ax + 12 * dpr, ay + 30 * dpr, aw * 0.5); g.textAlign = "right"; g.font = `600 ${Math.round(10.5 * dpr)}px ${COND}`; g.fillStyle = warn ? "#e2574a" : "rgba(150,214,190,.95)"; g.fillText(off ? "KOPUK" : bad ? "HATA" : L.live ? "CANLI" : "BAĞLI", ax + aw - 12 * dpr, ay + 30 * dpr); g.textAlign = "left"; g.fillStyle = "rgba(78,140,196,.95)"; g.fillRect(ax + 12 * dpr, ay + 37 * dpr, aw * 0.36, 2.4 * dpr); g.font = `300 ${Math.round(clamp(ah * 0.26, 15 * dpr, 24 * dpr))}px ${COND}`; g.fillStyle = "#e8f0f3"; g.fillText(location.host || "yerel", ax + 12 * dpr, ay + ah * 0.8, aw - 24 * dpr); whiteBar(g, ax + aw * 0.16, ay + ah + 9 * dpr, aw * 0.74, 12 * dpr, act || busy ? ws.planF ?? (time * 0.25) % 1 : 1);
+  // sağ altta son olaylar: küçük, soluk satırlar
+  const ox = X + W * 0.745, oy = ay + ah + 40 * dpr, n = Math.floor((Y + H - oy - 4 * dpr) / (13 * dpr)); if (n > 1) ws.lines.slice(-n).forEach((l, i) => { const fresh = clamp(1 - (Date.now() - (l[3] || 0)) / 6000, 0, 1); g.font = `${Math.round(8.5 * dpr)}px ${MONO}`; g.fillStyle = `rgba(176,206,216,${0.42 + fresh * 0.55})`; g.fillText(l[0], ox, oy + i * 13 * dpr); g.fillText(String(l[2]).slice(0, Math.max(8, Math.floor((W * 0.25 - 62 * dpr) / (5.2 * dpr)))), ox + 58 * dpr, oy + i * 13 * dpr); });
+}
+/** Projenin küçük çizimi (mini pencerenin sağında). */
+function shot(B, p, w, h, dpr) { if (!p || !B?.thumb) return null; const iw = Math.round(Math.min(w * 0.55, h * 1.15)), ih = Math.round(h - 15 * dpr); return iw > 20 && ih > 14 ? B.thumb(`${p.path}|${(p.files || []).length}|n`, iw, ih, (z) => B.miniature(p, z, iw, ih, dpr)) : null; }
+/** Jarvis halkası: iki yay, iki beyaz uç. */
+function ring(g, x, y, pr, R, dpr, time) {
+  const turn = Math.sin(time * 0.5) * 0.35; g.fillStyle = "rgba(6,12,18,.82)"; g.beginPath(); g.arc(x, y, pr, 0, TAU); g.fill(); g.strokeStyle = "rgba(238,246,248,.96)"; g.lineWidth = Math.max(1.6 * dpr, pr * 0.1); for (const a of [-1.15, Math.PI - 1.15]) { g.beginPath(); g.arc(x, y, pr, a + turn, a + turn + 2.3); g.stroke(); } g.strokeStyle = "rgba(117,164,173,.6)"; g.lineWidth = dpr; g.beginPath(); g.arc(x, y, pr * 0.8, 0, TAU); g.stroke();
+  g.fillStyle = "#fff"; for (const s of [-1, 1]) { g.beginPath(); g.arc(x + s * R, y, 3 * dpr, 0, TAU); g.fill(); } g.font = `600 ${Math.round(clamp(pr * 0.44, 6.5 * dpr, 15 * dpr))}px ${COND}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("JARVIS", x, y + dpr * 0.5); g.textAlign = "left"; g.textBaseline = "alphabetic";
 }
 /** Işın penceresi: üst üçte biri petrol; tek noktadan çıkan ışınlar son olaylara, beyaz çubuklar son araçlara (boyu süresi) gider. */
 function burst(g, ws, x, y, w, h, dpr, time) {
@@ -211,11 +256,12 @@ export function vitals(c, ws) {
  */
 export function cableLayer(c, ws) {
   const fit = canvasFitter(c, 1.5), list = []; let dirty = false;
+  const ghosts = []; ws.trace = (a, b, ms = 600, delay = 0) => { if (ghosts.length < 14) ghosts.push({ a, b, ms, t0: performance.now() + delay }); };   // taşınan çerçevenin izi
   ws.cable = (from, to, { ms = 2600, ok = true } = {}) => { if (from !== to && list.length < 7 && ws.wins.has(to)) list.push({ from, to, t0: performance.now(), ms, ok }); };
   const rect = (id) => { const w = ws.wins.get(id), e = w?.el; if (!e || w.hidden || !ws.onDesk(w)) return null; return [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight]; };
   return (time) => {
-    if (!list.length) { if (dirty) { const { g, W, H } = fit(); g.clearRect(0, 0, W, H); dirty = false; } return; }
-    const { g, W, H, dpr } = fit(), now = performance.now(); g.clearRect(0, 0, W, H); dirty = true;
+    if (!list.length && !ghosts.length) { if (dirty) { const { g, W, H } = fit(); g.clearRect(0, 0, W, H); dirty = false; } return; }
+    const { g, W, H, dpr } = fit(), now = performance.now(); g.clearRect(0, 0, W, H); dirty = true; trails(g, ghosts, now, dpr);
     for (let i = list.length - 1; i >= 0; i--) {
       const q = list[i], t = (now - q.t0) / q.ms; if (t >= 1) { list.splice(i, 1); continue; } const A = rect(q.from), B = rect(q.to); if (!A || !B) continue;
       const right = B[0] + B[2] / 2 > A[0] + A[2] / 2, over = Math.min(A[0] + A[2], B[0] + B[2]) - Math.max(A[0], B[0]) > Math.min(A[2], B[2]) * 0.5, down = B[1] + B[3] / 2 > A[1] + A[3] / 2;
@@ -223,6 +269,17 @@ export function cableLayer(c, ws) {
       cable(g, ...p.map((v) => v * dpr), dpr, { a: 0.92 * clamp((1 - t) * 4, 0, 1), f: clamp(t * 5, 0, 1), w: 1.7, dots: 3, time: time * 1.8, vert: over, color: q.ok ? "240,248,250" : "240,120,106" });
     }
   };
+}
+
+/** Yeri değişen pencerenin izi: eski yerinden yenisine giden ince çerçeveler, varınca köşelerde beyaz kilit çizgileri. */
+function trails(g, list, now, dpr) {
+  const ease = (t) => 1 - (1 - t) ** 3.2; g.save(); g.lineWidth = dpr;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const q = list[i], t = (now - q.t0) / q.ms; if (t < 0) continue; if (t > 1.5) { list.splice(i, 1); continue; } const at = (u) => { const k = ease(clamp(u, 0, 1)); return q.a.map((v, j) => (v + (q.b[j] - v) * k) * dpr); };
+    for (let j = 1; j <= 4; j++) { const u = t - j * 0.075; if (u <= 0 || u >= 1) continue; const [x, y, w, h] = at(u); g.strokeStyle = `rgba(150,214,228,${0.42 * (1 - j / 5) * (1 - u * 0.6)})`; g.strokeRect(x, y, w, h); }
+    const e = clamp((t - 0.55) / 0.35, 0, 1) * clamp((1.5 - t) / 0.45, 0, 1); if (e > 0) { const [x, y, w, h] = q.b.map((v) => v * dpr), s = Math.min(26 * dpr, w * 0.2, h * 0.2), o = (1 - clamp((t - 0.55) / 0.3, 0, 1)) * 14 * dpr; g.strokeStyle = `rgba(240,250,252,${0.95 * e})`; g.lineWidth = 2 * dpr; g.beginPath(); for (const [cx, cy, dx, dy] of [[x - o, y - o, 1, 1], [x + w + o, y - o, -1, 1], [x - o, y + h + o, 1, -1], [x + w + o, y + h + o, -1, -1]]) { g.moveTo(cx + dx * s, cy); g.lineTo(cx, cy); g.lineTo(cx, cy + dy * s); } g.stroke(); g.lineWidth = dpr; }
+  }
+  g.restore();
 }
 
 // masaüstü → [x, y, w, h, renk, saydamlık, biçim]: çalışma alanının oranları. biçim: 0 düz blok, 1 üstü çizgili, 2 "büyük pencere"
@@ -277,6 +334,22 @@ export function steps(c, ws) {
       seg("a", W * 0.075, y1, W * 0.255, ...A); seg("b", W * 0.004, y2, W * 0.178, ...B); g.fillStyle = "rgba(230,239,241,.95)"; g.fillRect(W * 0.262, y2, W * 0.085, th);
       seg("s", W * 0.545, y1, W * 0.17, "SES", clamp(lv * 240, 0, 100)); seg("j", W * 0.735, y1, W * 0.25, job ? "GÖREV" : "İŞLEM", job ? (ws.planF ?? ((time * 0.3) % 1)) * 100 : all ? (done / all) * 100 : 100, job ? (ws.planF != null ? undefined : "SÜRÜYOR") : `${done}/${all}`); seg("d", W * 0.66, y2, W * 0.336, ...D);
     } else { seg("a", W * 0.004, y1, W * 0.19, ...A); seg("b", W * 0.205, y1, W * 0.17, ...B); seg("s", W * 0.56, y1, W * 0.15, "SES", clamp(lv * 240, 0, 100)); seg("d", W * 0.725, y1, W * 0.27, ...D); }
+  };
+}
+
+// --------------------------------------------------------------- GÜNÜNÜZ
+/** Önce kullanıcı: tarih ve saat, sıradaki iş ve kalan süre, hava, kaldığınız yer. Veri: care.js (ws.day); bilinmeyen satır yazılmaz. */
+export function dayBoard(c, ws) {
+  const fit = canvasFitter(c);
+  return () => {
+    const { g, W, H, dpr } = fit(); g.clearRect(0, 0, W, H); if (W < 60 || H < 50) return; const d = new Date(), D = ws.day?.() || {}, pad = 9 * dpr, w = W - pad * 2, now = d.getTime(), left = (t) => { const m = Math.max(1, Math.round((t - now) / 60000)); return m < 60 ? `${m} DK` : m < 1440 ? `${Math.floor(m / 60)} SA${m % 60 ? ` ${m % 60} DK` : ""}` : `${Math.round(m / 1440)} GÜN`; };
+    // üst şerit: petrol zemin, tarih ve ince büyük saat; altında günün geçen kısmı
+    const th = clamp(H * 0.36, 50 * dpr, 92 * dpr), q = g.createLinearGradient(0, 0, W * 0.6, th); q.addColorStop(0, "rgba(40,112,128,.82)"); q.addColorStop(1, "rgba(26,72,98,.74)"); g.fillStyle = q; g.fillRect(0, 0, W, th); g.fillStyle = "rgba(190,226,234,.16)"; g.fillRect(W * 0.72, 0, W * 0.14, th * 0.4); g.fillStyle = "rgba(196,238,244,.4)"; g.fillRect(0, th - dpr, W, dpr);
+    g.textBaseline = "alphabetic"; g.font = `600 ${Math.round(10 * dpr)}px ${COND}`; g.fillStyle = "rgba(224,242,246,.95)"; g.fillText(up(d.toLocaleDateString("tr-TR", { day: "numeric", month: "long" })), pad, 14 * dpr); g.textAlign = "right"; g.fillText(up(d.toLocaleDateString("tr-TR", { weekday: "long" })), W - pad, 14 * dpr); g.textAlign = "left";
+    const fs = Math.min(th * 0.56, w * 0.32); g.font = `300 ${Math.round(fs)}px ${COND}`; g.fillStyle = "#f4fafb"; g.fillText(d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }), pad - dpr, th - 9 * dpr); if (D.weather) { g.textAlign = "right"; g.font = `300 ${Math.round(fs * 0.72)}px ${COND}`; g.fillText(`${D.weather.temp}°`, W - pad, th - 9 * dpr); g.textAlign = "left"; }
+    const n = D.next, wx = D.weather, rows = [n ? ["SIRADAKİ", left(n.at), n.text, clamp(1 - (n.at - now) / 43200000, 0.03, 1)] : ["SIRADAKİ", "", "Kurulu hatırlatma yok", null], wx && ["HAVA", wx.hi != null ? `${wx.lo}° / ${wx.hi}°` : "", (wx.place ? wx.place + " · " : "") + (wx.desc || `${wx.temp}°`), null], D.project ? ["KALDIĞINIZ YER", `${D.project.step} / ${D.project.steps}`, D.project.name, D.project.step / Math.max(1, D.project.steps)] : D.last ? ["SON PROJE", "", D.last, null] : null].filter(Boolean);
+    const rh = Math.min(44 * dpr, (H - th - 6 * dpr) / rows.length); rows.forEach(([k, v, t, f], i) => { const y = th + 5 * dpr + i * rh; if (y + rh > H + 3 * dpr) return; g.fillStyle = i % 2 ? "rgba(60,110,128,.10)" : "rgba(60,110,128,.2)"; g.fillRect(0, y, W, rh - 3 * dpr); g.fillStyle = "#dcebef"; g.fillRect(0, y, 2.4 * dpr, rh - 3 * dpr); g.font = `600 ${Math.round(clamp(rh * 0.24, 8 * dpr, 9.5 * dpr))}px ${COND}`; g.fillStyle = "rgba(140,186,198,.98)"; g.fillText(k, pad, y + rh * 0.32); if (v) { g.textAlign = "right"; g.fillStyle = "#eef7f9"; g.fillText(v, W - pad, y + rh * 0.32); g.textAlign = "left"; }
+      g.font = `600 ${Math.round(clamp(rh * 0.36, 10 * dpr, 14.5 * dpr))}px ${COND}`; g.fillStyle = "#f2f9fb"; let s = String(t); while (s.length > 4 && g.measureText(s).width > w) s = s.slice(0, -2).trimEnd() + "…"; g.fillText(s, pad, y + rh * 0.72); if (f != null) { g.fillStyle = "rgba(40,84,98,.9)"; g.fillRect(pad, y + rh - 7 * dpr, w, 2 * dpr); g.fillStyle = "#e9f2f4"; g.fillRect(pad, y + rh - 7 * dpr, w * f, 2 * dpr); } });
   };
 }
 

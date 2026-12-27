@@ -10,7 +10,7 @@ import { openGuide, saveGuide } from "./care.js";
 
 const VIEWS = ["top", "front", "side", "iso"];
 /** Ekran eylemlerinin Türkçe adı (aktivite ve günlük için). */
-export const ACTION_TR = { open_app: "aç", close_window: "kapat", minimize_window: "küçült", restore_window: "geri getir", focus_window: "öne al", maximize_window: "büyüt", snap_window: "taşı", minimize_all: "hepsini küçült", arrange: "düzenle", switch_desktop: "masaüstü", move_to_desktop: "masaüstüne taşı", notify: "bildirim", notes: "bildirimler", fullscreen: "tam ekran", reset_layout: "yerleşimi sıfırla", second_screen: "2. monitör", glass: "saydamlık", projects: "projeler", project_open: "proje aç", project_view: "görünüm", project_part: "parça göster", project_run: "projeyi çalıştır", project_steps: "montaj adımı", project_paint: "boya", clear_screen: "temizle", keep_panels: "paneli tut", auto_panels: "otomatik panel", voice_help: "sesli komutlar", hands_free: "eller serbest", voice: "ses", brief: "günün özeti", quiet: "sessizlik" };
+export const ACTION_TR = { open_app: "aç", close_window: "kapat", minimize_window: "küçült", restore_window: "geri getir", focus_window: "öne al", maximize_window: "büyüt", snap_window: "taşı", minimize_all: "hepsini küçült", arrange: "düzenle", switch_desktop: "masaüstü", move_to_desktop: "masaüstüne taşı", notify: "bildirim", notes: "bildirimler", fullscreen: "tam ekran", reset_layout: "yerleşimi sıfırla", second_screen: "2. monitör", glass: "saydamlık", scene: "sahne", projects: "projeler", project_open: "proje aç", project_view: "görünüm", project_part: "parça göster", project_run: "projeyi çalıştır", project_steps: "montaj adımı", project_paint: "boya", clear_screen: "temizle", keep_panels: "paneli tut", auto_panels: "otomatik panel", voice_help: "sesli komutlar", hands_free: "eller serbest", voice: "ses", brief: "günün özeti", quiet: "sessizlik" };
 const fail = (t) => { throw new Error(t); };
 const THIS = /^(bu(nu)?|şu(nu)?|o(nu)?|ekrandaki|proje(yi)?|devre(yi)?|start)$/i;
 const isPanel = (t) => !t || /^(son |bu |açık )?panel(i|e)?$/i.test(t);
@@ -25,7 +25,7 @@ export function screenControl(d) {
   const cmd = async (a, arg) => { const r = await bench.cmd(a, arg); if (!r?.ok) fail(r?.text || "yapılamadı"); return r.text; };
   /** Proje komutu gelince proje sahnesi göz önünde olsun. */
   const stage = () => {
-    director?.settle(true);   // kablo ve malzeme tabloları sahnenin önünden çekilir
+    director?.settle(true); d.onStage?.();   // kablo ve malzeme tabloları sahnenin önünden çekilir, çizim ekranı kaplar
     if (!os()) { if (!deck()) return d.files?.(); d.tab?.("chat"); return deck().scene(); }
     if (ws.vd > 2) ws.setDesk(2);
     const w = ws.wins.get(ws.vd === 2 ? "atolye" : "proje"); if (w?.hidden) ws.show(w.id, true);
