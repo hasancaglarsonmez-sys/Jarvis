@@ -8,6 +8,7 @@ import json
 import pytest
 import websockets
 
+from gemini_rules import live_reason
 from jarvis.config import Config
 
 
@@ -155,9 +156,8 @@ async def test_live_model_fallback(tmp_path, monkeypatch):
         await asyncio.wait_for(ok.wait(), 10)
         assert core.live.model == "yedek-model"
         await core.live.stop()
-    # önce hızlı (düşünmesiz) tam kurulum, sonra düşünme ayarsız, sonra sade kurulum, sonra yedek model
-    assert models_tried[:4] == ["models/olmayan-model", "models/olmayan-model", "models/olmayan-model",
-                                "models/yedek-model"]
+    # "böyle bir model yok" denince aynı modelle boşuna denenmez: hemen yedeğe geçilir
+    assert models_tried == ["models/olmayan-model", "models/yedek-model"]
 
 
 async def test_live_answers_without_thinking_delay(tmp_path, monkeypatch):
@@ -193,6 +193,142 @@ async def test_live_answers_without_thinking_delay(tmp_path, monkeypatch):
         await asyncio.wait_for(ok.wait(), 10)
         await core2.live.stop()
         assert setups[0]["generationConfig"]["thinkingConfig"] == {"thinkingBudget": 0}
+
+
+def fresh(monkeypatch):
+    """Öğrenilen retler testten teste taşınmasın."""
+    from jarvis.live import session as live
+    from jarvis.llm import gemini
+    monkeypatch.setattr(gemini, "REFUSED", {})
+    monkeypatch.setattr(live, "NO_THINK_LIVE", set())
+    monkeypatch.setattr(live.asyncio, "sleep", _nap)
+    return gemini
+
+
+_sleep = asyncio.sleep
+
+
+async def _nap(t, *a):
+    await _sleep(min(t, 0.02))
+
+
+def google(setups, ok, extra=lambda setup: ""):
+    """Gerçek Google kadar katı sahte sunucu: araç kurallarına uymayan kurulumu aynı biçimde reddeder."""
+    async def handler(ws):
+        setup = json.loads(await ws.recv())["setup"]
+        setups.append(setup)
+        why = extra(setup) or live_reason(setup)
+        if why:
+            await ws.close(1007, why)
+            return
+        await ws.send(json.dumps({"setupComplete": {}}))
+        ok.set()
+        await ws.wait_closed()
+    return handler
+
+
+def decls(setup):
+    return [d for t in setup.get("tools") or [] for d in t["functionDeclarations"]]
+
+
+async def test_live_setup_passes_google_rules_first_time(tmp_path, monkeypatch):
+    """v1.9.0'da bir aracın boş seçeneği (enum[0]: cannot be empty) yüzünden Canlı Mod hiç açılmıyordu."""
+    fresh(monkeypatch)
+    setups, ok = [], asyncio.Event()
+    async with websockets.serve(google(setups, ok), "127.0.0.1", 0) as server:
+        core, events = make_core(tmp_path, monkeypatch, server.sockets[0].getsockname()[1], ["m"])
+        await core.live.start()
+        await asyncio.wait_for(ok.wait(), 10)
+        await core.live.stop()
+    assert len(setups) == 1 and len(decls(setups[0])) > 60
+    where = next(d for d in decls(setups[0]) if d["name"] == "jarvis_settings")["parameters"]["properties"]["where"]
+    assert where["enum"] == ["pc", "phone"]
+    assert not [e for e in events if e["type"] == "error"]
+
+
+async def test_live_survives_a_tool_google_dislikes(tmp_path, monkeypatch):
+    """Bilinmeyen bir kural bir aracı reddettirirse o araç sadeleşir, yine olmazsa çıkar; gerisi çalışır."""
+    gemini = fresh(monkeypatch)
+    setups, ok = [], asyncio.Event()
+
+    def picky(setup):
+        for i, d in enumerate(decls(setup)):
+            if d["name"] == "current_time" or (d["name"] == "delegate_task" and "enum" in json.dumps(d)):
+                return f"* BidiGenerateContentRequest.setup.tools[0].function_declarations[{i}].parameters: yeni bir kural"
+        return ""
+
+    async with websockets.serve(google(setups, ok, picky), "127.0.0.1", 0) as server:
+        core, events = make_core(tmp_path, monkeypatch, server.sockets[0].getsockname()[1], ["m"])
+        await core.live.start()
+        await asyncio.wait_for(ok.wait(), 10)
+        await core.live.stop()
+        assert len(setups) == 3 and gemini.REFUSED == {"current_time": 2}
+        names = {d["name"] for d in decls(setups[-1])}
+        assert "current_time" not in names and {"delegate_task", "end_live", "show_plan"} <= names
+        assert "thinkingConfig" in setups[-1]["generationConfig"], "araç yüzünden hızlı yanıt ayarı kaybolmasın"
+        from jarvis.live import session as live
+        assert not live.NO_THINK_LIVE
+        assert not [e for e in events if e["type"] == "error"]
+
+
+async def test_live_talks_even_without_tools(tmp_path, monkeypatch):
+    """Hiçbir araç tarifi kabul edilmezse bile konuşma açılır ve kullanıcıya söylenir."""
+    fresh(monkeypatch)
+    setups, ok = [], asyncio.Event()
+    async with websockets.serve(google(setups, ok, lambda s: "Function calling is not supported" if decls(s) else ""),
+                                "127.0.0.1", 0) as server:
+        core, events = make_core(tmp_path, monkeypatch, server.sockets[0].getsockname()[1], ["m", "n"])
+        await core.live.start()
+        await asyncio.wait_for(ok.wait(), 10)
+        await core.live.stop()
+    assert "tools" not in setups[-1] and setups[-1]["model"] == "models/m" and len(setups) <= 3
+    assert any(e["type"] == "llm_notice" and "araç" in e["text"] for e in events)
+
+
+@pytest.mark.parametrize("reason,tries,says", [
+    ("API key not valid. Please pass a valid API key.", 1, "anahtarı kabul edilmedi"),
+    ("User location is not supported for the API use.", 1, "bölgede"),
+    ("You exceeded your current quota, please check your plan and billing details.", 2, "kotanız"),
+    ("models/m is not found for API version v1beta, or is not supported for bidiGenerateContent.", 2, "“m” modeli"),
+    ("The service is currently unavailable.", 5, "yoğun"),
+])
+async def test_live_failure_is_told_once_and_page_learns_it_closed(tmp_path, monkeypatch, reason, tries, says):
+    fresh(monkeypatch)
+    setups = []
+    async with websockets.serve(google(setups, asyncio.Event(), lambda s: reason), "127.0.0.1", 0) as server:
+        core, events = make_core(tmp_path, monkeypatch, server.sockets[0].getsockname()[1], ["m", "n"])
+        await core.live.start()
+        await asyncio.wait_for(core.live._task, 10)
+    assert len(setups) == tries, "sebep belliyken boşuna denenmez"
+    errors = [e["message"] for e in events if e["type"] == "error"]
+    assert len(errors) == 1 and errors[0].startswith("Canlı Mod açılamadı: ") and says in errors[0]
+    states = [(e["active"], e["state"]) for e in events if e["type"] == "live_state"]
+    assert states[0] == (True, "connecting") and states[-1] == (False, "off"), "CANLI düğmesi açık kalıyordu"
+    assert "listening" not in [s for _, s in states]
+
+
+async def test_live_replaces_a_voice_google_removed(tmp_path, monkeypatch):
+    fresh(monkeypatch)
+    setups, ok = [], asyncio.Event()
+    voice = lambda s: s["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"]  # noqa: E731
+    async with websockets.serve(google(setups, ok, lambda s: "Requested voice api_name 'Eski' is not available"
+                                       if voice(s) == "Eski" else ""), "127.0.0.1", 0) as server:
+        core, _ = make_core(tmp_path, monkeypatch, server.sockets[0].getsockname()[1], ["m"])
+        core.cfg.live.voice = "Eski"
+        await core.live.start()
+        await asyncio.wait_for(ok.wait(), 10)
+        await core.live.stop()
+    assert [voice(s) for s in setups] == ["Eski", "Charon"]
+
+
+def test_live_refusal_reasons():
+    import pathlib
+
+    from jarvis.live.refusal import refusal_kind, refusal_text
+    cases = json.loads((pathlib.Path(__file__).parent / "fixtures/live_refusals.json").read_text(encoding="utf-8"))
+    assert {c["reason"]: refusal_kind(c["reason"]) for c in cases} == {c["reason"]: c["kind"] for c in cases}
+    assert "model adını" in refusal_text(cases[2]["reason"], "x") and "model adını" not in refusal_text(cases[0]["reason"], "x")
+    assert "cannot be empty" in refusal_text(cases[0]["reason"])
 
 
 async def test_live_requires_gemini_key(tmp_path, monkeypatch):

@@ -114,7 +114,9 @@ export class LocalBackend {
     try { final = images.length ? "" : await this.direct(text, signal); quick = !!final; if (!final) final = await this.loop(msgs, { tier, signal }); }
     catch (e) {
       final = e.name === "AbortError" ? "Görev durduruldu." : "";
-      if (!final) this.emit({ type: "error", message: e.message || String(e) });
+      // yanıt alınamadı: sebebi sohbette Jarvis söyler (hafızaya yazılmaz), teknik ayrıntı günlükte kalır
+      if (!final && e.say) { console.warn("yanıt alınamadı:", e.message); this.emit({ type: "assistant_message", text: e.say, final: true, ok: false, elapsed: +((performance.now() - t0) / 1000).toFixed(1) }); }
+      else if (!final) this.emit({ type: "error", message: e.message || String(e) });
     } finally {
       this.busy = false; this.ctrl = null;
       if (final) {

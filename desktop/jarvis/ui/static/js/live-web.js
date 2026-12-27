@@ -1,7 +1,8 @@
 // Tarayıcıda Canlı Mod (Gemini Live API, WebSocket): sürekli dinleme + sesli yanıt + görüntü.
 // Görüntü kaynağı: kamera açıksa kamera (Jarvis sizi görür, istenirse kendiliğinden yorumlar),
 // değilse PC bağlıysa PC ekranı (PC araçlarıyla telefondan yönetim). Kamera oturum içinde aç/kapa/çevir.
-import { functionDeclarations } from "./llm.js";
+import { functionDeclarations, learnRefused } from "./llm.js";
+import { refusalKind, refusalText } from "./live-refusal.js";
 import { EchoGate, SpokenLog, isEcho, isHallucination } from "./echo.js";
 import { timbreNode } from "./timbre.js";
 import { LABELS, VoiceError, VoiceLine } from "./voices.js";
@@ -61,11 +62,20 @@ const CAM_IDLE_MS = 3000, CAM_MOVED = 7;
 export function camFrameDue({ now, talking, acting, lastUser = -1e9, sentAt = -1e9, moved, nudge }) {
   return !!(talking || acting || nudge || moved || now - (lastUser ?? -1e9) < 5000 || now - (sentAt ?? -1e9) >= CAM_IDLE_MS);
 }
-const NO_THINK_KEY = "jarvis.live.nothink";
+const NO_THINK_KEY = "jarvis.live.nothink2";   // (eski anahtar, araç hatası yüzünden her modeli yanlışlıkla işaretlemişti)
 const PC_WAIT_MS = 60000;    // PC uzun işi kendisi arka plana alır (jobs.py); eski PC sürümü almazsa telefon alır
 const LATE_QUIET_MS = 1200;  // arka planda biten iş söz arasında söylenir: bu kadar sessizlik beklenir
 export const noThinkLive = () => { try { return JSON.parse(localStorage.getItem(NO_THINK_KEY) || "[]"); } catch { return []; } };
 const markNoThinkLive = (m) => { try { localStorage.setItem(NO_THINK_KEY, JSON.stringify([...new Set([...noThinkLive(), m])].slice(-20))); } catch { /* */ } };
+const DEFAULT_VOICE = "Charon", TOOL_LEVELS = ["full", "simple", "none"];
+/** Denenecek kurulumlar, en iyiden en sadeye (session.py → attempts ile aynı). think: "düşünmeden yanıt" ayarı;
+ *  minimal: isteğe bağlı alanlar olmadan; tools: full · simple (yalnız tür ve açıklama) · none (araçsız). */
+export function attempts(models) {
+  const out = [], at = (model, o = {}) => out.push({ model, think: false, minimal: false, tools: "full", ...o });
+  for (const m of models) { if (!noThinkLive().includes(m)) at(m, { think: true }); at(m); at(m, { minimal: true }); }
+  if (models.length) { at(models[0], { tools: "simple" }); at(models[0], { minimal: true, tools: "simple" }); at(models[0], { minimal: true, tools: "none" }); }
+  return out;
+}
 export const RESUME_CUT = "[sistem notu] Az önce duyduğun söz senin kendi sesinin yankısıydı, kullanıcı bir şey söylemedi; onu yok say. Kesilen cevabını kaldığın yerden kısaca tamamla, baştan başlama.";
 const SPARE_MAX = 24000 * 2 * 40;   // dış ses konuşurken modelin kendi sesinden saklanan en çok (40 sn)
 const STALL_MS = 3000;       // bu kadar mikrofon parçası gelmezse ses kesilmiş say (iPhone: arama, Siri, kulaklık…)
@@ -99,7 +109,7 @@ export class WebLive {
   async start() {
     if (this.active) return;
     if (!this.apiKey) { this.emit({ type: "error", message: "Canlı Mod için Ayarlar'a Gemini API anahtarı girin." }); return; }
-    this.stopping = false;
+    this.stopping = this.opened = false;
     this.setState("connecting");
     try {
       await this.setupAudio();
@@ -119,7 +129,7 @@ export class WebLive {
       }
       await this.loop();
     } catch (e) {
-      this.emit({ type: "error", message: "Canlı Mod: " + (e.message || e) });
+      this.emit({ type: "error", message: `Canlı Mod ${this.opened ? "kapandı" : "açılamadı"}: ` + (e.message || e) });
       this.cleanup();
     }
   }
@@ -133,27 +143,42 @@ export class WebLive {
   async stop() { this.stopping = true; this.flushPending(); try { this.ws?.close(); } catch { /* */ } this.cleanup(); }
 
   async loop() {
-    const models = [this.model, ...FALLBACK.filter((m) => m !== this.model)];
-    let idx = 0, minimal = false, fails = 0;
+    let plan = attempts([...new Set([this.model, ...FALLBACK].filter(Boolean))]), fails = 0;
+    this.drops = 0;
     while (!this.stopping) {
-      const think = !minimal && !noThinkLive().includes(models[idx]);
-      const res = await this.session(models[idx], minimal, think);
+      const at = plan[0], t0 = Date.now(), res = await this.session(at);
       if (this.stopping) break;
-      if (res === "rejected") {
-        if (think) { markNoThinkLive(models[idx]); continue; }   // "düşünmeden yanıt" kabul edilmedi: onsuz dene
-        if (!minimal) { minimal = true; continue; }
-        idx++; minimal = false; this.handle = null;
-        if (idx >= models.length) throw new Error("Canlı Mod modeli kabul edilmedi (Ayarlar → Canlı Mod modeli).");
-      } else if (res === "error") {
-        if (++fails > 4) throw new Error("bağlantı kurulamıyor");
+      if (res === "rejected" && refusalKind(this.why) !== "busy") {
+        plan = this.afterRefusal(plan, this.why);
+        if (!plan.length) throw new Error(refusalText(this.why, this.model));
+        if (plan[0].model !== at.model) this.handle = null;
+      } else if (res !== "closed" || Date.now() - t0 < 5000) {   // bağlanılamadı ya da açılır açılmaz kapandı
+        if (++fails > 4) throw new Error(this.why && refusalKind(this.why) !== "other" ? refusalText(this.why, this.model) : "Google'a bağlanamıyorum; internet bağlantınıza bakın.");
         this.setState("connecting");
         await new Promise((r) => setTimeout(r, 800 * fails));
       } else fails = 0;
     }
     this.cleanup();
   }
+  /** Reddedilen denemeden sonra kalan plan (boşsa vazgeçilir). Sebep belliyse boşuna denenmez (session.py ile aynı). */
+  afterRefusal(plan, reason) {
+    const at = plan[0], kind = refusalKind(reason);
+    if (["key", "region", "access"].includes(kind)) return [];
+    if (kind === "model" || kind === "quota") return plan.filter((a) => a.model !== at.model);   // sıradaki modele geç
+    if (kind === "voice" && (this.voice || DEFAULT_VOICE) !== DEFAULT_VOICE) { this.voice = DEFAULT_VOICE; return plan; }   // seçili ses kaldırılmış olabilir
+    if (kind === "tools") {
+      if (/search/i.test(reason) && !this.noSearch) { this.noSearch = true; return plan; }   // yerleşik Google araması bu modelde yok
+      // beğenilmeyen araç sadeleştirildi/ayıklandı: aynı deneme yinelenir; üst üste gelirse bütün tarifler sadeleşir
+      if (++this.drops <= 12 && at.tools !== "none" && learnRefused(reason, this.decls || []).length)
+        return this.drops < 4 || at.tools !== "full" ? plan : [{ ...at, tools: "simple" }, ...plan.slice(1)];
+      const rest = plan.slice(1), fewer = rest.filter((a) => TOOL_LEVELS.indexOf(a.tools) > TOOL_LEVELS.indexOf(at.tools));
+      return fewer.length ? fewer : rest.filter((a) => a.model !== at.model);
+    }
+    if (at.think) this.unthink = at.model;   // bu ayarsız açılırsa öğrenilir
+    return plan.slice(1);
+  }
 
-  toolDecls() {
+  toolDecls(simple = false) {
     // web_search yerine yerleşik googleSearch; PC bağlıyken pc_task yerine PC'nin delegate_task'ı kullanılır.
     const skip = new Set(["web_search", "read_url", ...(this.pcTools.size ? ["pc_task"] : [])]);
     // noLive: ses modeli büyük JSON tarif yazamaz (ör. design_3d); onun yerine sade 'liveOnly' sürümü verilir
@@ -161,20 +186,23 @@ export class WebLive {
     const local = this.tools.filter((t) => !skip.has(t.name) && (t.own || !this.pcTools.has(t.name)) && !t.noLive), own = new Set(local.filter((t) => t.own).map((t) => t.name));
     const specs = [...(this.pcSpecs || []).filter((s) => !own.has(s.name)), ...local.map(({ name, description, parameters }) => ({ name, description, parameters })),
       { name: "end_live", description: "Canlı modu kapatır.", parameters: { type: "object", properties: { reason: { type: "string", description: "Sebep" } } } }];
-    return functionDeclarations(specs);
+    return functionDeclarations(specs, simple);
   }
 
-  session(model, minimal, think = false) {
+  session({ model, minimal, think, tools }) {
     return new Promise((resolve) => {
+      this.why = "";
       const ws = new WebSocket(`${WS}?key=${encodeURIComponent(this.apiKey)}`);
       this.ws = ws;
       let ready = false;
       ws.onopen = () => {
+        this.decls = tools === "none" ? [] : this.toolDecls(tools === "simple");
+        const kit = [...(minimal || this.noSearch ? [] : [{ googleSearch: {} }]), ...(this.decls.length ? [{ functionDeclarations: this.decls }] : [])];
         const setup = {
           model: model.startsWith("models/") ? model : "models/" + model,
-          generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: this.voice || "Charon" } } } },
+          generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: this.voice || DEFAULT_VOICE } } } },
           systemInstruction: { parts: [{ text: this.systemPrompt }] },
-          tools: minimal ? [{ functionDeclarations: this.toolDecls() }] : [{ googleSearch: {} }, { functionDeclarations: this.toolDecls() }],
+          ...(kit.length ? { tools: kit } : {}),
         };
         // yerel ses modeli yanıttan önce varsayılan olarak düşünür: her yanıt 1-3 sn gecikiyordu
         if (think) setup.generationConfig.thinkingConfig = { ...LIVE_THINKING };
@@ -188,7 +216,13 @@ export class WebLive {
       ws.onmessage = async (m) => {
         let msg;
         try { msg = JSON.parse(typeof m.data === "string" ? m.data : await m.data.text()); } catch { return; }
-        if (msg.setupComplete) { ready = true; this.usedModel = model; this.setState("listening"); this.startVideo(); return; }
+        if (msg.setupComplete) {
+          ready = true; this.usedModel = model;
+          if (!think && this.unthink === model) markNoThinkLive(model);   // ret gerçekten düşünme ayarındandı: bir daha gönderme
+          this.unthink = "";
+          if (tools === "none" && !this.opened) this.emit({ type: "llm_notice", text: "Google araç listesini kabul etmedi: Canlı Mod bu kez yalnız konuşuyor. İşler için yazılı sohbeti kullanın." });
+          this.opened = true; this.setState("listening"); this.startVideo(); return;
+        }
         if (msg.serverContent) this.onContent(msg.serverContent);
         if (msg.toolCall) { this.turnOk = true; this.runTools(msg.toolCall.functionCalls || []); }
         for (const id of msg.toolCallCancellation?.ids || []) this.dropped.add(id);
@@ -196,7 +230,7 @@ export class WebLive {
         if (msg.goAway) { try { ws.close(); } catch { /* */ } }
       };
       ws.onclose = (e) => {
-        this.stopVideo();
+        this.stopVideo(); this.why = e.reason || "";
         if (!ready) resolve(e.code === 1006 ? "error" : "rejected");
         else resolve("closed");
       };

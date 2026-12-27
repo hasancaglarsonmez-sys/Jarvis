@@ -44,11 +44,23 @@ class Provider(ABC):
         """Arayüzde gösterilecek ek durum (ör. Gemini'nin o an kullandığı ücretsiz model)."""
         return {}
 
+    def _new_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(timeout=httpx.Timeout(self.timeout, connect=15.0))
+
     @property
     def client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
-            self._client = httpx.AsyncClient(timeout=httpx.Timeout(self.timeout, connect=15.0))
+            self._client = self._new_client()
         return self._client
+
+    async def renew(self):
+        """Kopan bağlantının havuzunu bırak: sıradaki istek yeni bağlantıyla gider."""
+        old, self._client = self._client, None
+        if old is not None:
+            try:
+                await old.aclose()
+            except Exception:
+                pass
 
     async def aclose(self):
         if self._client is not None:

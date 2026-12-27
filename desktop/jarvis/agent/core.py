@@ -328,9 +328,9 @@ class Agent:
             await self._status(session, "idle")
             raise
         except LLMError as e:
-            msg = f"Yapay zekâ servisine ulaşamadım: {e}"
-            await bus.emit("error", message=str(e))
-            await self._finish(session, text, msg, started)
+            log.warning("yanıt alınamadı: %s", e)
+            msg = e.say or f"Yapay zekâ servisine ulaşamadım: {e}"
+            await self._finish(session, text, msg, started, keep=False)
             return msg
         except Exception as e:  # pragma: no cover - beklenmeyen hatalar
             log.exception("agent hatası")
@@ -342,12 +342,14 @@ class Agent:
             inbox.clear()
 
     async def _finish(self, session: str, user_text: str, reply: str, started: float,
-                      fast: bool = False):
-        self.memory.add_message(session, "assistant", reply)
+                      fast: bool = False, keep: bool = True):
+        if keep:       # "servise ulaşamadım" yazısı Jarvis'in sözü değil: sonraki konuşmanın bağlamına girmesin
+            self.memory.add_message(session, "assistant", reply)
         self.last_reply = reply
         await self.bus.emit("assistant_message", text=reply, session=session, final=True,
                             elapsed=round(time.time() - started, 2), fast=fast,
-                            provider=self.router.last_provider, model=self.router.last_model)
+                            provider=self.router.last_provider if keep else None,
+                            model=self.router.last_model if keep else None)
         await self._status(session, "idle")
 
     def _ctx(self, session: str, source: str) -> ToolContext:

@@ -23,12 +23,13 @@ import json
 import logging
 import re
 import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional
 
 from ..agent import prompts
 from ..agent.jobs import Job, care_text, finished_text, is_slow, title_of
 from ..agent.osvoice import confirm_answer, confirm_question
-from ..llm.gemini import function_declarations
+from ..llm.gemini import function_declarations, learn_refused
 from ..llm.types import ToolSpec
 from ..tools.registry import ToolResult
 from ..voice import engines
@@ -36,6 +37,7 @@ from ..voice.echo import SENSITIVITY, EchoGate, SpokenLog, is_echo, is_hallucina
 from ..voice.player import Speaker, rms as _rms
 from ..voice.timbre import Timbre
 from ..voice.tts import LiveVoice, failure_note, say_direct, synth
+from .refusal import refusal_kind, refusal_text
 
 if TYPE_CHECKING:
     from ..app import JarvisCore
@@ -74,7 +76,29 @@ IDLE_NOTE = "Sessizlik oldu; “Hey Jarvis” deyince yine buradayım."
 
 
 class SetupRejected(Exception):
-    """Model veya kurulum alanı reddedildi (sıradaki modeli / sade kurulumu dene)."""
+    """Google kurulumu reddetti: sebebine göre sıradaki deneme (bkz. attempts, LiveSession._after_refusal)."""
+
+
+@dataclass(frozen=True)
+class Attempt:
+    """Bir kurulum denemesi. tools: full (bütün tarifler) · simple (yalnız tür ve açıklama) · none (araçsız)."""
+    model: str
+    think: bool = False     # "düşünmeden yanıt" ayarı gönderilsin mi (hızlı yanıt)
+    minimal: bool = False   # yazı dökümü, oturum sürdürme gibi isteğe bağlı alanlar olmadan
+    tools: str = "full"
+
+
+def attempts(models: list[str]) -> list[Attempt]:
+    """Denenecek kurulumlar, en iyiden en sadeye. Hiçbiri olmazsa Jarvis araçsız da olsa konuşabilsin."""
+    out: list[Attempt] = []
+    for m in models:
+        if m not in NO_THINK_LIVE:
+            out.append(Attempt(m, think=True))
+        out += [Attempt(m), Attempt(m, minimal=True)]
+    for m in models[:1]:
+        out += [Attempt(m, tools="simple"), Attempt(m, minimal=True, tools="simple"),
+                Attempt(m, minimal=True, tools="none")]
+    return out
 
 
 # ------------------------------------------------------------------- ses
@@ -133,6 +157,8 @@ SPARE_MAX = OUT_RATE * 2 * 25   # dış ses başlamazsa çalınmak üzere saklan
 # (bu oturum boyunca bir daha denenmez). live-web.js ile aynı.
 LIVE_THINKING = {"thinkingBudget": 0}
 NO_THINK_LIVE: set[str] = set()
+DEFAULT_VOICE = "Charon"
+TOOL_LEVELS = ("full", "simple", "none")
 # Jarvis'in sözünü kesen sesin yazısı geç gelir: kesintiden bu kadar sonrasına kadar gelen yazı,
 # yankı denetiminde "Jarvis konuşurken duyuldu" sayılır (ör. "Efendim stabilite")
 CUT_ECHO_S = 4.0
@@ -189,6 +215,11 @@ class LiveSession:
         self._spare = bytearray()  # dış ses hiç başlayamazsa çalınacak model sesi
         self._timbre = Timbre(core.cfg.voice.timbre)
         self._voice_name = core.cfg.live.voice   # kurulumda bildirilen model sesi
+        self._bad_voice = ""      # Google'ın kabul etmediği ses adı (yerine DEFAULT_VOICE konuşur)
+        self._decls: list[dict] = []   # son kurulumda gönderilen araç tarifleri (ret sırası bunlara göre)
+        self._drops = 0           # bu açılışta araç yüzünden kaç kez reddedildi
+        self._unthink = ""        # "düşünmeden" ayarıyla reddedilen model (onsuz açılırsa öğrenilir)
+        self._opened = False      # bu açılışta gerçekten bağlanıldı mı
         self._turn_over = True    # sunucuya göre yanıt bitti (dış ses hâlâ konuşuyor olabilir)
         self._turn_no = 0
         self._ctx = None
@@ -365,7 +396,7 @@ class LiveSession:
         old, self._voice = self._voice, self._make_voice()
         if old is not None:
             await old.aclose()
-        if self._voice is None and self._ws is not None and self._voice_name != self.core.cfg.live.voice:
+        if self._voice is None and self._ws is not None and self._voice_name != self._model_voice():
             log.info("Canlı Mod: ses değişti, bağlantı yenileniyor")
             asyncio.create_task(self._renew())
 
@@ -481,6 +512,7 @@ class LiveSession:
         loop = asyncio.get_running_loop()
         self._ctx = ToolContext(core.cfg, core.bus, core.agent, session="live", source="live",
                                 loop=loop)
+        self._opened = False
         await self._set_state("connecting")
         if core.voice:
             core.voice.set_paused(True)
@@ -497,44 +529,40 @@ class LiveSession:
                 self.mic.start()
             except Exception as e:
                 raise RuntimeError(f"Ses aygıtı açılamadı: {e}") from e
-            models = [cfg.model] + [m for m in cfg.fallback_models if m and m != cfg.model]
-            idx, minimal, failures = 0, False, 0
+            models = list(dict.fromkeys(m for m in [cfg.model, *cfg.fallback_models] if m))
+            plan, failures, self._drops = attempts(models), 0, 0
             while not self._stopping:
-                think = models[idx] not in NO_THINK_LIVE and not minimal
+                at = plan[0]
                 try:
-                    self.model = models[idx]
-                    await self._session(models[idx], minimal, think)
+                    self.model = at.model
+                    await self._session(at.model, at.minimal, at.think, at.tools)
                     failures = 0
                 except SetupRejected as e:
-                    log.warning("Live kurulumu reddedildi (%s, sade=%s, hızlı=%s): %s",
-                                models[idx], minimal, think, e)
-                    if think:   # model "düşünmeden yanıt" ayarını kabul etmedi: onsuz dene, öğren
-                        NO_THINK_LIVE.add(models[idx])
-                        continue
-                    if not minimal:
-                        minimal = True
-                        continue
-                    idx, minimal = idx + 1, False
-                    if idx >= len(models):
-                        raise RuntimeError("Canlı Mod modeli kabul edilmedi. Ayarlar → Canlı Mod "
-                                           f"bölümünden model adını kontrol edin. Son hata: {e}")
-                    self._handle = None
+                    log.warning("Live kurulumu reddedildi (%s): %s", at, e)
+                    plan = self._after_refusal(plan, str(e))
+                    if not plan:
+                        raise RuntimeError(refusal_text(str(e), cfg.model)) from e
+                    if plan[0].model != at.model:
+                        self._handle = None
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:
                     if self._stopping:
                         break
+                    if self._opened and time.time() - self._session_at > 30:
+                        failures = 0        # uzun süredir konuşuluyordu: saatler içindeki kopmalar birikmesin
                     failures += 1
                     log.info("Live bağlantısı koptu (%s), yeniden bağlanılıyor…", e)
                     if failures > 4:
-                        raise RuntimeError(f"Canlı Mod bağlantısı kurulamıyor: {e}") from e
+                        raise RuntimeError(refusal_text(str(e), cfg.model) if refusal_kind(str(e)) != "other" else
+                                           f"Google'a bağlanamıyorum; internet bağlantınıza bakın. ({e})") from e
                     await self._set_state("connecting")
                     await asyncio.sleep(min(8, 0.8 * failures))
         except asyncio.CancelledError:
             pass
         except Exception as e:
             log.warning("Canlı Mod hatası: %s", e)
-            await core.bus.emit("error", message=f"Canlı Mod: {e}")
+            await core.bus.emit("error", message=f"Canlı Mod {'kapandı' if self._opened else 'açılamadı'}: {e}")
         finally:
             # Kapatılırken yarım kalan söz ve yanıt da sohbete/hafızaya yazılsın (eskiden kayboluyordu)
             try:
@@ -572,12 +600,41 @@ class LiveSession:
                 core.voice.set_paused(False)
             self.state = "off"
             note = {"note": IDLE_NOTE} if self._idle_s < 0 else {}
-            await core.bus.emit("live_state", **self.status(), **note)
+            # active burada elle: bu görev daha bitmediği için status() "açık" diyordu; hata verince CANLI
+            # düğmesi kırmızı kalıyor, arayüz kapandığını hiç öğrenmiyordu
+            await core.bus.emit("live_state", **{**self.status(), "active": False}, **note)
             lost, self._first = self._first, ""
             if lost and not self._idle_s < 0:   # bağlanılamadı: söylenen söz kaybolmasın, normal yoldan yapılsın
                 core.submit(lost, source="voice")
 
     # ------------------------------------------------------------ kurulum
+    def _model_voice(self) -> str:
+        want = self.core.cfg.live.voice or DEFAULT_VOICE
+        return DEFAULT_VOICE if want == self._bad_voice else want
+
+    def _after_refusal(self, plan: list[Attempt], reason: str) -> list[Attempt]:
+        """Reddedilen denemeden sonra kalan plan (boşsa vazgeçilir). Sebep belliyse boşuna denenmez."""
+        at, kind = plan[0], refusal_kind(reason)
+        if kind in ("key", "region", "access"):
+            return []
+        if kind in ("model", "quota"):          # bu model olmuyor: sıradaki modele geç
+            return [a for a in plan if a.model != at.model]
+        if kind == "voice" and self._voice_name != DEFAULT_VOICE:
+            self._bad_voice = self._voice_name  # seçili ses kaldırılmış olabilir: varsayılanla aynı deneme
+            return plan
+        if kind == "tools":
+            self._drops += 1
+            if self._drops <= 12 and at.tools != "none" and learn_refused(reason, self._decls):
+                # beğenilmeyen araç sadeleştirildi/ayıklandı: aynı deneme yinelenir. Ret sebebi yalnız ilk
+                # sorunu gösterir; üst üste gelirse bütün tarifler sadeleştirilir
+                return plan if self._drops < 4 or at.tools != "full" else \
+                    [Attempt(at.model, at.think, at.minimal, "simple"), *plan[1:]]
+            fewer = [a for a in plan[1:] if TOOL_LEVELS.index(a.tools) > TOOL_LEVELS.index(at.tools)]
+            return fewer or [a for a in plan[1:] if a.model != at.model]
+        if at.think:
+            self._unthink = at.model            # bu ayarsız açılırsa öğrenilir (_session)
+        return plan[1:]
+
     def tool_specs(self, remote: bool = False) -> list[ToolSpec]:
         """Canlı Mod araçları; remote=True: telefondaki Canlı Mod için (end_live orada)."""
         specs = self._tool_specs()
@@ -620,19 +677,21 @@ class LiveSession:
             user_name=core.cfg.agent.user_name, facts=facts, source="voice", extra=extra,
             workspace=str(core.cfg.workspace_dir), base=prompts.LIVE, agent_cfg=core.cfg.agent)
 
-    def _setup(self, model: str, minimal: bool, think: bool = False) -> dict:
+    def _setup(self, model: str, minimal: bool, think: bool = False, tools: str = "full") -> dict:
         cfg = self.core.cfg.live
-        self._voice_name = cfg.voice
+        self._voice_name = self._model_voice()
         gen: dict[str, Any] = {
             "responseModalities": ["AUDIO"],
-            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": cfg.voice}}},
+            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": self._voice_name}}},
         }
+        self._decls = [] if tools == "none" else function_declarations(self._tool_specs(), tools == "simple")
         setup: dict[str, Any] = {
             "model": model if model.startswith("models/") else f"models/{model}",
             "generationConfig": gen,
             "systemInstruction": {"parts": [{"text": self._system_prompt()}]},
-            "tools": [{"functionDeclarations": function_declarations(self._tool_specs())}],
         }
+        if self._decls:
+            setup["tools"] = [{"functionDeclarations": self._decls}]
         if think:
             # Yerel ses modeli yanıttan önce varsayılan olarak düşünür: her yanıt 1-3 sn gecikiyordu
             gen["thinkingConfig"] = dict(LIVE_THINKING)
@@ -649,7 +708,7 @@ class LiveSession:
                 gen["mediaResolution"] = cfg.media_resolution
         return {"setup": setup}
 
-    async def _session(self, model: str, minimal: bool, think: bool = False):
+    async def _session(self, model: str, minimal: bool, think: bool = False, tools: str = "full"):
         import websockets  # type: ignore
         url = f"{WS_URL}?key={self.api_key()}"
         try:
@@ -659,15 +718,26 @@ class LiveSession:
             raise ConnectionError(f"bağlanılamadı: {type(e).__name__}") from None
         self._ws = ws
         try:
-            await ws.send(json.dumps(self._setup(model, minimal, think)))
+            await ws.send(json.dumps(self._setup(model, minimal, think, tools)))
             try:
                 first = json.loads(await asyncio.wait_for(ws.recv(), 20))
             except websockets.ConnectionClosed as e:
-                reason = getattr(e.rcvd, "reason", "") if getattr(e, "rcvd", None) else str(e)
-                raise SetupRejected(reason or str(e)) from None
+                if getattr(e, "rcvd", None) is None:     # kapanış iletisi yok: ret değil, kopan bağlantı
+                    raise ConnectionError(f"bağlantı koptu: {e}") from None
+                reason = e.rcvd.reason or str(e)
+                if refusal_kind(reason) == "busy":       # sunucu yoğun: kurulumda sorun yok, birazdan yine dene
+                    raise ConnectionError(reason) from None
+                raise SetupRejected(reason) from None
             if "setupComplete" not in first:
                 raise SetupRejected(json.dumps(first)[:300])
             log.info("Canlı Mod bağlandı: %s%s", model, " (devam)" if self._handle else "")
+            if not think and self._unthink == model:
+                NO_THINK_LIVE.add(model)      # ret gerçekten düşünme ayarındandı: bir daha gönderme
+            self._unthink = ""
+            if tools == "none" and not self._opened:
+                await self.core.bus.emit("llm_notice", text="Google araç listesini kabul etmedi: Canlı Mod bu kez "
+                                         "yalnız konuşuyor. Bilgisayar işleri için yazılı sohbeti kullanın.")
+            self._opened = True
             await self._set_state("listening")
             self._session_at = time.time()
             self._last_frame_hash = ""

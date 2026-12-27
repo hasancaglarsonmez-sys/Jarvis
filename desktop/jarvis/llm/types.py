@@ -90,13 +90,17 @@ class LLMResponse:
 
 
 class LLMError(Exception):
-    """Sağlayıcı hatası. retryable=True ise router başka sağlayıcıya geçebilir."""
+    """Sağlayıcı hatası. retryable=True ise router başka sağlayıcıya geçebilir.
+    say: kullanıcıya söylenecek kısa sebep (llm/errors.py); net: ağ hatasının türü (connect, timeout, cut)."""
 
     def __init__(self, message: str, *, status: int | None = None, retryable: bool = False,
                  tools_unsupported: bool = False, provider: str = "",
-                 retry_at: float | None = None):
+                 retry_at: float | None = None, say: str = "", net: str = "", streamed: bool = False):
         super().__init__(message)
         self.retry_at = retry_at
+        self.say = say
+        self.net = net
+        self.streamed = streamed   # yanıtın bir bölümü kullanıcıya gitmişti (aynı istek yinelenmez)
         self.status = status
         self.retryable = retryable
         self.tools_unsupported = tools_unsupported

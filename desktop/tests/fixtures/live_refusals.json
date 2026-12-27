@@ -1,0 +1,22 @@
+[
+  {"reason": "* BidiGenerateContentRequest.setup.tools[0].function_declarations[56].parameters.properties[where].enum[0]: cannot be empty", "kind": "tools"},
+  {"reason": "Duplicate function declaration found: current_time", "kind": "tools"},
+  {"reason": "models/gemini-live-1 is not found for API version v1beta, or is not supported for bidiGenerateContent. Call ListModels", "kind": "model"},
+  {"reason": "model is not found for API version v1beta", "kind": "model"},
+  {"reason": "API key not valid. Please pass a valid API key.", "kind": "key"},
+  {"reason": "API Key not found. Please pass a valid API key.", "kind": "key"},
+  {"reason": "API key expired. Please renew the API key.", "kind": "key"},
+  {"reason": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to", "kind": "quota"},
+  {"reason": "Resource has been exhausted (e.g. check quota).", "kind": "quota"},
+  {"reason": "User location is not supported for the API use.", "kind": "region"},
+  {"reason": "Generative Language API has not been used in project 1 before or it is disabled.", "kind": "access"},
+  {"reason": "Your project has been denied access. Please contact support.", "kind": "access"},
+  {"reason": "Invalid JSON payload: unknown field thinkingConfig", "kind": "thinking"},
+  {"reason": "Thinking is not enabled for models/gemini-live-1", "kind": "thinking"},
+  {"reason": "* BidiGenerateContentRequest.setup.generation_config.speech_config.voice_config.prebuilt_voice_config.voice_name: unknown", "kind": "voice"},
+  {"reason": "The service is currently unavailable.", "kind": "busy"},
+  {"reason": "Internal error encountered.", "kind": "busy"},
+  {"reason": "Deadline expired before operation could complete.", "kind": "busy"},
+  {"reason": "Request contains an invalid argument.", "kind": "other"},
+  {"reason": "", "kind": "other"}
+]

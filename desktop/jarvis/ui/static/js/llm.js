@@ -5,10 +5,50 @@
 import { poolFor, pool, classifyError, isGemma } from "./gemini-free.js";
 
 export class LLMError extends Error {
-  constructor(message, { status = 0, toolsUnsupported = false, provider = "", retryAt = 0 } = {}) {
+  constructor(message, { status = 0, toolsUnsupported = false, provider = "", retryAt = 0, say = "", net = "", streamed = false } = {}) {
     super(message); this.status = status; this.toolsUnsupported = toolsUnsupported; this.provider = provider; this.retryAt = retryAt;
+    this.say = say; this.net = net; this.streamed = streamed;   // say: kullanıcıya söylenecek kısa sebep; net: connect | timeout
   }
 }
+
+// ---------------------------------------------------- hataların insanca açıklaması (PC: llm/errors.py)
+const LABELS = { chatgpt: "ChatGPT", claude: "Claude", gemini: "Gemini", abacus: "Abacus.AI", freellmapi: "FreeLLMAPI" };
+export const providerLabel = (name) => LABELS[name] || name || "Yapay zekâ";
+/** fetch hatası: tarayıcı sebebi söylemez ("Failed to fetch", Safari'de "Load failed"). */
+export function netError(name, e, { url = "", streamed = false, timeout = false } = {}) {
+  let host = "", local = false;
+  try { const u = new URL(url); host = u.host; local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname); } catch { /* adres yok */ }
+  const mixed = globalThis.location?.protocol === "https:" && url.startsWith("http:");
+  const say = timeout ? "zamanında yanıt vermedi"
+    : streamed ? "bağlantı yanıt tamamlanmadan koptu"
+    : mixed ? `bu sayfadan ${host} adresine erişilemiyor (güvenli sayfa http adresini açamaz)`
+    : local ? `program çalışmıyor (${host} yanıt vermiyor)`
+    : globalThis.navigator?.onLine === false ? "internet bağlantısı yok" : "sunucuya bağlanamadım; internet bağlantınıza bakın";
+  return new LLMError(`${name}: ${say}${e?.message ? ` [${e.message}]` : ""}`, { provider: name, say, net: timeout ? "timeout" : "connect", streamed });
+}
+/** Tek cümlelik Türkçe sebep (sağlayıcı adı olmadan). */
+export function explainError(e) {
+  if (e.say) return e.say;
+  const text = String(e.message || e), low = text.toLowerCase();
+  if (e.status === 429 || /usage limit|quota/.test(low)) return "kullanım sınırı doldu; " + (e.retryAt ? new Date(e.retryAt).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) + " gibi" : "biraz sonra") + " yeniden açılır";
+  if ([401, 403].includes(e.status)) return "anahtar kabul edilmedi; Ayarlar → Yapay zekâ bölümünden yeniden girin";
+  if ([500, 502, 503, 504, 529].includes(e.status)) return "sunucusu şu an yoğun";
+  return (e.provider && text.startsWith(e.provider + ":") ? text.slice(e.provider.length + 1).trim() : text).slice(0, 240);
+}
+export function allFailed(errors) {
+  return "Şu an hiçbir yapay zekâ servisinden yanıt alamıyorum:\n" + errors.map((e) => `- **${providerLabel(e.provider)}:** ${explainError(e)}.`).join("\n")
+    + "\n\nBirazdan yeniden deneyin; sürerse Ayarlar → Yapay zekâ bölümünden başka bir sağlayıcı ekleyebilirsiniz.";
+}
+/** Sessiz kalan isteği keser: her parça süreyi baştan başlatır. */
+function patience(signal, ms) {
+  const c = new AbortController(); let t = 0; const o = { signal: c.signal, late: false };
+  const stop = () => c.abort();
+  o.poke = () => { clearTimeout(t); t = setTimeout(() => { o.late = true; c.abort(); }, ms); };
+  o.done = () => { clearTimeout(t); signal?.removeEventListener("abort", stop); };
+  if (signal?.aborted) c.abort(); else signal?.addEventListener("abort", stop, { once: true });
+  o.poke(); return o;
+}
+const QUICK_MS = 45000, SLOW_MS = 120000;   // bu kadar sessiz kalan model bırakılır (PC ile aynı)
 const uid = () => "call_" + Math.random().toString(36).slice(2, 12);
 
 export async function* sse(resp) {
@@ -63,35 +103,63 @@ export const promptTools = {
 
 // ------------------------------------------------------------------- Gemini
 const SCHEMA_KEYS = new Set(["description", "enum", "properties", "required", "items", "nullable", "minimum", "maximum", "minItems", "maxItems", "format"]);
-export function geminiSchema(s) {
-  if (!s || typeof s !== "object") return s;
-  const out = {};
+/** Seçenek listesi: Google boş değeri ("") kabul etmez ve bir tanesi bile BÜTÜN isteği reddettirir. */
+const options = (v) => [...new Set((Array.isArray(v) ? v : []).filter((x) => x != null).map((x) => String(x).trim()).filter(Boolean))];
+/** JSON şema → Gemini şeması (PC: llm/gemini.py ile aynı). simple: yalnız tür ve açıklama (ayrıntısı reddedilen araç). */
+export function geminiSchema(s, simple = false) {
+  if (!s || typeof s !== "object" || Array.isArray(s)) return { type: "STRING" };
+  const out = {}, notes = [];
+  let type = Array.isArray(s.type) ? (s.type.find((t) => t !== "null") || "string") : s.type;
+  if (!type) type = s.properties ? "object" : s.items ? "array" : "string";
+  type = String(type).toLowerCase();
   for (const [k, v] of Object.entries(s)) {
     if (!SCHEMA_KEYS.has(k)) continue;
-    if (k === "properties") out.properties = Object.fromEntries(Object.entries(v).map(([pk, pv]) => [pk, geminiSchema(pv)]));
-    else if (k === "items") out.items = geminiSchema(v);
-    else if (k === "enum") out.enum = v.map(String);
-    else out[k] = v;
+    if (k === "properties") out.properties = Object.fromEntries(Object.entries(v || {}).filter(([pk]) => pk).map(([pk, pv]) => [pk, geminiSchema(pv, simple)]));
+    else if (k === "items") out.items = geminiSchema(v, simple);
+    else if (k === "enum") {
+      const vals = options(v);
+      if (vals.length && !simple && type === "string") out.enum = vals;
+      else if (vals.length) notes.push("Seçenekler: " + vals.join(", "));   // liste yalnız metin türünde olabilir
+    } else if (k === "description") { if (v) out.description = String(v); }
+    else if (!simple || k === "required") out[k] = v;
   }
-  let type = Array.isArray(s.type) ? (s.type.find((t) => t !== "null") || "string") : s.type;
-  if (!type) type = out.properties ? "object" : "string";
+  if (notes.length) out.description = [out.description, ...notes].filter(Boolean).join(" ");
   if (type === "object" && !Object.keys(out.properties || {}).length) {
     return { type: "STRING", description: ((s.description || "") + " (JSON metni)").trim() };
   }
-  out.type = String(type).toUpperCase();
-  if (out.required && out.properties) {
-    out.required = out.required.filter((r) => r in out.properties);
+  if (type === "array") out.items ||= { type: "STRING" };
+  out.type = type.toUpperCase();
+  if (out.required) {
+    out.required = out.required.filter((r) => r in (out.properties || {}));
     if (!out.required.length) delete out.required;
   }
   return out;
 }
-export function functionDeclarations(tools) {
-  return tools.map((t) => {
-    const d = { name: t.name, description: t.description };
-    const p = geminiSchema(t.parameters);
+
+// Google'ın geri çevirdiği araçlar: 1 = sade tarifle yeniden dene, 2 = gönderme. Sayfa açık kaldıkça hatırlanır
+// (yazılı sohbet ve Canlı Mod ortak kullanır); bir araç yüzünden bütün Jarvis susmasın.
+export const REFUSED = new Map();
+const TOOL_NAME = /^[A-Za-z_][A-Za-z0-9_.:-]{0,63}$/, MAX_TOOLS = 128;
+export function functionDeclarations(tools, simple = false) {
+  const seen = new Set(), out = [];
+  for (const t of tools) {
+    const level = REFUSED.get(t.name) || 0;
+    if (level > 1 || seen.has(t.name) || !TOOL_NAME.test(t.name || "")) continue;
+    seen.add(t.name);
+    const d = { name: t.name, description: t.description || t.name };
+    const p = geminiSchema(t.parameters || { type: "object" }, simple || level > 0);
     if (p.type === "OBJECT" && Object.keys(p.properties || {}).length) d.parameters = p;
-    return d;
-  });
+    out.push(d);
+  }
+  return out.slice(0, MAX_TOOLS);
+}
+/** Ret metnindeki "function_declarations[56]…" sıra numaralarından araçları bulur: ilk rette tarifi sadeleşir,
+ *  yine reddedilirse çıkarılır. → adları (boşsa ret bir araçtan değildi). */
+export function learnRefused(reason, decls) {
+  const names = [...new Set([...String(reason || "").matchAll(/function_?declarations\[(\d+)\]/gi)].map((m) => decls[+m[1]]?.name).filter(Boolean))];
+  for (const n of names) REFUSED.set(n, (REFUSED.get(n) || 0) + 1);
+  if (names.length) console.warn("Gemini araç tarifini reddetti:", names.join(", "), String(reason).slice(0, 300));
+  return names;
 }
 
 /** Hızlı katmanda düşünme payı (PC: llm/gemini.py ile aynı): 2.x → bütçe, 3.x → düzey. "gemini-flash-latest"
@@ -161,7 +229,7 @@ export class GeminiProvider {
   /** fn(model) dener; kota/yoğunluk hatasında sıradaki ücretsiz modele geçer. */
   async rotate(tier, configured, fn, { skip = () => false } = {}) {
     const p = this.pool, first = configured;
-    let chain = [first], expanded = this.cfg.autoSwitch === false, tried = new Set(), waited = false;
+    let chain = [first], expanded = this.cfg.autoSwitch === false, tried = new Set(), waited = false, silent = 0;
     for (;;) {
       const m = chain.find((x) => !tried.has(x) && !pool.cooling(p, x) && !skip(x));
       if (!m) {
@@ -182,7 +250,8 @@ export class GeminiProvider {
         return r;
       } catch (e) {
         if (e.name === "AbortError" || e.streamed) throw e;
-        const info = this.cfg.autoSwitch === false ? null : classifyError(e.status, e.message);
+        let info = this.cfg.autoSwitch === false || e.net ? null : classifyError(e.status, e.message);
+        if (e.net === "timeout" && this.cfg.autoSwitch !== false && ++silent < 2) info = { kind: "overloaded", until: Date.now() + 60000, why: "yanıt vermedi" };
         if (!info) throw e;
         pool.mark(p, m, info);
       }
@@ -212,32 +281,55 @@ export class GeminiProvider {
     const stream = !!onText;
     const flow = native || !tools.length;   // araçsız yanıtta ayıklanacak araç çağrısı yok: metin parça parça iletilir
     const url = `${this.base}/models/${model}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}`;
-    const post = () => fetch(url, { method: "POST", signal, headers: { "Content-Type": "application/json", "x-goog-api-key": this.cfg.apiKey }, body: JSON.stringify(body) });
-    let resp = await post();
-    while (!resp.ok && resp.status === 400 && body.generationConfig) {
-      const t = await resp.text();
-      if (!/thinking/i.test(t)) throw new LLMError(`${this.name} HTTP 400: ${t.slice(0, 400)}`, { status: 400, provider: this.name });
-      const next = THINK_NEXT[thinkMode(model)] || "none";
-      THINK_MODE.set(model, next);
-      const th = thinkingFor(model, tier, next);
-      if (th) body.generationConfig = { thinkingConfig: th }; else delete body.generationConfig;
-      resp = await post();
-    }
-    if (!resp.ok) {
-      const t = await resp.text();
-      throw new LLMError(`${this.name} HTTP ${resp.status}: ${t.slice(0, 400)}`, { status: resp.status, provider: this.name });
-    }
-    const chunks = [];
-    if (stream) {
-      try {
-        for await (const ev of sse(resp)) {
-          let j; try { j = JSON.parse(ev); } catch { continue; }
-          chunks.push(j);
-          if (flow) for (const p of j.candidates?.[0]?.content?.parts || []) if (p.text && !p.thought) onText(p.text);
+    const wait = patience(signal, tier === "fast" || tier === "game" ? QUICK_MS : SLOW_MS);
+    const post = async () => {
+      for (let cut = 0; ; cut++) {   // yanıt başlamadan kopan bağlantı yeniden denenir (mobil ağ, uykudan dönüş)
+        wait.poke();
+        try { return await fetch(url, { method: "POST", signal: wait.signal, headers: { "Content-Type": "application/json", "x-goog-api-key": this.cfg.apiKey }, body: JSON.stringify(body) }); } catch (e) {
+          if (wait.late) throw netError(this.name, null, { timeout: true });
+          if (e.name === "AbortError") throw e;
+          if (cut >= 2 || globalThis.navigator?.onLine === false) throw netError(this.name, e);
+          await new Promise((r) => setTimeout(r, 400 * (cut + 1)));
         }
-      } catch (e) { if (chunks.length) e.streamed = true; throw e; }
-    } else chunks.push(await resp.json());
-    return this.parse(chunks, model, native, flow ? null : onText);
+      }
+    };
+    try {
+      const resp = await this.accepted(post, { model, tier, body, tools, native });
+      const chunks = stream ? await this.collect(resp, wait, flow ? onText : null) : [await resp.json()];
+      return this.parse(chunks, model, native, flow ? null : onText);
+    } finally { wait.done(); }
+  }
+  /** İsteği gönderir; Google bir aracı ya da düşünme ayarını beğenmezse onu ayıklayıp yeniden gönderir. */
+  async accepted(post, { model, tier, body, tools, native }) {
+    for (let n = 0; ; n++) {
+      const resp = await post();
+      if (resp.ok) return resp;
+      const t = await resp.text();
+      if (resp.status === 400 && native && n < 12 && learnRefused(t, body.tools[0].functionDeclarations).length) {
+        body.tools = [{ functionDeclarations: functionDeclarations(tools) }];
+      } else if (resp.status === 400 && body.generationConfig && /thinking/i.test(t)) {
+        const next = THINK_NEXT[thinkMode(model)] || "none";
+        THINK_MODE.set(model, next);
+        const th = thinkingFor(model, tier, next);
+        if (th) body.generationConfig = { thinkingConfig: th }; else delete body.generationConfig;
+      } else throw new LLMError(`${this.name} HTTP ${resp.status}: ${t.slice(0, 400)}`, { status: resp.status, provider: this.name });
+    }
+  }
+  /** Akan yanıtı toplar; onText verilirse metni parça parça iletir. */
+  async collect(resp, wait, onText) {
+    const chunks = [];
+    try {
+      for await (const ev of sse(resp)) {
+        wait.poke();
+        let j; try { j = JSON.parse(ev); } catch { continue; }
+        chunks.push(j);
+        if (onText) for (const p of j.candidates?.[0]?.content?.parts || []) if (p.text && !p.thought) onText(p.text);
+      }
+    } catch (e) {
+      if (e.name === "AbortError" && !wait.late) { if (chunks.length) e.streamed = true; throw e; }
+      throw netError(this.name, e, { streamed: chunks.length > 0, timeout: wait.late });
+    }
+    return chunks;
   }
 
   parse(chunks, model, native, onText) {
@@ -386,7 +478,7 @@ export class OpenAIProvider {
     let resp;
     try { resp = await fetch(this.base + "/chat/completions", { method: "POST", headers, body: JSON.stringify(body), signal }); } catch (e) {
       if (e.name === "AbortError") throw e;
-      throw new LLMError(`${this.name}: bağlanılamadı (CORS/ağ). ${location.protocol === "https:" && this.base.startsWith("http:") ? "HTTPS sayfadan HTTP adrese erişilemez." : ""}`, { provider: this.name });
+      throw netError(this.name, e, { url: this.base });
     }
     if (!resp.ok) {
       const t = await resp.text();
@@ -458,10 +550,11 @@ export class Router {
       } catch (e) {
         if (e.name === "AbortError") throw e;
         this.cool[p.name] = e.retryAt ? Math.min(e.retryAt, Date.now() + 900000) : Date.now() + (e.status === 429 ? 45000 : [401, 403].includes(e.status) ? 600000 : 10000);
-        errors.push(`${p.name}: ${e.message}`);
+        if (e.net === "connect") this.cool[p.name] = Date.now() + (globalThis.navigator?.onLine === false ? 5000 : 30000);
+        e.provider ||= p.name; errors.push(e);
         if (streamed) throw e;
       }
     }
-    throw new LLMError("Tüm sağlayıcılar başarısız:\n" + errors.join("\n"));
+    throw new LLMError("Tüm sağlayıcılar başarısız:\n" + errors.map((e) => `${e.provider}: ${e.message}`).join("\n"), { say: allFailed(errors) });
   }
 }

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Optional
 
 from .base import Provider
 from .cli_providers import ClaudeCodeProvider, CodexProvider
+from .errors import all_failed
 from .gemini import GeminiProvider
 from .openai_compat import OpenAICompatProvider
 from .types import LLMError, LLMResponse, Message, TextCallback, ToolSpec
@@ -61,7 +62,7 @@ class LLMRouter:
         ready = [p for p in candidates if self._cooldown.get(p.name, 0) <= now]
         if not ready:  # hepsi soğumadaysa yine de en erken açılanı dene
             ready = sorted(candidates, key=lambda p: self._cooldown.get(p.name, 0))
-        errors: list[str] = []
+        errors: list[LLMError] = []
         for p in ready:
             try:
                 resp = await p.chat(messages, tools, tier=tier, on_text=on_text,
@@ -75,18 +76,21 @@ class LLMRouter:
                 return resp
             except LLMError as e:
                 log.warning("LLM sağlayıcı hatası (%s): %s", p.name, e)
-                errors.append(str(e))
+                errors.append(e if e.provider else LLMError(str(e), status=e.status, provider=p.name,
+                                                            retry_at=e.retry_at, say=e.say))
                 if e.retry_at:
                     self._cooldown[p.name] = min(e.retry_at, time.time() + 900)
                 elif e.status == 429:
                     self._cooldown[p.name] = time.time() + 45
                 elif e.status in (401, 403):
                     self._cooldown[p.name] = time.time() + 600
+                elif e.net == "connect":
+                    self._cooldown[p.name] = time.time() + 60   # kapalı program her sözde beklenmesin
                 elif e.retryable:
                     self._cooldown[p.name] = time.time() + 10
                 continue
-        raise LLMError("Tüm sağlayıcılar başarısız oldu:\n- " + "\n- ".join(errors),
-                       provider="router")
+        raise LLMError("Tüm sağlayıcılar başarısız oldu:\n- " + "\n- ".join(map(str, errors)),
+                       provider="router", say=all_failed(errors))
 
     async def aclose(self):
         for p in self.providers.values():

@@ -15,6 +15,7 @@ import httpx
 
 from .base import (Provider, StreamGuard, iter_sse, parse_prompt_tool_calls,
                    prompt_tools_instructions, render_prompt_tool_history)
+from .errors import net_error
 from .types import LLMError, LLMResponse, Message, TextCallback, ToolCall, ToolSpec, maybe_await
 
 PRESETS: dict[str, dict[str, Any]] = {
@@ -176,6 +177,9 @@ class OpenAICompatProvider(Provider):
                 if e.status in (500, 502, 503) and attempt < 2:
                     await asyncio.sleep(1.5 * (attempt + 1))
                     continue
+                if e.net == "cut" and not e.streamed and attempt < 1:
+                    await self.renew()      # yanıt başlamadan kopan bağlantı: yenisiyle bir kez daha
+                    continue
                 raise
         raise last or LLMError(f"{self.name}: yanıt alınamadı", retryable=True)
 
@@ -184,8 +188,7 @@ class OpenAICompatProvider(Provider):
             r = await self.client.post(f"{self.base_url}/chat/completions",
                                        headers=self._headers(), json=payload)
         except httpx.HTTPError as e:
-            raise LLMError(f"{self.name}: bağlantı hatası: {e}", retryable=True,
-                           provider=self.name) from e
+            raise net_error(self.name, e, url=self.base_url) from e
         if r.status_code != 200:
             raise self._http_error(r.status_code, r.text)
         data = r.json()
@@ -251,8 +254,7 @@ class OpenAICompatProvider(Provider):
                             if fn.get("arguments"):
                                 slot["args"] += fn["arguments"]
         except httpx.HTTPError as e:
-            raise LLMError(f"{self.name}: akış hatası: {e}", retryable=True,
-                           provider=self.name) from e
+            raise net_error(self.name, e, url=self.base_url, streamed=bool(text_parts or acc)) from e
         if guard:
             await guard.flush()
         text = "".join(text_parts)

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from typing import Any
 
@@ -20,12 +21,15 @@ import httpx
 
 from .base import (Provider, StreamGuard, iter_sse, parse_prompt_tool_calls,
                    prompt_tools_instructions, render_prompt_tool_history)
-from .gemini_free import ModelPool, classify_error, is_gemma
+from .errors import net_error
+from .gemini_free import ModelPool, QuotaInfo, classify_error, is_gemma
 from .types import LLMError, LLMResponse, Message, TextCallback, ToolCall, ToolSpec, maybe_await
 
 log = logging.getLogger("jarvis.llm.gemini")
 MODELS_TTL = 6 * 3600
 WAIT_MAX = 25.0  # tüm modeller doluysa en fazla bu kadar bekleyip yeniden dener
+QUICK_TIMEOUT = 45.0  # hızlı katmanda model bu kadar sessiz kalırsa sıradaki model denenir
+SILENT_MAX = 2   # arka arkaya bu kadar model sessiz kalırsa sorun modelde değildir
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
@@ -33,28 +37,52 @@ _ALLOWED_SCHEMA_KEYS = {"type", "description", "enum", "properties", "required",
                         "nullable", "minimum", "maximum", "minItems", "maxItems", "anyOf"}
 
 
-def to_gemini_schema(schema: Any) -> Any:
-    """JSON Schema -> Gemini Schema (OpenAPI alt kümesi)."""
+_TOOL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.:-]{0,63}$")
+MAX_TOOLS = 128   # bir istekte en çok bu kadar işlev kabul ediliyor
+
+
+def _options(value: Any) -> list[str]:
+    """Seçenek listesi: Google boş değeri ("") kabul etmez ve bir tanesi bile BÜTÜN isteği reddettirir."""
+    vals = [str(v).strip() for v in (value if isinstance(value, (list, tuple)) else []) if v is not None]
+    return list(dict.fromkeys(v for v in vals if v))
+
+
+def to_gemini_schema(schema: Any, simple: bool = False) -> Any:
+    """JSON Schema -> Gemini Schema (OpenAPI alt kümesi).
+    simple: yalnız tür ve açıklama (seçenek listesi, sınırlar yok) — ayrıntısı reddedilen araç için."""
     if not isinstance(schema, dict):
-        return schema
+        return {"type": "STRING"}
     out: dict[str, Any] = {}
     typ = schema.get("type")
     if isinstance(typ, list):  # ["string", "null"]
         non_null = [t for t in typ if t != "null"]
         typ = non_null[0] if non_null else "string"
-        out["nullable"] = True
+        if not simple:
+            out["nullable"] = True
+    notes: list[str] = []
     for key, value in schema.items():
         if key not in _ALLOWED_SCHEMA_KEYS or key == "type":
             continue
         if key == "properties":
-            out["properties"] = {k: to_gemini_schema(v) for k, v in value.items()}
+            out["properties"] = {k: to_gemini_schema(v, simple) for k, v in (value or {}).items() if k}
         elif key == "items":
-            out["items"] = to_gemini_schema(value)
+            out["items"] = to_gemini_schema(value, simple)
         elif key == "anyOf":
-            out["anyOf"] = [to_gemini_schema(v) for v in value]
+            opts = [to_gemini_schema(v, simple) for v in value or []]
+            if simple or not opts:
+                typ = typ or (opts[0].get("type", "STRING") if opts else "STRING")
+            else:
+                out["anyOf"] = opts
         elif key == "enum":
-            out["enum"] = [str(v) for v in value]
-        else:
+            vals = _options(value)
+            if vals and not simple and str(typ or "string").lower() == "string":
+                out["enum"] = vals
+            elif vals:   # seçenek listesi yalnız metin türünde olabilir: açıklamada söylenir
+                notes.append("Seçenekler: " + ", ".join(vals))
+        elif key == "description":
+            if value:
+                out["description"] = str(value)
+        elif not (simple and key not in ("required",)):
             out[key] = value
     if typ:
         out["type"] = str(typ).upper()
@@ -62,27 +90,53 @@ def to_gemini_schema(schema: Any) -> Any:
         out["type"] = "OBJECT"
     elif "anyOf" not in out:
         out["type"] = "STRING"
+    if notes:
+        out["description"] = " ".join(x for x in (out.get("description", ""), *notes) if x)
     if out.get("type") == "OBJECT" and not out.get("properties"):
         # Gemini boş OBJECT kabul etmez -> serbest JSON metni
-        out = {"type": "STRING", "description": (schema.get("description", "") +
+        out = {"type": "STRING", "description": (str(schema.get("description") or "") +
                                                  " (JSON metni olarak)").strip()}
-    if "required" in out and "properties" in out:
-        out["required"] = [r for r in out["required"] if r in out["properties"]]
+    if out.get("type") == "ARRAY":
+        out.setdefault("items", {"type": "STRING"})
+    if "required" in out:
+        out["required"] = [r for r in out["required"] or [] if r in out.get("properties", {})]
         if not out["required"]:
             out.pop("required")
     return out
 
 
-def function_declarations(tools) -> list[dict]:
+# Google'ın geri çevirdiği araçlar: 1 = sade tarifle yeniden dene, 2 = gönderme. Program açık kaldıkça hatırlanır
+# (yazılı sohbet ve Canlı Mod ortak kullanır); bir araç yüzünden bütün Jarvis susmasın.
+REFUSED: dict[str, int] = {}
+_DECL_AT = re.compile(r"function_?declarations\[(\d+)\]", re.I)
+
+
+def function_declarations(tools, simple: bool = False) -> list[dict]:
     """ToolSpec listesi -> Gemini functionDeclarations (REST ve Live API ortak)."""
-    decls = []
+    decls, seen = [], set()
     for t in tools:
-        d: dict[str, Any] = {"name": t.name, "description": t.description}
-        params = to_gemini_schema(t.parameters)
+        level = REFUSED.get(t.name, 0)
+        if level > 1 or t.name in seen or not _TOOL_NAME.match(t.name):
+            continue
+        seen.add(t.name)
+        d: dict[str, Any] = {"name": t.name, "description": t.description or t.name}
+        params = to_gemini_schema(t.parameters, simple or level > 0)
         if params.get("type") == "OBJECT" and params.get("properties"):
             d["parameters"] = params
         decls.append(d)
-    return decls
+    return decls[:MAX_TOOLS]
+
+
+def learn_refused(reason: str, decls: list[dict]) -> list[str]:
+    """Ret metnindeki "function_declarations[56]…" sıra numaralarından araçları bulur; ilk rette tarifi
+    sadeleştirilir, yine reddedilirse araç çıkarılır. Dönen: adları (boşsa ret bir araçtan değildi)."""
+    names = [decls[i]["name"] for i in dict.fromkeys(int(n) for n in _DECL_AT.findall(reason or ""))
+             if i < len(decls)]
+    for n in names:
+        REFUSED[n] = REFUSED.get(n, 0) + 1
+    if names:
+        log.warning("Gemini araç tarifini reddetti (%s): %s", ", ".join(names), reason[:300])
+    return names
 
 
 def _result_object(content: str) -> dict:
@@ -251,7 +305,8 @@ class GeminiProvider(Provider):
         chain = [first]
         expanded = not self.auto_switch  # diğer modeller yalnızca gerekince keşfedilir
         tried: list[str] = []
-        waited = False
+        waited, silent = False, 0
+        wait = min(QUICK_TIMEOUT, self.timeout) if tier in ("fast", "game", "vision") else self.timeout
         while True:
             m = next((x for x in chain if x not in tried and not self.pool.cooling(x)), None)
             if m is None:
@@ -271,9 +326,13 @@ class GeminiProvider(Provider):
             tried.append(m)
             try:
                 resp = await self._chat_model(m, messages, tools, on_text, temperature,
-                                              max_tokens, thinking)
+                                              max_tokens, thinking, wait)
             except LLMError as e:
-                info = classify_error(e.status, str(e)) if self.auto_switch else None
+                info = classify_error(e.status, str(e)) if self.auto_switch and not e.net else None
+                if e.net == "timeout" and self.auto_switch and not e.streamed:
+                    silent += 1
+                    if silent < SILENT_MAX:
+                        info = QuotaInfo("overloaded", time.time() + 60, "yanıt vermedi")
                 if info is None:
                     raise
                 self.pool.mark(m, info)
@@ -301,52 +360,68 @@ class GeminiProvider(Provider):
         return known.get(model) or ("budget" if model.startswith("gemini-2") else "level")
 
     async def _chat_model(self, model, messages, tools, on_text, temperature, max_tokens,
-                          thinking) -> LLMResponse:
+                          thinking, wait: float | None = None) -> LLMResponse:
         attempt_thinking = thinking
-        for attempt in range(4):
+        busy = cuts = refusals = 0
+        while True:
             payload, native = self._payload(messages, tools, model, temperature, max_tokens,
                                             attempt_thinking)
             try:
                 if on_text:
-                    return await self._stream(model, payload, native, on_text)
-                return await self._once(model, payload, native)
+                    return await self._stream(model, payload, native, on_text, wait)
+                return await self._once(model, payload, native, wait)
             except LLMError as e:
                 body = str(e).lower()
+                if e.net in ("cut", "connect") and not e.streamed and cuts < 2:
+                    # yanıt başlamadan kopan bağlantı: yeni bağlantıyla yeniden dene
+                    cuts += 1
+                    log.info("Gemini %s bağlantısı koptu, yeniden deniyorum: %s", model, e)
+                    await self.renew()
+                    await asyncio.sleep(0.4 * cuts)
+                    continue
+                if e.status == 400 and native and refusals < 12 and learn_refused(
+                        str(e), payload["tools"][0]["functionDeclarations"]):
+                    refusals += 1   # bir aracın tarifi beğenilmedi: onu ayıkla, konuşma sürsün
+                    continue
                 if e.status == 400 and attempt_thinking and "thinking" in body and \
                         self._think_mode(model) != "none":
                     # model bu düşünme ayarını desteklemiyor: sıradaki biçimi dene, öğren
                     nxt = {"level": "budget"}.get(self._think_mode(model), "none")
                     self.__dict__.setdefault("_think_modes", {})[model] = nxt
                     continue
-                if e.status in (500, 503) and attempt == 0:
+                if e.status in (500, 503) and not busy:
+                    busy = 1
                     await asyncio.sleep(1.0)  # bir kez dene, sonra sıradaki modele geç
                     continue
                 raise
-        raise LLMError(f"{self.name}: yanıt alınamadı", retryable=True, provider=self.name)
 
     def _headers(self):
         return {"x-goog-api-key": self.api_key, "Content-Type": "application/json"}
 
-    async def _once(self, model: str, payload: dict, native: bool) -> LLMResponse:
+    def _wait(self, wait: float | None) -> httpx.Timeout:
+        return httpx.Timeout(wait or self.timeout, connect=15.0)
+
+    async def _once(self, model: str, payload: dict, native: bool,
+                    wait: float | None = None) -> LLMResponse:
         url = f"{self.base_url}/models/{model}:generateContent"
         try:
-            r = await self.client.post(url, headers=self._headers(), json=payload)
+            r = await self.client.post(url, headers=self._headers(), json=payload,
+                                       timeout=self._wait(wait))
         except httpx.HTTPError as e:
-            raise LLMError(f"{self.name}: bağlantı hatası: {e}", retryable=True,
-                           provider=self.name) from e
+            raise net_error(self.name, e) from e
         if r.status_code != 200:
             raise self._http_error(r.status_code, r.text)
         data = r.json()
         return self._parse([data], model, native)
 
     async def _stream(self, model: str, payload: dict, native: bool,
-                      on_text: TextCallback) -> LLMResponse:
+                      on_text: TextCallback, wait: float | None = None) -> LLMResponse:
         url = f"{self.base_url}/models/{model}:streamGenerateContent?alt=sse"
         chunks: list[dict] = []
         guard = StreamGuard(on_text) if not native else None
         try:
             async with self.client.stream("POST", url, headers=self._headers(),
-                                          json=payload) as r:
+                                          json=payload, timeout=self._wait(wait)) as r:
                 if r.status_code != 200:
                     body = (await r.aread()).decode("utf-8", "replace")
                     raise self._http_error(r.status_code, body)
@@ -367,8 +442,7 @@ class GeminiProvider(Provider):
                                 else:
                                     await maybe_await(on_text(t))
         except httpx.HTTPError as e:
-            raise LLMError(f"{self.name}: akış hatası: {e}", retryable=True,
-                           provider=self.name) from e
+            raise net_error(self.name, e, streamed=bool(chunks)) from e
         if guard:
             await guard.flush()
         return self._parse(chunks, model, native)

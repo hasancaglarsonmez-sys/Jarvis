@@ -151,7 +151,7 @@ export function initUI(app) {
     core.setMode(st);
     const hearing = S.live?.active && S.liveHear && (st === "listening" || st === "speaking");
     wrap.classList.toggle("hearing", !!hearing);
-    $("#status-text").textContent = S.live?.active && st !== "offline" ? "CANLI · " + (hearing ? "DUYUYORUM" : STATE_LABEL[st] || st) : STATE_LABEL[st] || st;
+    $("#status-text").textContent = S.live?.active && st !== "offline" ? "CANLI · " + (hearing ? "DUYUYORUM" : STATE_LABEL[lv === "connecting" ? lv : st] || st) : STATE_LABEL[st] || st;
     $("#btn-stop").classList.toggle("hidden", !(S.status === "thinking" || S.status === "acting" || S.voice === "speaking" || S.live?.state === "speaking"));
     $("#btn-mic").classList.toggle("on", S.voice === "listening");
     const lb = $("#btn-live");
@@ -629,7 +629,7 @@ export function initUI(app) {
         }
         S.status = ev.busy ? "thinking" : "idle";
         if (ev.voice) { S.voice = ev.voice.state; setLink({ wake: app.mode === "host" && !!ev.voice.wake && !ev.voice.muted }); }
-        if (ev.live) S.live = { ...ev.live, where: ev.local ? "device" : "pc" };
+        if (ev.live) { S.live = { ...ev.live, where: ev.local ? "device" : "pc" }; S.liveOpen = !!ev.live.active && !["connecting", "off"].includes(ev.live.state); }
         if (ev.step_confirm !== undefined) setStepBtn(ev.step_confirm);
         if (ev.game) renderGame(ev.game);
         if (ev.providers && !renderProviders(ev.providers, ev.last_provider, ev.last_model)) {
@@ -802,11 +802,13 @@ export function initUI(app) {
       case "settings_changed": app.refreshState?.(); break;
       case "gpt_account": gptAccount?.(ev); break;   // ChatGPT hesabına giriş bitti (Ayarlar açıksa güncellenir)
       case "live_state": {
-        const was = S.live?.active;
-        S.live = { ...ev, where: ev.where || "pc" };
-        if (!was !== !ev.active) ws?.notify({ title: ev.active ? "CANLI MOD AÇIK" : "CANLI MOD KAPANDI", text: ev.active ? "Sizi dinliyorum; arayüz sesleri bu sırada susar." : "", kind: "live", quiet: true, ttl: 3500 });
-        if (!was && ev.active) { sweepSound(true); sys("◉ Canlı Mod açıldı — konuşabilirsiniz" + (ev.provider === "chatgpt" ? " (ChatGPT hesabınızla)" : ev.where === "device" ? "" : "; ekranınızı canlı görüyorum")); }
-        if (was && !ev.active) { sweepSound(false); sys("○ Canlı Mod kapandı"); S.livePartial = { user: null, assistant: null }; S.liveHear = false; }
+        // "açıldı" yalnız gerçekten bağlanınca denir: bağlanırken düğme "bağlanıyor" gösterir, olmazsa yalnız sebebi yazılır
+        const was = !!S.liveOpen, open = !!ev.active && !["connecting", "off"].includes(ev.state) || (was && !!ev.active);
+        S.live = { ...ev, where: ev.where || "pc" }; S.liveOpen = open;
+        if (was !== open) ws?.notify({ title: open ? "CANLI MOD AÇIK" : "CANLI MOD KAPANDI", text: open ? "Sizi dinliyorum; arayüz sesleri bu sırada susar." : "", kind: "live", quiet: true, ttl: 3500 });
+        if (!was && open) { sweepSound(true); sys("◉ Canlı Mod açıldı — konuşabilirsiniz" + (ev.provider === "chatgpt" ? " (ChatGPT hesabınızla)" : ev.where === "device" ? "" : "; ekranınızı canlı görüyorum")); }
+        if (was && !open) { sweepSound(false); sys("○ Canlı Mod kapandı"); }
+        if (!ev.active) { S.livePartial = { user: null, assistant: null }; S.liveHear = false; }
         if (ev.note) sub(ev.note);
         setLink({ live: !!ev.active });
         refreshCore();

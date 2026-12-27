@@ -74,8 +74,12 @@ def _schema_for(tp: Any) -> tuple[dict, bool]:
         origin = get_origin(tp)
     schema: dict[str, Any]
     if origin is Literal:
-        vals = list(get_args(tp))
-        schema = {"type": _PY_TO_JSON.get(type(vals[0]), "string"), "enum": vals}
+        # "" = "verilmedi" (parametre zaten isteğe bağlı). Şemaya yazılmaz: Google boş seçeneği kabul etmez ve
+        # tek bir boş seçenek yüzünden Canlı Mod hiç açılmıyordu.
+        vals = [v for v in get_args(tp) if v != "" and v is not None]
+        schema = {"type": _PY_TO_JSON.get(type(vals[0]), "string") if vals else "string"}
+        if vals:
+            schema["enum"] = vals
     elif origin in (list, typing.List):
         (item,) = get_args(tp) or (str,)
         item_schema, _ = _schema_for(item)

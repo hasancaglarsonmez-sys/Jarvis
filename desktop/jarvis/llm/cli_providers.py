@@ -27,6 +27,7 @@ from typing import Any, Optional
 
 from .base import (Provider, StreamGuard, parse_prompt_tool_calls, prompt_tools_instructions,
                    render_prompt_tool_history)
+from .errors import retry_time
 from .types import LLMError, LLMResponse, Message
 
 log = logging.getLogger("jarvis.llm.cli")
@@ -215,6 +216,8 @@ class CLIProvider(Provider):
 
     def _error(self, text: str, code: Optional[int] = None, retry_at: float | None = None):
         status, retryable = _classify(text, code)
+        if status == 429 and not retry_at:
+            retry_at = retry_time(text)      # "… try again at 6:47 PM."
         hint = ""
         if status == 401:
             hint = f" — Ayarlar → {self.name} → 'Hesapla giriş yap' ile oturum açın."
