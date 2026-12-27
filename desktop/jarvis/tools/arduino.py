@@ -3,6 +3,7 @@ seri port izleme, MicroPython (mpremote)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -75,7 +76,8 @@ def _project_dir(project: str) -> Path:
         cand = files.workspace() / "arduino" / name
         if cand.exists():
             return cand
-    return files.resolve(project)
+    from . import maker     # söylenen ad: "akıllı sera" → arduino/Akilli_Sera
+    return maker.find(project)[0] or files.resolve(project)
 
 
 def _fqbn_for(board_or_fqbn: str) -> str:
@@ -135,17 +137,36 @@ BOM_SCHEMA = {"type": "array", "description": "Ek malzemeler (güç kaynağı, k
                   "note": {"type": "string"}}, "required": ["part"]}}
 
 
-@tool("""Eksiksiz bir Arduino/ESP32/Pico projesi oluşturur: .ino kodu, Wokwi simülasyon şeması
-(diagram.json + wokwi.toml + libraries.txt), SVG bağlantı şeması, malzeme listesi ve README.
-board: uno, nano, mega, leonardo, esp32, esp32s3, esp8266, pico. Ardından arduino_compile ile
-derle. Kod tam ve derlenebilir olmalı; pinler bağlantılarla tutarlı olmalı.""",
-      category=CAT, params={"components": COMPONENTS_SCHEMA, "connections": CONNECTIONS_SCHEMA,
+@tool("""KENDİ YAZDIĞIN kod ve bağlantılarla Arduino/ESP32/Pico projesi oluşturur: .ino, Wokwi şeması, SVG bağlantı
+şeması, malzeme listesi, README ve 3D montaj; devre denetlenir, kod simülatörde denenir, bulunan hatalar yanıtta
+yazar (düzeltip aynı adla yeniden çağır). "… yap" denen cihazlarda bunun yerine make_project kullan; bu araç kodu
+senin yazman gerektiğinde (ödev, küçük deneme, var olan kodu projeye çevirme) içindir. board: uno, nano, mega,
+leonardo, esp32, esp32s3, esp8266, pico. Kod tam ve derlenebilir, pinler bağlantılarla tutarlı olmalı.""",
+      category=CAT, thread="loop", params={"components": COMPONENTS_SCHEMA, "connections": CONNECTIONS_SCHEMA,
                             "extra_bom": BOM_SCHEMA})
-def arduino_project(name: str, board: str, code: str, description: str = "",
-                    components: list[dict] | None = None,
-                    connections: list[dict] | None = None,
-                    libraries: list[str] | None = None, notes: str = "",
-                    extra_bom: list[dict] | None = None) -> ToolResult:
+async def arduino_project(name: str, board: str, code: str, description: str = "",
+                          components: list[dict] | None = None,
+                          connections: list[dict] | None = None,
+                          libraries: list[str] | None = None, notes: str = "",
+                          extra_bom: list[dict] | None = None, ctx=None) -> ToolResult:
+    from . import maker
+    if maker._hub(ctx)[0] is not None:   # proje motoru: denetim, simülasyon, 3D montaj
+        r, err = await maker.given({"name": name, "board": board, "code": code, "description": description,
+                                    "components": components or [], "connections": connections or [],
+                                    "libraries": libraries or [], "notes": [notes] if notes else [],
+                                    "bom_extra": extra_bom or []}, ctx)
+        if r is not None:
+            return ToolResult(text=str(r.get("text") or ""), ok=True, data={"path": str(r["path"])})
+        if "eksik" in err:
+            return ToolResult.error(err)
+    return await asyncio.to_thread(write_project, name, board, code, description, components, connections, libraries,
+                                   notes, extra_bom)
+
+
+def write_project(name: str, board: str, code: str, description: str = "", components: list[dict] | None = None,
+                  connections: list[dict] | None = None, libraries: list[str] | None = None, notes: str = "",
+                  extra_bom: list[dict] | None = None) -> ToolResult:
+    """Ekran bağlı değilken: dosyaları denetimsiz yazar."""
     components = components or []
     connections = connections or []
     libraries = libraries or []

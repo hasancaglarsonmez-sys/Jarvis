@@ -142,14 +142,16 @@ const rotY = ([x, y, z], deg) => { const a = (deg * Math.PI) / 180, c = Math.cos
 
 /**
  * Parçaları kartın çevresine yerleştirir ve kabloları bacaktan bacağa bağlar.
+ * real: parçalar büyütülmeden, kartın alt yüzüyle aynı düzlemde (gerçek montaj).
  * → { items: [{ id, kind, name, spec, pos, ry, k, exp, size, motion, board }], wires: [{ a, b, ea, eb, color, from, to }], missing }
  */
-export function layoutCircuit(bk, comps, conns) {
-  const board = boardModel(bk), [bw, bd] = board.size, floor = -5;
+export function layoutCircuit(bk, comps, conns, { real = false } = {}) {
+  const board = boardModel(bk), [bw, bd] = board.size, low = real ? wireModel(board.spec, { maxPoints: 60000 }) : null, floor = real ? Math.min(-5, low.center[1] - low.size[1] / 2) : -5;
   const links = normalize(boardKey(bk), conns), bid = boardId(boardKey(bk)), pinsOf = new Map();
   for (const l of links) for (const [p, n] of [[l.aPart, l.aPin], [l.bPart, l.bPin]]) { if (!pinsOf.has(p)) pinsOf.set(p, []); if (!pinsOf.get(p).includes(n)) pinsOf.get(p).push(n); }
   const list = comps.map((c, i) => {
     const id = c.id || `part${i + 1}`, m = compModel({ ...c, attrs: attrsOf(c), label: c.label || "" }, pinsOf.get(id) || []), w = wireModel(m.spec, { maxPoints: 60000 });
+    if (real) m.k = 1;   // gerçek ölçü: küçük parçalar büyütülmez (montaj tablası, 3D baskı)
     return { id, comp: c, model: m, size: w.size.map((v) => v * m.k), center: w.center.map((v) => v * m.k), xs: [], zs: [], near: [] };
   });
   const byId = new Map(list.map((it) => [it.id, it]));
@@ -250,6 +252,10 @@ export async function loadProject(p, read) {
     out.circuit = { ...c, layout: layoutCircuit(c.board, c.comps, c.conns) };
     out.bom = bomOf(c.board === "pi" ? "uno" : c.board, c.comps, meta.bom_extra || []); if (c.board === "pi") out.bom[0] = { part: "Raspberry Pi", qty: 1, note: "" };
     out.libs = meta.libraries || []; kind = "devre";
+    // proje motorunun yazdıkları: 3D gövde, montaj adımları, ateşleme efekti, denetim sonucu
+    const body = meta.components?.length ? parse(await get(has(p, "model.json"))) : null; if (body?.parts?.length) { out.body = body; out.own = meta.own !== false; }
+    for (const k of ["steps", "tests", "trouble", "safety", "tune"]) out[k] = Array.isArray(meta[k]) ? meta[k] : [];
+    for (const k of ["effect", "device", "verify", "sim", "say", "how"]) if (meta[k]) out[k] = meta[k];
   }
   out.kind = kind; out.kindName = KIND[kind]; out.graph = importGraph(out.code);
   const lines = out.code.reduce((s, c) => s + c.text.split("\n").length, 0), F = out.facts;
@@ -259,6 +265,20 @@ export async function loadProject(p, read) {
   F.push(["DOSYA", String(out.files.length)]);
   if (kind === "kod" && out.graph.edges.length) F.push(["BAĞ", String(out.graph.edges.length)]);
   return out;
+}
+
+/** Projenin 3D gövdesi: aynı projenin ikinci yüzü (devre ↔ gövde). Gövde yoksa null. */
+export function bodyOf(prj) {
+  if (!prj?.body) return null; const w = wireModel(prj.body, { maxPoints: 60000 }), n = prj.body.parts.length;
+  return { ...prj, id: prj.id + "#govde", face: "body", kind: "model", kindName: prj.own === false ? "MONTAJ" : "GÖVDE", circuit: null, spec: prj.body, dims: w.size, code: prj.code,
+    facts: [["PARÇA", String(n)], ["ÖLÇÜ", w.size.map((v) => Math.round(v)).join(" × ") + " mm"], ...prj.facts.filter(([k]) => k === "KART" || k === "KOD")] };
+}
+/** Motorun taslağı (dosyalar yazılmadan önce) → sahne nesnesi. */
+export function draftProject(q) {
+  const board = boardKey(q.board), c = foldBoard(board, (q.components || []).filter((x) => compKind(x) !== "breadboard").slice(0, 16), (q.connections || []).slice(0, 80)), text = String(q.code || ""), code = text ? [{ name: (q.name || "taslak") + ".ino", lang: LANG.ino, text }] : [], layout = layoutCircuit(board, c.comps, c.conns);
+  const out = { id: "taslak:make_project:" + q.name, draft: true, name: q.name || "Yeni proje", desc: q.description || "", files: [], src: null, kind: "devre", kindName: KIND.devre, circuit: { board, comps: c.comps, conns: c.conns, layout }, spec: null, code, graph: importGraph(code), libs: q.libraries || [], bom: bomOf(board, c.comps, q.bom_extra || []),
+    facts: [["KART", layout.boardName], ["PARÇA", String(c.comps.length)], ["BAĞLANTI", String(layout.wires.length)], ["DURUM", "DENETLENİYOR"]], steps: q.steps || [], effect: q.effect };
+  if (q.model?.parts?.length) { out.body = q.model; out.own = true; } return out;
 }
 
 /** Kesilmiş olabilen JSON dizisinden sağlam nesneleri toplar. */

@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("jarvis.agent")
 
 SIDE = "live-task"      # Canlı Mod'un verdiği işlerin oturumu: sohbetteki görevden bağımsız yürür
-ALWAYS_CATEGORIES = {"computer", "apps", "system", "web", "files", "memory", "meta"}
+ALWAYS_CATEGORIES = {"computer", "apps", "system", "web", "files", "memory", "meta", "project"}
 
 KEYWORDS = {
     "media": r"kamera|webcam|fotoğraf(ımı)? çek|reklam|tanıtım (film|video)|elimde(ki)? |bunu gör|"
@@ -308,6 +308,12 @@ class Agent:
                 if handled is not None:
                     await self._finish(session, text, handled, started, fast=True)
                     return handled
+            if not images:   # kitaplıktaki projeyi düz isteyen söz: yapay zekâyı beklemez
+                from ..tools import maker
+                made = await maker.direct(self, text, self._ctx(session, source))
+                if made is not None:
+                    await self._finish(session, text, made, started, fast=True)
+                    return made
             reply = await self._llm_loop(text, images, session, source, inbox)
             await self._finish(session, text, reply, started)
             return reply

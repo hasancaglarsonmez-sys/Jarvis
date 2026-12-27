@@ -9,8 +9,9 @@ import { isPhone } from "./os-deck.js";
 
 const VIEWS = ["top", "front", "side", "iso"];
 /** Ekran eylemlerinin Türkçe adı (aktivite ve günlük için). */
-export const ACTION_TR = { open_app: "aç", close_window: "kapat", minimize_window: "küçült", restore_window: "geri getir", focus_window: "öne al", maximize_window: "büyüt", snap_window: "taşı", minimize_all: "hepsini küçült", arrange: "düzenle", switch_desktop: "masaüstü", move_to_desktop: "masaüstüne taşı", notify: "bildirim", notes: "bildirimler", fullscreen: "tam ekran", reset_layout: "yerleşimi sıfırla", second_screen: "2. monitör", glass: "saydamlık", projects: "projeler", project_open: "proje aç", project_view: "görünüm", project_part: "parça göster", project_paint: "boya", clear_screen: "temizle", keep_panels: "paneli tut", auto_panels: "otomatik panel", voice_help: "sesli komutlar", hands_free: "eller serbest", voice: "ses" };
+export const ACTION_TR = { open_app: "aç", close_window: "kapat", minimize_window: "küçült", restore_window: "geri getir", focus_window: "öne al", maximize_window: "büyüt", snap_window: "taşı", minimize_all: "hepsini küçült", arrange: "düzenle", switch_desktop: "masaüstü", move_to_desktop: "masaüstüne taşı", notify: "bildirim", notes: "bildirimler", fullscreen: "tam ekran", reset_layout: "yerleşimi sıfırla", second_screen: "2. monitör", glass: "saydamlık", projects: "projeler", project_open: "proje aç", project_view: "görünüm", project_part: "parça göster", project_run: "projeyi çalıştır", project_steps: "montaj adımı", project_paint: "boya", clear_screen: "temizle", keep_panels: "paneli tut", auto_panels: "otomatik panel", voice_help: "sesli komutlar", hands_free: "eller serbest", voice: "ses" };
 const fail = (t) => { throw new Error(t); };
+const THIS = /^(bu(nu)?|şu(nu)?|o(nu)?|ekrandaki|proje(yi)?|devre(yi)?|start)$/i;
 const isPanel = (t) => !t || /^(son |bu |açık )?panel(i|e)?$/i.test(t);
 
 /**
@@ -18,11 +19,12 @@ const isPanel = (t) => !t || /^(son |bu |açık )?panel(i|e)?$/i.test(t);
  *  deck: Jarvis OS kapalıyken telefon sahnesi (os-deck.js) · files: o da kapalıysa (klasik görünüm) proje listesi · tab: telefonun alt sekmesi.
  */
 export function screenControl(d) {
-  const { ws, bench, panels, director } = d;
+  const { ws, bench, panels, director } = d; let guide = null;   // süren montaj anlatımı: { name, i }
   const os = () => !!ws?.on, deck = () => (!os() && d.deck?.on() ? d.deck : null);
   const cmd = async (a, arg) => { const r = await bench.cmd(a, arg); if (!r?.ok) fail(r?.text || "yapılamadı"); return r.text; };
   /** Proje komutu gelince proje sahnesi göz önünde olsun. */
   const stage = () => {
+    director?.settle(true);   // kablo ve malzeme tabloları sahnenin önünden çekilir
     if (!os()) { if (!deck()) return d.files?.(); d.tab?.("chat"); return deck().scene(); }
     if (ws.vd > 2) ws.setDesk(2);
     const w = ws.wins.get(ws.vd === 2 ? "atolye" : "proje"); if (w?.hidden) ws.show(w.id, true);
@@ -30,6 +32,19 @@ export function screenControl(d) {
   /** Telefon sahnesindeki pencere ya da açık panel: önce sohbet sekmesine dönülür. */
   const page = (t) => { const id = deck()?.find(t); if (id) d.tab?.("chat"); return id || ""; };
   const ready = async () => { if (!bench.prj || !bench.list.length) await bench.refresh(); };
+
+  /** Montaj rehberi: adım adım okur, listede işaretler. t: start | next | prev | repeat | stop | adım no | proje adı */
+  async function steps(t) {
+    t = String(t || "start").toLowerCase(); if (!/^(start|next|prev|repeat|stop|\d{1,2})$/.test(t) && !THIS.test(t)) { await cmd("open", t); t = "start"; }
+    if (t === "stop") { guide = null; panels.close("montaj"); return "montaj anlatımı kapandı"; }
+    const p = bench.prj, S = p?.steps || []; if (!p || p.sample) fail("Ekranda proje yok, efendim."); if (!S.length) fail(`${p.name} için kayıtlı montaj adımı yok, efendim.`);
+    const at = guide?.name === p.name ? guide.i : -1, i = t === "next" ? at + 1 : t === "prev" ? Math.max(0, at - 1) : t === "repeat" ? Math.max(0, at) : /^\d+$/.test(t) ? +t - 1 : 0;
+    if (i < 0 || (i >= S.length && /^\d+$/.test(t))) fail(`Montaj ${S.length} adım, efendim.`);
+    const done = i >= S.length; guide = done ? null : { name: p.name, i }; if (!guide) d.onGuide?.();
+    panels.show({ id: "montaj", kind: "list", title: "MONTAJ ADIMLARI · " + p.name.toLocaleUpperCase("tr"), items: S.map((s, k) => ({ label: s.t || s.d.slice(0, 80), value: String(k + 1), note: k === i || !s.t ? s.d : "", status: k < i ? "done" : k === i ? "active" : "" })), note: done ? "Montaj tamam." : "“sonraki adım” · “önceki adım” · “adımı tekrarla”" });
+    d.onGuide?.(); if (done) return `Montaj tamam, efendim.${p.tests?.length ? " İlk deneme: " + p.tests[0] : ""}`;
+    return `Adım ${i + 1} / ${S.length}. ${[S[i].t, S[i].d].filter(Boolean).join(": ")}${i === 0 ? " Bitince “sonraki adım” demeniz yeterli." : ""}`;
+  }
 
   /** Komutu uygular; sonuç metni (ya da sözü) döner. Pencere komutuysa undefined. */
   function control(ev = {}) {
@@ -43,6 +58,13 @@ export function screenControl(d) {
       case "projects": return ready().then(() => { if (os()) { ws.setDesk(3); if (ws.wins.get("galeri")?.hidden) ws.show("galeri", true); } else if (deck()) { d.tab?.("chat"); deck().gallery(); } else d.files?.(); return cmd("list"); });
       case "project_open": return ready().then(async () => { const text = t === "next" || t === "prev" ? await cmd(t) : await cmd("open", t); stage(); return text; });
       case "project_view": return ready().then(async () => { const v = m || t; stage(); return VIEWS.includes(v) ? cmd("view", v) : cmd(v); });
+      case "project_run": return ready().then(async () => {   // "ateşle", "projeyi çalıştır", "simüle et"
+        if (t && !THIS.test(t)) await cmd("open", t); else if (m !== "sim" && !bench.prj?.effect && m === "fire") { const i = bench.list.findIndex((p) => p.fire); if (i >= 0) await bench.select(i, { by: "user" }); }
+        if (!bench.prj || bench.prj.sample) fail("Ekranda çalıştırılacak bir proje yok, efendim.");
+        if (m !== "sim") { stage(); const r = await bench.cmd("fire"); if (r.ok) return r.text; if (!r.none || m === "fire") fail(r.text); }
+        if (!d.simulate) fail("Simülatör bu ekranda açılamıyor, efendim."); return d.simulate(bench.prj);
+      });
+      case "project_steps": return ready().then(() => steps(t || m));
       case "project_paint": return ready().then(async () => { const text = await cmd("paint", { color: String(ev.color || m || ""), part: t }); stage(); return text; });
       case "project_part": return ready().then(async () => { const text = await cmd("part", t); stage(); return text; });
       case "open_app":
@@ -82,17 +104,19 @@ export function screenControl(d) {
 
   /** Söylenen/yazılan cümle ekran komutuysa uygular → { text, cmd }; değilse null (istek yapay zekâya gider). */
   async function say(text) {
-    const c = parseVoice(text, { project: (q) => findProject(bench.list, q) >= 0, part: (q) => !!bench.findPart(q), stage: () => !!bench.sc, focus: () => true, deck: () => !!deck() }); if (!c) return null;
+    const c = parseVoice(text, { project: (q) => findProject(bench.list, q) >= 0, part: (q) => !!bench.findPart(q), stage: () => !!bench.sc, focus: () => true, deck: () => !!deck(), ...able() }); if (!c) return null;
     if (c.action === "voice") return voice(c);
     try { const r = await run(c); return { text: c.say || cap(r), cmd: c, ok: true }; } catch (e) { return { text: cap(e.message), cmd: c, ok: false }; }
   }
 
+  /** Koşullu sözlerin karşılığı var mı: "ateşle", "devreyi göster", "montajı anlat", "sonraki adım" (jarvis/agent/screen.py has ile aynı). */
+  const able = () => { const p = bench.prj && !bench.prj.sample ? bench.prj : null; return { fire: () => !!p?.effect || bench.list.some((q) => q.fire), run: () => !!(p?.effect || p?.code?.length), face: () => !!bench.at?.alt, steps: () => !!p?.steps?.length, guide: () => !!guide && guide.name === p?.name }; };
   /** Jarvis'e bildirilen ekran durumu: "bunu parçala", "ekrandaki proje" gibi sözleri anlayabilsin. */
   function state() {
     const p = bench.prj && !bench.prj.sample ? bench.prj : null;
     return {
       os: os(), deck: !!deck(), desk: os() ? ws.vd : 0, auto: autoMode(), focus: document.hasFocus?.() !== false, visible: document.visibilityState !== "hidden",
-      project: p ? { name: p.name, summary: bench.summary(), parts: bench.items().map((x) => x.name).slice(0, 24) } : null,
+      project: p ? { name: p.name, summary: bench.summary(), parts: bench.items().map((x) => x.name).slice(0, 24) } : null, can: Object.entries(able()).filter(([, f]) => f()).map(([k]) => k), step: guide && p?.steps?.[guide.i] ? `${guide.i + 1}/${p.steps.length} ${p.steps[guide.i].t || ""}`.trim() : "",
       projects: bench.list.slice(0, 30).map((x) => x.name), panels: panels.open().map((e) => e.p.title).slice(0, 8),
     };
   }

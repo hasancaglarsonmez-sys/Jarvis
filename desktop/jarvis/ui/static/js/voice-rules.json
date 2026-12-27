@@ -1,5 +1,5 @@
 {
-  "_": "Sesli ekran komutları: arayüz (js/os-voice.js) ve PC (jarvis/agent/osvoice.py) aynı dosyayı okur. norm: sırayla uygulanan düzeltmeler; vars: {AD} kısaltmaları; windows: söylenen pencere adı → kimlik; rules: tam eşleşen cümle → eylem. need: part/project → ekrandaki projede öyle bir parça/kayıtlı proje varsa; stage → sahnede çizimi olan bir proje varsa; focus → Jarvis penceresi öndeyse; deck → telefon sahnesi açıksa. voice: Jarvis'in konuşma sesi (mode: iş[:motor], target: ses adı ya da hız, n 1: yalnız Canlı Mod). answer: onay sorusuna yanıt.",
+  "_": "Sesli ekran komutları: arayüz (js/os-voice.js) ve PC (jarvis/agent/osvoice.py) aynı dosyayı okur. norm: sırayla uygulanan düzeltmeler; vars: {AD} kısaltmaları; windows: söylenen pencere adı → kimlik; rules: tam eşleşen cümle → eylem. need: part/project → ekrandaki projede öyle bir parça/kayıtlı proje varsa; stage → sahnede çizimi olan bir proje varsa; focus → Jarvis penceresi öndeyse; deck → telefon sahnesi açıksa; fire → ateşleme efekti olan bir proje varsa; face → projenin hem devresi hem 3D gövdesi varsa; steps → montaj adımları varsa; guide → montaj anlatımı sürüyorsa. voice: Jarvis'in konuşma sesi (mode: iş[:motor], target: ses adı ya da hız, n 1: yalnız Canlı Mod). answer: onay sorusuna yanıt.",
   "norm": [
     ["[’'`´\"“”]", ""],
     ["(\\d)\\.(?=\\D|$)", "$1#"],
@@ -25,6 +25,7 @@
     "SESIM": "ses(?:im)?(?:i|e|l[ae]|iyle|imi|ime|imle)?",
     "OBJ": "(?:(?:bunu|şunu|onu|bu projeyi|projeyi|devreyi|modeli|çizimi|hepsini|her şeyi) )?",
     "OBJ1": "(?:bunu|şunu|onu|bu projeyi|projeyi|devreyi|modeli|parçaları|hepsini|her şeyi) ",
+    "PRJ": "(?:(?:bunun|onun|projenin|cihazın|bana) )?",
     "SHOW": "(?:göster|aç|getir|ekrana getir|ekranda göster|yansıt)",
     "AZ": "(?:(?:biraz|azıcık|daha|iyice|biraz daha) )?",
     "BU": "(?:(?:bu|şu|o|son|açık|öndeki) )?",
@@ -39,7 +40,7 @@
     ["fizik(?: penceresi(?:ni)?| simülasyonu(?:nu)?| laboratuvarı(?:nı)?)", "fizik"], ["simülatör(?:ü|e)?", "simülatör"], ["web ajanı(?:nı)?", "web ajanı"],
     ["kod penceresi(?:ni)?", "kod"], ["terminal penceresi(?:ni)?", "terminal"], ["sistem penceresi(?:ni)?", "sistem"], ["ekran penceresi(?:ni)?", "ekran"], ["aktivite penceresi(?:ni)?", "aktivite"],
     ["işlemler(?:i| penceresi(?:ni)?)", "işlemler"], ["bağlantı penceresi(?:ni)?", "bağlantı"], ["ses penceresi(?:ni)?", "ses"], ["hızlı komutlar(?:ı)?", "hızlı komut"],
-    ["proje (?:sahnesi|penceresi)(?:ni)?|sahneyi", "proje"], ["parça listesi(?:ni)?|parçalar penceresi(?:ni)?", "parçalar"], ["görünüşler(?:i| penceresi(?:ni)?)", "görünüşler"], ["yakın plan(?:ı| penceresi(?:ni)?)?|detay penceresi(?:ni)?", "yakın plan"], ["(?:dünya|yerküre)(?:yı| penceresi(?:ni)?| haritası(?:nı)?)", "dünya"], ["telemetri(?:yi| penceresi(?:ni)?)?", "telemetri"], ["(?:dizin|klasör) penceresi(?:ni)?", "dizin"], ["yetenekler(?:i| penceresi(?:ni)?)", "yetenekler"], ["jarvis ayarları(?:nı)?", "ayarlar"]
+    ["proje (?:sahnesi|penceresi)(?:ni)?|sahneyi", "proje"], ["parça listesi(?:ni)?|parçalar penceresi(?:ni)?|malzeme(?:ler|leri| listesi(?:ni)?)", "parçalar"], ["görünüşler(?:i| penceresi(?:ni)?)", "görünüşler"], ["yakın plan(?:ı| penceresi(?:ni)?)?|detay penceresi(?:ni)?", "yakın plan"], ["(?:dünya|yerküre)(?:yı| penceresi(?:ni)?| haritası(?:nı)?)", "dünya"], ["telemetri(?:yi| penceresi(?:ni)?)?", "telemetri"], ["(?:dizin|klasör) penceresi(?:ni)?", "dizin"], ["yetenekler(?:i| penceresi(?:ni)?)", "yetenekler"], ["jarvis ayarları(?:nı)?", "ayarlar"]
   ],
   "rules": [
     { "re": "canlı modda (?:hep )?(?:kendi sesinle|kendi sesini|modelin sesi(?:yle|ni)|gemini sesi(?:yle|ni)) (?:konuş|kullan)|canlı modu(?:n)? kendi sesi(?:ne|yle) (?:dön|geç|konuş)", "do": { "action": "voice", "mode": "use:model", "n": "1" } },
@@ -80,6 +81,19 @@
     { "re": "(\\d{1,2})\\. proje(?:yi|ye)?(?: geç| {SHOW})?", "do": { "action": "project_open", "target": "$1" } },
     { "re": "(?:bu |şu )?proje(?:yi|mizi)? {SHOW}", "do": { "action": "project_open", "target": "" } },
     { "re": "(?!(?:yeni|bir|yeni bir|başka|yeni python|yeni arduino) )(.{2,44}?) proje(?:sini|sine|mi|mizi|yi)(?: geç| bak| {SHOW})", "do": { "action": "project_open", "target": "$1" }, "need": "project" },
+
+    { "re": "(?:{OBJ1}|cihazı |efekti )?(?:ateşle?(?:yelim|yin)?|ateş e[td]|ateş aç|ateş serbest)|ateşlemeyi başlat", "do": { "action": "project_run", "mode": "fire" }, "need": "fire" },
+    { "re": "(.{2,40}?)(?:y?[ıiuü])? (?:ateşle?|çalıştır)", "do": { "action": "project_run", "target": "$1" }, "need": "project" },
+    { "re": "(?:projeyi|cihazı) (?:çalıştır|dene|test et|başlat)|{PRJ}nasıl çalıştığını göster", "do": { "action": "project_run" }, "need": "run" },
+    { "re": "{OBJ}(?:simüle et|simülatörde (?:çalıştır|dene|aç|göster)|kartsız (?:çalıştır|dene))|devreyi (?:çalıştır|dene|test et)|simülasyonu? (?:başlat|aç|göster|yap)", "do": { "action": "project_run", "mode": "sim" }, "need": "run" },
+    { "re": "{PRJ}(?:devre(?:yi|sini| şemasını| çizimini)|bağlantı (?:şemasını|çizimini)|şemayı|şemasını|kabloları(?:nı)?|içindeki devreyi) {SHOW}|devre(?:ye| görünümüne| tarafına) (?:dön|geç)", "do": { "action": "project_view", "mode": "circuit" }, "need": "face" },
+    { "re": "{PRJ}(?:gövde(?:yi|sini)|kasa(?:yı|sını)|kabuğu(?:nu)?|dış(?:ını| görünüşünü| görünümünü)|cihazı|cihazın kendisini|son halini|bitmiş halini|3d (?:halini|modelini|gövdesini)) {SHOW}|gövde(?:ye| görünümüne| tarafına) (?:dön|geç)", "do": { "action": "project_view", "mode": "body" }, "need": "face" },
+    { "re": "{PRJ}(?:montaj(?:ı|ını)?|kurulum(?:u|unu)|yapım(?:ı|ını)|yapılış(?:ı|ını)) (?:adım adım )?(?:anlat|göster|başlat|oku)|montaja başla(?:yalım)?|{PRJ}(?:montaj|yapım|kurulum) adımları(?:nı)?(?: {SHOW}| anlat| oku| say)?|{PRJ}(?:bunu )?(?:adım adım )?nasıl (?:monte|birleştirilir|bir araya)(?: edilir| edeceğim| getirilir)?|(?:yapmaya|kurmaya|monte etmeye) başlayalım", "do": { "action": "project_steps", "target": "start" }, "need": "steps" },
+    { "re": "(?:bir )?(?:sonraki|sıradaki|diğer) adım(?:a|ı)?(?: geç| anlat| söyle| oku| ne| nedir)?|(?:bu )?adım(?:ı)? (?:tamam|bitti|tamamlandı|bitirdim|yaptım)|(?:onu|bunu) (?:yaptım|taktım|bağladım|bitirdim)", "do": { "action": "project_steps", "target": "next" }, "need": "guide" },
+    { "re": "(?:bir )?önceki adım(?:a|ı)?(?: dön| geç| anlat| oku)?", "do": { "action": "project_steps", "target": "prev" }, "need": "guide" },
+    { "re": "(?:bu |son )?adımı (?:tekrarla|tekrar (?:et|oku|söyle)|yeniden (?:oku|söyle|anlat)|bir daha (?:oku|söyle|anlat))|(?:kaçıncı|hangi) adımda(?:yız|yım)", "do": { "action": "project_steps", "target": "repeat" }, "need": "guide" },
+    { "re": "(\\d{1,2})\\. adım(?:a|ı)?(?: geç| anlat| göster| oku)?", "do": { "action": "project_steps", "target": "$1" }, "need": "steps" },
+    { "re": "montaj(?:ı| anlatımını| rehberini) (?:bitir|kapat|bırak|durdur)", "do": { "action": "project_steps", "target": "stop" }, "need": "guide" },
 
     { "re": "{OBJ}(?:parçala|parça(?:lar)?(?:larına|a|ına)? ayır|parçalarına ayır|parçalara ayır|patlat|içini göster|parçalarını (?:göster|ayır))|parçaları (?:ayır|dağıt)|patlatılmış (?:görünüm|görünüş|hal)(?:e|ü|i|ini|üne)?(?: geç| göster)?", "do": { "action": "project_view", "mode": "explode" }, "say": "Parçalarına ayırıyorum." },
     { "re": "{OBJ}(?:birleştir|geri birleştir|monte e[td]|bir araya getir)|{OBJ1}(?:geri )?topla|parçaları birleştir", "do": { "action": "project_view", "mode": "assemble" }, "say": "Birleştiriyorum." },
@@ -147,9 +161,10 @@
   "help": [
     ["Projeler", ["Projelerimi göster", "Mesafe radarı projesini aç", "Sonraki proje", "Son projeyi göster"]],
     ["Proje çizimi", ["Parçalarına ayır", "Birleştir", "Render al", "Döndür", "Yaklaştır", "Üstten göster", "Servoyu göster", "Bunu altın yap", "Biraz kırmızı ekle", "Gerçek rengine dön"]],
+    ["Projeyi yapmak", ["Bana ateş atan bir repulsor yap", "Ateşle", "Devreyi göster", "Gövdeyi göster", "Montajı anlat", "Sonraki adım", "Malzemeleri göster", "Simüle et"]],
     ["Paneller", ["Paneli büyüt", "Paneli sağa al", "Panel kalsın", "Paneli kapat", "Ekranı temizle", "Otomatik panelleri kapat"]],
     ["Pencereler", ["Haritayı aç", "Yakın planı aç", "Sonraki pencere", "Dünyayı göster", "Sohbeti büyüt", "2. masaüstüne geç", "Pencereleri düzenle", "İkinci monitörü aç", "Tam ekran"]],
     ["Jarvis'in sesi", ["Klon sesimi kullan", "Cartesia'ya geç", "Fish Audio'ya geç", "Daha yavaş konuş", "Hangi seslerin var?", "Normal sesine dön"]],
-    ["Konuşma", ["Canlı moda geç", "Eller serbest modu aç", "Dur", "Evet / hayır (onay)", "Bana bir mesafe radarı yap", "Hava nasıl?"]]
+    ["Konuşma", ["Canlı moda geç", "Eller serbest modu aç", "Dur", "Evet / hayır (onay)", "Hava nasıl?"]]
   ]
 }

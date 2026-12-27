@@ -16,7 +16,7 @@ from .osvoice import lower_tr
 HOST, REMOTE = "host", "remote"   # PC penceresi / bağlı telefon-tablet
 WAIT_S = 10.0                     # arayüzün yanıtı için en uzun bekleme (proje çizimi yüklenebilir)
 # Pencere küçültülmüş/gizliyken de anlamlı olan sözler: önce Jarvis penceresi öne getirilir
-OPENS = {"projects", "project_open", "open_app", "voice_help", "switch_desktop", "notes"}
+OPENS = {"projects", "project_open", "project_run", "project_steps", "open_app", "voice_help", "switch_desktop", "notes"}
 QUIET = {"clear_screen", "auto_panels", "keep_panels", "second_screen", "hands_free"}
 
 _FOLD = str.maketrans("ışğüöç", "isguoc")
@@ -48,6 +48,10 @@ def match(q: str, name: str, near: float = 0.8) -> float:
     return sum(hit(w) for w in want) / len(want)
 
 
+# Ekrandaki projeyle yapılabilenler (os-control.js able): ateşleme efekti, çalıştırma, gövde↔devre, montaj adımları, süren anlatım
+CAN = ("fire", "run", "face", "steps", "guide")
+
+
 def _clean(s: Any) -> dict:
     """Arayüzden gelen durumu kırpar (istemlere girer: kısa ve tek satır kalmalı)."""
     s = s if isinstance(s, dict) else {}
@@ -67,7 +71,8 @@ def _clean(s: Any) -> dict:
         "os": bool(s.get("os")), "deck": bool(s.get("deck")), "desk": desk, "auto": t(s.get("auto"), 8),
         "focus": s.get("focus") is not False, "visible": s.get("visible") is not False,
         "project": {"name": t(p.get("name"), 60), "summary": t(p.get("summary"), 260),
-                    "parts": many(p.get("parts"), 24, 40)} if t(p.get("name"), 60) else None,
+                    "parts": many(p.get("parts"), 24, 40), "step": t(s.get("step"), 80),
+                    "can": [x for x in many(s.get("can"), 8, 8) if x in CAN]} if t(p.get("name"), 60) else None,
         "projects": many(s.get("projects"), 30, 60), "panels": many(s.get("panels"), 8, 60),
     }
 
@@ -100,12 +105,14 @@ class Screens:
         """Koşullu sesli komutlar için: böyle bir proje/parça gerçekten var mı, Jarvis önde mi?"""
         s = self.get(kind)
         parts = (s.get("project") or {}).get("parts") or []
+        can = (s.get("project") or {}).get("can") or []
         return {
             "project": lambda q: any(match(q, n) >= 0.5 for n in s.get("projects") or []),
             "part": lambda q: any(match(q, n, 1.0) > 0.45 for n in parts),
             "stage": lambda _q: bool(parts),   # sahnede parçaları olan (boyanabilir, çizilmiş) bir proje var
             "focus": lambda _q: s.get("focus", True),
             "deck": lambda _q: bool(s.get("deck")),   # telefon sahnesi: "terminali aç" oradaki penceredir
+            **{k: (lambda _q, k=k: k in can) for k in CAN},   # "ateşle", "devreyi göster", "montajı anlat", "sonraki adım"
         }
 
     def prompt(self, kind: str) -> str:
@@ -119,7 +126,9 @@ class Screens:
         if s["project"]:
             p = s["project"]
             out.append(f"- Sahnedeki proje çizimi: \"{p['name']}\"" + (f" — {p['summary']}" if p["summary"] else "")
-                       + (f" Parçaları: {', '.join(p['parts'])}." if p["parts"] else ""))
+                       + (f" Parçaları: {', '.join(p['parts'])}." if p["parts"] else "")
+                       + (" Ateşlenebilir (project_run)." if "fire" in p["can"] else "")
+                       + (f" Montaj anlatımı sürüyor: adım {p['step']} (sıradaki: project_steps next)." if p["step"] else ""))
         if s["projects"]:
             out.append("- Kayıtlı projeler: " + ", ".join(s["projects"][:14]) + ".")
         if s["panels"]:

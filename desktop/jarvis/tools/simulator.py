@@ -20,7 +20,10 @@ INPUTS_SCHEMA = {
         "temp": {"type": "number", "description": "Sıcaklık °C"},
         "hum": {"type": "number", "description": "Nem %"},
         "serial": {"type": "string", "description": "Seri porta gönderilecek metin"},
-        "motion": {"type": "integer", "description": "PIR hareket 1/0"}}},
+        "motion": {"type": "integer", "description": "PIR hareket 1/0"},
+        "key": {"type": "string", "description": "Tuş takımında basılan tuş"},
+        "http": {"type": "string", "description": "Cihazın web sunucusuna istek, ör. /ates?guc=80"},
+        "accel": {"type": "array", "items": {"type": "number"}, "description": "İvme x,y,z (m/s²)"}}},
 }
 _SKIP_PY = ("test_", "setup.py")
 
@@ -46,7 +49,8 @@ def _project_root(project: str) -> Path:
     for cand in (ws / project, ws / "arduino" / project, ws / "pi" / project):
         if cand.exists():
             return cand if cand.is_dir() else cand.parent
-    return files.resolve(project)
+    from . import maker    # söylenen ad: "akıllı sera" → arduino/Akilli_Sera
+    return maker.find(project)[0] or files.resolve(project)
 
 
 def _detect(code: str) -> str:
@@ -70,7 +74,7 @@ async def simulate_project(project: str = "", code: str = "",
     hub = getattr(getattr(ctx, "agent", None), "media", None)
     if hub is None:
         return ToolResult.error("Simülatör hazır değil (arayüz bağlantısı yok).")
-    name, diagram, file = "kod", None, ""
+    name, diagram, file, meta = "kod", None, "", {}
     if project:
         root = _project_root(project)
         if not root.exists():
@@ -89,11 +93,13 @@ async def simulate_project(project: str = "", code: str = "",
             diagram = json.loads(dj.read_text(encoding="utf-8")) if dj.exists() else None
         except Exception:
             diagram = None
-        if not board and pj.exists():
-            try:
-                board = json.loads(pj.read_text(encoding="utf-8")).get("board", "")
-            except Exception:
-                pass
+        try:
+            meta = json.loads(pj.read_text(encoding="utf-8")) if pj.exists() else {}
+        except (OSError, ValueError):
+            meta = {}
+        board = board or meta.get("board", "")
+        if inputs is None and isinstance(meta.get("sim"), dict):   # projenin kendi denemesi (düğmeye bas, bırak…)
+            inputs, seconds = meta["sim"].get("inputs"), max(float(seconds or 5), float(meta["sim"].get("seconds") or 0))
     if not code.strip():
         return ToolResult.error("Simüle edilecek kod yok (project ya da code ver).")
     if kind == "auto":
@@ -103,7 +109,8 @@ async def simulate_project(project: str = "", code: str = "",
     try:
         res = await hub.request("sim_request", 150, prefer=prefer, sim=kind, code=code,
                                 board=board or "uno", name=name, seconds=seconds,
-                                inputs=inputs or [], show=bool(show), diagram=diagram, file=file)
+                                inputs=inputs or [], show=bool(show), diagram=diagram, file=file,
+                                components=meta.get("components"), connections=meta.get("connections"))
     except RuntimeError as e:
         return ToolResult.error(f"Simülasyon çalışmadı: {e}")
     summary = (res or {}).get("summary") or "Simülasyon sonucu alınamadı."

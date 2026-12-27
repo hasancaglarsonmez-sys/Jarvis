@@ -27,7 +27,7 @@ def test_wokwi_diagram_and_svg():
 
 def test_arduino_project_files(tmp_path, monkeypatch):
     monkeypatch.setattr(files, "_WORKSPACE", tmp_path)
-    res = arduino.arduino_project("Blink LED", "uno", "void setup(){}\nvoid loop(){}",
+    res = arduino.write_project("Blink LED", "uno", "void setup(){}\nvoid loop(){}",
                                   "LED yakıp söndürür", COMPONENTS, CONNECTIONS, ["Servo"],
                                   "LED'e mutlaka direnç bağlayın.")
     root = tmp_path / "arduino" / "Blink_LED"

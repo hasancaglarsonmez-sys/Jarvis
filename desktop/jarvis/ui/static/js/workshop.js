@@ -66,7 +66,7 @@ const APPS = {
 // Panel yerleşiminde pencerelerin önemi (örtülmesi ne kadar kötü)
 const WEIGHT = { proje: 2.5, atolye: 2.5, comms: 9, globe: 3, code: 0.6, term: 0.6, net: 0.7, proc: 0.7, sys: 0.8, core: 0.5, modes: 0.4, quick: 0.3, galeri: 0.5, parca: 0.7, gorunus: 0.8, yakin: 0.8, dunya: 0.6, dizin: 0.5, graphs: 0.6, nodes: 0.4, screen: 1.5, activity: 0.5, game: 0.6 };
 // Araç hangi pencerede "çalışır": kablo oraya gider
-const TOOL_WIN = [[/^(arduino_|create_project|design_3d|make_3d|open_3d|simulate_)/, "proje"], [/^(run_|git$|pi_|micropython|serial_|install_)/, "term"], [/^(write_file|save_file|edit_file|read_file)/, "code"]];
+const TOOL_WIN = [[/^(arduino_|make_project|create_project|design_3d|make_3d|open_3d|simulate_)/, "proje"], [/^(run_|git$|pi_|micropython|serial_|install_)/, "term"], [/^(write_file|save_file|edit_file|read_file)/, "code"]];
 const ARG_KEYS = ["query", "command", "path", "name", "project", "url", "destination", "message", "request", "task", "code", "text", "target", "city", "action"];
 const firstArg = (a) => { for (const k of ARG_KEYS) if (typeof a?.[k] === "string" && a[k].trim()) return a[k].replace(/\s+/g, " ").trim().slice(0, 120); return ""; };
 const firstLine = (s) => String(s ?? "").split("\n").map((l) => l.trim()).filter((l) => l && !/^---/.test(l)).slice(0, 2).join(" · ").slice(0, 140);

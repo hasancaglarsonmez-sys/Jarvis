@@ -218,13 +218,32 @@ export function setExplode(model, f) {
   model.root.updateMatrixWorld(true);
 }
 
-/** İkili STL (mm). Aynalanmış parçalarda üçgen yönü düzeltilir. */
-export function toSTL(THREE, model) {
+/** Geometrinin işaretli hacmi (yerel): eksi ise üçgenler içe bakıyordur. */
+function volumeOf(pos, idx) {
+  const n = idx ? idx.count : pos.count, at = (i) => (idx ? idx.getX(i) : i); let v = 0;
+  for (let i = 0; i < n; i += 3) {
+    const p = at(i), q = at(i + 1), r = at(i + 2), ax = pos.getX(p), ay = pos.getY(p), az = pos.getZ(p), bx = pos.getX(q), by = pos.getY(q), bz = pos.getZ(q), cx = pos.getX(r), cy = pos.getY(r), cz = pos.getZ(r);
+    v += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+  }
+  return v / 6;
+}
+
+/** Tarifteki baskı grupları (print alanı), yazıldığı sırayla. */
+export const printGroups = (spec) => [...new Set((spec?.parts || []).map((p) => p.print).filter(Boolean))];
+
+/** İkili STL (mm). Aynalanmış ya da ters örülmüş parçalarda üçgen yönü düzeltilir. print: yalnız o baskı grubu; kök parçanın
+ * duruşu geri alınır (parça tablaya düz yatsın) ve taban z=0'a, orta nokta x=y=0'a taşınır. */
+export function toSTL(THREE, model, { print = "", spec = null } = {}) {
   model.root.updateMatrixWorld(true);
-  const tris = [];
-  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+  const tris = [], byId = new Map((spec?.parts || []).map((p) => [p.id, p])), only = print ? new Set([...byId.values()].filter((p) => p.print === print).map((p) => p.id)) : null;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), back = new THREE.Matrix4();
+  if (only) {
+    let p = byId.get([...only][0]); while (p?.parent && byId.get(p.parent)) p = byId.get(p.parent);
+    if (p) back.makeRotationFromEuler(new THREE.Euler(...p.rot.map((v) => v * D2R))).invert();
+  }
   for (const m of model.meshes) {
-    const g = m.geometry, pos = g.attributes.position, idx = g.index, mw = m.matrixWorld, flip = mw.determinant() < 0;
+    if (only && !only.has(m.userData.partId)) continue;
+    const g = m.geometry, pos = g.attributes.position, idx = g.index, mw = only ? back.clone().multiply(m.matrixWorld) : m.matrixWorld, flip = (mw.determinant() < 0) !== (volumeOf(pos, idx) < 0);
     const count = idx ? idx.count : pos.count;
     for (let i = 0; i < count; i += 3) {
       const i0 = idx ? idx.getX(i) : i, i1 = idx ? idx.getX(i + 1) : i + 1, i2 = idx ? idx.getX(i + 2) : i + 2;
@@ -236,6 +255,12 @@ export function toSTL(THREE, model) {
       n.normalize();
       tris.push(n.x, n.y, n.z, a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
     }
+  }
+  if (only) {   // tablaya oturt
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < tris.length; i += 12) for (let k = 3; k < 12; k++) { const v = tris[i + k], j = k % 3; if (v < lo[j]) lo[j] = v; if (v > hi[j]) hi[j] = v; }
+    const d = [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2];
+    for (let i = 0; i < tris.length; i += 12) for (let k = 3; k < 12; k++) tris[i + k] -= d[k % 3];
   }
   const nt = tris.length / 12, buf = new ArrayBuffer(84 + nt * 50), dv = new DataView(buf);
   const head = "Jarvis 3D model (mm)";

@@ -2,7 +2,7 @@
 // spektrum görünümleri; patlatma, parça listesi, etiket çizgileri, ölçüler, STL/GLB/PNG/JSON dışa aktarma.
 // three.js yalnızca gerektiğinde yüklenir (js/vendor/three/three.bundle.min.js).
 import { parseSpec, plainSpec, MATERIALS } from "./spec.js";
-import { buildModel, setExplode, toSTL } from "./build.js";
+import { buildModel, setExplode, toSTL, printGroups } from "./build.js";
 
 let threeP = null;
 export function loadThree() {
@@ -266,6 +266,15 @@ export class HoloView {
     this.model.root.updateMatrixWorld(true);
     return buf;
   }
+  /** 3D baskı gruplarının STL'leri: { "1_govde": ArrayBuffer, … } (tarifte print alanı yoksa boş). Her parça tablaya oturur. */
+  prints() {
+    const names = printGroups(this.spec), f = this.explodeF, root = this.model.root, pos = root.position.clone(), out = {}; if (!names.length) return out;
+    if (f) setExplode(this.model, 0);
+    root.position.set(0, 0, 0);
+    for (const n of names) out[n] = toSTL(this.T, this.model, { print: n, spec: this.spec });
+    root.position.copy(pos); if (f) setExplode(this.model, f); root.updateMatrixWorld(true);
+    return out;
+  }
   async glb() {
     const T = this.T, mode = this.mode, wire = this.wire, sel = this.sel, f = this.explodeF, root = this.model.root;
     this.wire = false; this.sel = null; this.setMode("solid"); setExplode(this.model, 0);
@@ -318,7 +327,7 @@ export function b64(buf) {
  * Ekrana koymadan 4 görünümlü önizleme çizer (İZO, ÖN, ÜST, PATLATILMIŞ) — yapay zekânın kendi tasarımını
  * görüp düzeltebilmesi için. Dönen: { png (data URL), stl (ArrayBuffer|null), spec, warnings, stats, parts }.
  */
-export async function renderPreview(input, { mode = "solid", width = 1024, height = 768, stl = true } = {}) {
+export async function renderPreview(input, { mode = "solid", width = 1024, height = 768, stl = true, prints = false } = {}) {
   const T = await loadThree();
   const { spec, warnings } = parseSpec(input);
   const cw = width / 2, ch = height / 2;
@@ -339,7 +348,7 @@ export async function renderPreview(input, { mode = "solid", width = 1024, heigh
   });
   g.fillStyle = "#ffc35a"; g.font = "bold 14px monospace";
   g.fillText(`${spec.name} · ${dimsText(v.model.stats.size)} · ${v.model.stats.instances} parça`, 10, height - 12);
-  const res = { png: out.toDataURL("image/png"), stl: stl ? v.stl() : null, spec: plainSpec(spec), warnings, stats: v.model.stats, parts: v.model.parts };
+  const res = { png: out.toDataURL("image/png"), stl: stl ? v.stl() : null, stls: prints ? v.prints() : {}, spec: plainSpec(spec), warnings, stats: v.model.stats, parts: v.model.parts };
   v.dispose();
   return res;
 }
@@ -428,7 +437,11 @@ export async function openModel3d(ev) {
   root.querySelectorAll("[data-exp]").forEach((b) => (b.onclick = async () => {
     try {
       const k = b.dataset.exp;
-      if (k === "stl") download(view.stl(), base + ".stl", "model/stl");
+      if (k === "stl") {
+        const P = Object.entries(view.prints());   // baskıya bölünmüş tasarım: parça parça, tek zip
+        if (P.length) { const { makeZip } = await import("../zip.js"); download(makeZip([...P.map(([n, b]) => ({ name: n + ".stl", content: new Uint8Array(b) })), { name: base + "_tamami.stl", content: new Uint8Array(view.stl()) }]), base + "_stl.zip", "application/zip"); }
+        else download(view.stl(), base + ".stl", "model/stl");
+      }
       else if (k === "glb") download(await view.glb(), base + ".glb", "model/gltf-binary");
       else if (k === "png") download(await (await fetch(view.snapshot())).blob(), base + ".png");
       else download(JSON.stringify(plainSpec(spec), null, 2), base + ".json", "application/json");

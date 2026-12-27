@@ -81,6 +81,7 @@ export function normalizeSpec(raw) {
     const p = { id, shape, name: String(p0.name || p0.label || id).slice(0, 80) };
     if (p0.label) p.label = String(p0.label).slice(0, 80);
     if (p0.note) p.note = String(p0.note).slice(0, 160);
+    if (p0.print) p.print = String(p0.print).replace(/[^\w-]+/g, "_").slice(0, 40);   // 3D baskı grubu: aynı adlılar tek STL olur
     p.pos = vec(p0.pos ?? p0.position, [0, 0, 0]);
     p.rot = vec(p0.rot ?? p0.rotation, [0, 0, 0]);
     p.scale = vec(p0.scale ?? 1, [1, 1, 1]);

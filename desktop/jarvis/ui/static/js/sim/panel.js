@@ -9,17 +9,18 @@ const LED_COLORS = { red: "#ff3b30", kırmızı: "#ff3b30", green: "#34c759", ye
 const ALIASES = new Set(["uno", "nano", "mega", "mcu", "board", "arduino", "esp", "esp32", "pico", "kart", "pi", "rpi"]);
 
 /** diagram.json / bileşen listesinden pin → ipucu ({ type, label, color }) */
-export function pinHints({ diagram, components, connections } = {}) {
+const D8266 = [16, 5, 4, 0, 2, 14, 12, 13, 15];   // NodeMCU: D0-D8 → GPIO
+export function pinHints({ diagram, components, connections, board = "" } = {}) {
   const parts = new Map(), edges = [];
   if (diagram?.parts) for (const p of diagram.parts) parts.set(p.id, { type: p.type, attrs: p.attrs || {}, label: p.attrs?.label });
   for (const c of components || []) parts.set(c.id || c.type, { type: c.type, attrs: c.attrs || {}, label: c.label });
-  const conns = diagram?.connections || (connections || []).map((c) => [c.from ?? c.a, c.to ?? c.b]);
+  const conns = connections?.length ? connections.map((c) => (Array.isArray(c) ? c : [c.from ?? c.a, c.to ?? c.b])) : diagram?.connections || [], gpio = /^(esp|pico)/.test(board);
   const split = (e) => { const s = String(e || ""); const i = s.indexOf(":"); return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)]; };
   for (const c of conns) { const [a, b] = Array.isArray(c) ? c : [c.from, c.to]; edges.push([split(a), split(b)]); }
   const isBoard = (id) => ALIASES.has(String(id).toLowerCase()) || /^(board-|wokwi-arduino|wokwi-pi)/.test(parts.get(id)?.type || "");
   const norm = (pin) => {
-    const s = String(pin).toUpperCase().replace(/^D(?=\d)/, "");
-    if (/^\d+$/.test(s)) return "D" + s;
+    const raw = String(pin).toUpperCase(), s = board === "esp8266" && /^D[0-8]$/.test(raw) ? String(D8266[+raw[1]]) : raw.replace(/^D(?=\d)/, "");
+    if (/^\d+$/.test(s)) return (gpio ? "GPIO" : "D") + s;
     if (/^A\d+$/.test(s)) return s;
     if (/^(GPIO|GP)\d+$/.test(s)) return "GPIO" + s.replace(/\D/g, "");
     return null;
@@ -64,10 +65,21 @@ function beep(id, freq) {
     beep.osc[id] = { o: osc, g };
   } catch { /* ses yok */ }
 }
-function silence() { for (const id of Object.keys(beep.osc || {})) beep(id, 0); }
+function silence() { for (const id of Object.keys(beep.osc || {})) beep(id, 0); if (spk.g) { spk.g.gain.setTargetAtTime(0, audio.currentTime, 0.02); spk.g = null; } spk.t = 0; }
+/** I2S hoparlörden çıkan gerçek ses örnekleri (16 bit) kesintisiz çalınır. */
+const spk = { t: 0, g: null };
+function speaker(pcm, rate) {
+  try {
+    audio ??= new (window.AudioContext || window.webkitAudioContext)(); audio.resume?.(); const x = new Int16Array(pcm); if (!x.length) return;
+    if (!spk.g) { spk.g = audio.createGain(); spk.g.gain.value = 0.55; spk.g.connect(audio.destination); }
+    const b = audio.createBuffer(1, x.length, Math.max(3000, rate)), d = b.getChannelData(0); for (let i = 0; i < x.length; i++) d[i] = x[i] / 32768;
+    const s = audio.createBufferSource(); s.buffer = b; s.connect(spk.g); if (spk.t < audio.currentTime) spk.t = audio.currentTime + 0.08; s.start(spk.t); spk.t += b.duration;
+  } catch { /* ses yok */ }
+}
 
 /**
- * Simülatörü açar. opts: { name, kind, code, board, diagram, components, connections, onPins(list), autostart }
+ * Simülatörü açar. opts: { name, kind, code, board, diagram, components, connections, onPins(list), autostart, inputs }
+ * inputs: projenin deneme girdileri ([{ at, pin, value… }]); başlayınca zamanı gelince kendiliğinden verilir ("bas", "bırak", "yaklaş").
  */
 export function openSimulator(opts) {
   document.getElementById("sim")?.remove();
@@ -108,6 +120,16 @@ export function openSimulator(opts) {
     return c;
   };
   const send = (x) => { run?.input(x); };
+  let script = [];   // kendiliğinden verilen deneme girdilerinin zamanlayıcıları
+  const endScript = () => { script.forEach(clearTimeout); script = []; };
+  /** Deneme girdisi: hem simülatöre gider hem kartında görünür. */
+  function feed(x) {
+    send(x); const pin = x.pin != null ? String(x.pin).toUpperCase().replace(/^D(?=\d)/, "") : "", key = pin && /^\d+$/.test(pin) ? [`D${pin}`, `GPIO${pin}`].find((k) => cards.has("in:" + k) || cards.has("pir:" + k) || cards.has("an:" + k) || hints[k] || pinState[k]) || "D" + pin : pin;
+    const c = cards.get("in:" + key) || cards.get("pir:" + key), b = c?.querySelector(".sim-push"), sw = c?.querySelector(".sim-switch input"), up = pinState[key]?.mode === "INPUT_PULLUP" || /LOW/.test(c?.querySelector(".sim-mini")?.textContent || "");
+    if (x.value != null && b) b.classList.toggle("on", up ? !Number(x.value) : !!Number(x.value)); if (x.value != null && sw) sw.checked = !!Number(x.value); if (x.motion != null) for (const [k, el] of cards) if (k.startsWith("pir:")) el.querySelector(".sim-push")?.classList.toggle("on", !!x.motion);
+    const slide = (el, v, u) => { const r = el?.querySelector("input[type=range]"), t = el?.querySelector(".sim-val"); if (r) r.value = v; if (t) t.textContent = v + u; };
+    if (x.distance_cm != null) for (const [k, el] of cards) if (k.startsWith("sonar:")) slide(el, x.distance_cm, " cm"); if (x.value != null) slide(cards.get("an:" + key), x.value, "");
+  }
   const labelFor = (pin, fallback) => { const h = hints[pin]; return (h?.label || fallback) + " · " + pin; };
 
   // ------------------------------------------------------- giriş kartları
@@ -149,8 +171,8 @@ export function openSimulator(opts) {
 
   // ------------------------------------------------------- çıkış kartları
   function ledCard(pin) {
-    const col = LED_COLORS[String(hints[pin]?.color || "").toLowerCase()] || (pin === "D13" || pin === "GPIO2" ? "#ffd60a" : "#ff3b30");
-    const c = card("led:" + pin, labelFor(pin, /buzzer/.test(hints[pin]?.type || "") ? "BUZZER" : /relay/.test(hints[pin]?.type || "") ? "RÖLE" : "LED"), `<div class="sim-led" style="--c:${col}"></div><div class="sim-mini muted">KAPALI</div>`);
+    const col = LED_COLORS[String(hints[pin]?.color || "").toLowerCase()] || (/mosfet|driver|relay/.test(hints[pin]?.type || "") ? "#6fd3ff" : "") || (pin === "D13" || pin === "GPIO2" ? "#ffd60a" : "#ff3b30");
+    const c = card("led:" + pin, labelFor(pin, /buzzer/.test(hints[pin]?.type || "") ? "BUZZER" : /relay/.test(hints[pin]?.type || "") ? "RÖLE" : /mosfet|driver|l298|l9110|drv/.test(hints[pin]?.type || "") ? "SÜRÜCÜ" : "LED"), `<div class="sim-led" style="--c:${col}"></div><div class="sim-mini muted">KAPALI</div>`);
     return c;
   }
   function renderPin(pin, p) {
@@ -225,6 +247,22 @@ export function openSimulator(opts) {
       el.querySelector(".sim-fan").style.animationDuration = c.speed ? `${(0.25 / Math.abs(c.speed)).toFixed(2)}s` : "0s";
       el.querySelector(".sim-fan").style.animationDirection = c.speed < 0 ? "reverse" : "normal";
       el.querySelector(".sim-val").textContent = c.speed ? `${Math.round(c.speed * 100)}%` : "DURUK";
+    } else if (k === "speaker") {
+      const el = card(id, "HOPARLÖR (I2S)", `<div class="sim-meter"><i></i></div><b class="sim-val">SESSİZ</b>`); el.classList.toggle("on", c.level > 1);
+      el.querySelector("i").style.width = Math.min(100, (c.level || 0) * 1.6) + "%"; el.querySelector(".sim-val").textContent = c.level > 1 ? `%${Math.min(100, c.level)} · ${c.freq} Hz` : "SESSİZ";
+    } else if (k === "web") {
+      const el = card(id, "WEB SUNUCUSU", `<div class="sim-web"></div><div class="sim-mini muted">istek bekliyor</div>`, "wide"), box = el.querySelector(".sim-web"), routes = c.routes || [];
+      if (box.children.length !== routes.length) { box.innerHTML = ""; for (const r of routes) { const b = document.createElement("button"); b.className = "sim-push small"; b.textContent = r; b.onclick = () => send({ http: r }); box.appendChild(b); } }
+      if (c.path) el.querySelector(".sim-mini").textContent = `${c.path} → ${c.code}${c.body ? " · " + c.body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 90) : ""}`;
+    } else if (k === "keypad") {
+      const el = card(id, "TUŞ TAKIMI", `<div class="sim-keys"></div><b class="sim-val">—</b>`, "wide"), box = el.querySelector(".sim-keys");
+      if (!box.children.length) for (const t of (c.cols === 3 ? "123456789*0#" : "123A456B789C*0#D")) { const b = document.createElement("button"); b.className = "sim-push small"; b.textContent = t; b.onclick = () => send({ key: t }); box.appendChild(b); }
+      box.style.gridTemplateColumns = `repeat(${c.cols === 3 ? 3 : 4}, 1fr)`; if (c.last) el.querySelector(".sim-val").textContent = "SON: " + c.last;
+    } else if (k === "mpu") {
+      if (!cards.has(id)) {
+        const el = card(id, "HAREKET (MPU6050)", ["X", "Y", "Z"].map((a, i) => `<label>${a} <b>${i === 2 ? "9,8" : "0,0"}</b><input type="range" min="-20" max="20" step="0.1" value="${i === 2 ? 9.8 : 0}"></label>`).join("") + `<button class="sim-push small">SALLA</button>`), R = [...el.querySelectorAll("input")], push = () => { R.forEach((r) => (r.previousElementSibling.textContent = Number(r.value).toFixed(1).replace(".", ","))); send({ accel: R.map((r) => Number(r.value)) }); };
+        R.forEach((r) => (r.oninput = push)); el.querySelector("button").onclick = () => { const v = R.map((r) => r.value); R[0].value = 18; R[1].value = -14; push(); setTimeout(() => { R.forEach((r, i) => (r.value = v[i])); push(); }, 260); };
+      }
     } else if (k === "shift") {
       const el = card(id, "74HC595", `<div class="sim-bits"></div>`);
       el.querySelector(".sim-bits").innerHTML = [...Array(8)].map((_, i) => `<i class="${(c.value >> (7 - i)) & 1 ? "on" : ""}"></i>`).join("");
@@ -263,9 +301,10 @@ export function openSimulator(opts) {
       for (const [id, c] of Object.entries(ev.comps || {})) renderComp(id, c);
       if (ev.serial) { out.textContent = (out.textContent + ev.serial).slice(-12000); out.scrollTop = out.scrollHeight; }
       if (pinsDirty) { pinsDirty = false; renderPins(); }
-    } else if (ev.type === "warn") addWarn(ev.text);
+    } else if (ev.type === "audio") speaker(ev.pcm, ev.rate);
+    else if (ev.type === "warn") addWarn(ev.text);
     else if (ev.type === "status") $("#sim-status").textContent = ev.text;
-    else if (ev.type === "started") { $("#sim-status").textContent = "ÇALIŞIYOR"; t0 = performance.now(); }
+    else if (ev.type === "started") { $("#sim-status").textContent = opts.inputs?.length ? "DENEME ÇALIŞIYOR" : "ÇALIŞIYOR"; t0 = performance.now(); endScript(); script = (opts.inputs || []).slice(0, 60).map((x) => setTimeout(() => feed(x), Math.max(0, Number(x.at) || 0))); }
     else if (ev.type === "error") { addWarn(ev.text, true); $("#sim-status").textContent = "HATA"; }
     else if (ev.type === "done") stopped();
   }
@@ -276,13 +315,13 @@ export function openSimulator(opts) {
     w.appendChild(d);
   }
   function stopped() {
-    cancelAnimationFrame(clockT); silence();
+    cancelAnimationFrame(clockT); silence(); endScript();
     $("#sim-run").disabled = false; $("#sim-stop").disabled = true;
     if (!/HATA/.test($("#sim-status").textContent)) $("#sim-status").textContent = "DURDU";
     run = null;
   }
   function start() {
-    run?.kill();
+    run?.kill(); endScript();
     for (const c of cards.values()) c.remove();
     cards.clear(); for (const k of Object.keys(pinState)) delete pinState[k];
     out.textContent = ""; $("#sim-warn").innerHTML = ""; pinsEl.innerHTML = "";
@@ -302,7 +341,7 @@ export function openSimulator(opts) {
   }
   $("#sim-run").onclick = start;
   $("#sim-stop").onclick = () => { run?.stop(); $("#sim-status").textContent = "DURDURULUYOR…"; };
-  $("#sim-close").onclick = () => { run?.kill(); silence(); cancelAnimationFrame(clockT); root.remove(); opts.onClose?.(); };
+  $("#sim-close").onclick = () => { run?.kill(); silence(); endScript(); cancelAnimationFrame(clockT); root.remove(); opts.onClose?.(); };
   $("#sim-code").onclick = () => $("#sim-src").classList.toggle("hidden");
   const sendLine = () => { const v = $("#sim-in").value; if (!v) return; send({ serial: v + "\n" }); out.textContent += `» ${v}\n`; $("#sim-in").value = ""; };
   $("#sim-send").onclick = sendLine;

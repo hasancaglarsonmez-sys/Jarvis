@@ -10,7 +10,7 @@ import { projectFromArgs, looseArray, langOf, base } from "./os-projects.js";
 const LABEL = {
   read_file: "DOSYA OKUMA", write_file: "DOSYA YAZMA", save_file: "DOSYA YAZMA", edit_file: "DOSYA DÜZENLEME", list_dir: "KLASÖR", list_files: "KLASÖR", search_files: "DOSYA ARAMA", delete_path: "SİLME", move_path: "TAŞIMA", open_path: "DOSYA AÇMA",
   run_command: "TERMİNAL", create_project: "YENİ PROJE", run_code: "KOD ÇALIŞTIRMA", run_javascript: "KOD ÇALIŞTIRMA", open_in_vscode: "VS CODE", install_package: "PAKET KURULUMU", git: "GIT",
-  arduino_project: "DEVRE PROJESİ", arduino_compile: "DERLEME", arduino_boards: "BAĞLI KARTLAR", arduino_upload: "KARTA YÜKLEME", arduino_library: "KÜTÜPHANE", arduino_setup: "ARDUINO KURULUMU", serial_read: "SERİ PORT", serial_write: "SERİ PORT", micropython_run: "MICROPYTHON", simulate_project: "SİMÜLASYON", simulate_circuit: "SİMÜLASYON",
+  make_project: "PROJE YAPIMI", arduino_project: "DEVRE PROJESİ", arduino_compile: "DERLEME", arduino_boards: "BAĞLI KARTLAR", arduino_upload: "KARTA YÜKLEME", arduino_library: "KÜTÜPHANE", arduino_setup: "ARDUINO KURULUMU", serial_read: "SERİ PORT", serial_write: "SERİ PORT", micropython_run: "MICROPYTHON", simulate_project: "SİMÜLASYON", simulate_circuit: "SİMÜLASYON",
   browser_open: "TARAYICI", browser_snapshot: "SAYFA İNCELEME", browser_click: "TIKLAMA", browser_type: "FORM DOLDURMA", browser_read: "SAYFA OKUMA", browser_screenshot: "SAYFA GÖRÜNTÜSÜ", web_agent_start: "WEB AJANI", web_agent_control: "WEB AJANI",
   game_start: "OYUN", game_control: "OYUN", game_look: "OYUN EKRANI", game_input: "OYUN",
   find_places: "YAKIN YERLER", show_map: "HARİTA", get_directions: "YOL TARİFİ", start_navigation: "NAVİGASYON", where_am_i: "KONUM", web_search: "WEB ARAMASI", fetch_url: "SAYFA OKUMA", read_url: "SAYFA OKUMA", weather: "HAVA DURUMU",
@@ -20,6 +20,7 @@ const LABEL = {
   system_volume: "SES DÜZEYİ", system_brightness: "PARLAKLIK", system_media: "MÜZİK", system_power: "GÜÇ", clipboard_get: "PANO", clipboard_set: "PANO", system_info: "SİSTEM DURUMU", open_settings: "AYARLAR", set_reminder: "HATIRLATICI", current_time: "SAAT",
   upgrade_self: "KENDİNİ GELİŞTİRME", upgrade_list: "UZANTILAR", upgrade_manage: "UZANTILAR", look: "EKRANA BAKMA", find_elements: "EKRAN ÖĞESİ", read_screen_text: "EKRAN OKUMA", act: "PC EYLEMİ", press_keys: "KLAVYE", keyboard: "KLAVYE", type_text: "YAZMA", save_screenshot: "EKRAN GÖRÜNTÜSÜ", screen_annotate: "EKRANA İŞARET", screen_caption: "EKRANA YAZI", screen_clear: "EKRAN TEMİZLEME",
   open_app: "UYGULAMA AÇMA", close_app: "UYGULAMA KAPATMA", list_windows: "AÇIK PENCERELER", window_action: "PENCERE", open_url: "SİTE AÇMA", installed_apps: "UYGULAMALAR", remember: "HAFIZAYA YAZMA", recall: "HAFIZA", forget: "HAFIZADAN SİLME", conversation_search: "ESKİ KONUŞMALAR", home_profile: "EV BİLGİLERİ",
+  live_control: "CANLI MOD", jarvis_settings: "JARVIS AYARLARI", background_tasks: "ARKA PLAN İŞLERİ", voice_control: "SES AYARI", transfer_to_pc: "PC'YE AKTARMA", transfer_to_phone: "TELEFONA AKTARMA",
 };
 /** Aracın ekranda görünen Türkçe adı ("web_search" → "WEB ARAMASI"). */
 export const toolLabel = (n) => LABEL[n] || String(n || "ARAÇ").replace(/^ext_/, "").replace(/_/g, " ").toLocaleUpperCase("tr").slice(0, 24);
@@ -216,6 +217,7 @@ export class Director {
   handle(ev) {
     if (autoMode() === "off") return; const t = this.now(), phone = !!this.ctx().phone;
     switch (ev.type) {
+      case "project_ready": this.settle(); break;
       case "user_message": if (!ev.screen) this.fresh(); break;
       case "live_transcript": this.lastAct = t; if (ev.role === "user" && !this.talking) { this.talking = true; this.fresh(); } if (ev.role !== "user") this.talking = false; break;
       case "tool_start":
@@ -232,7 +234,7 @@ export class Director {
     }
   }
   /** Yeni istek: önceki görevin panelleri yer açar. */
-  fresh() { const t = this.now(); this.lastAct = this.freshAt = t; this.own = false; this.turn++; for (const w of this.live.values()) w.old = true; this.queue = this.queue.filter((q) => !q.idle); }
+  fresh() { const t = this.now(); this.until = 0; this.lastAct = this.freshAt = t; this.own = false; this.turn++; for (const w of this.live.values()) w.old = true; this.queue = this.queue.filter((q) => !q.idle); }
   remind(ev, args = {}) {
     const m = /(\d\d:\d\d)(?::\d\d)?\s*—\s*(.+)/.exec(ev.result || ""), mins = /(\d+)\s*dk sonra/.exec(ev.result || ""), label = m?.[2] || args.message || args.text; if (!label) return;
     const at = m?.[1] || (mins ? new Date(Date.now() + mins[1] * 60000).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : ""); this.reminders.push({ label: clip(label, 110), value: at, status: "pending" }); if (this.reminders.length > 12) this.reminders.shift();
@@ -243,6 +245,17 @@ export class Director {
   /** Kullanıcı dokundu ya da "kalsın" dedi: panel kendiliğinden kapanmaz. */
   keep(id) { if (id) { const w = this.live.get(id); if (w) w.keep = true; return !!w; } for (const w of this.live.values()) w.keep = true; return this.live.size > 0; }
   closed(id) { this.live.delete(id); }
+  /** Proje motorunun taslağı hazır: kabloları ve malzemesi iş sürerken yanında açılır. */
+  project(prj) {
+    if (autoMode() === "off" || !prj) return; const nm = up(clip(prj.name, 40)), phone = !!this.ctx().phone, wires = wiringRows(prj), bom = bomRows(prj); this.lastAct = this.now();
+    this.push([!phone && wires.length && P("baglanti", "table", "BAĞLANTILAR · " + nm, { columns: ["KART PİNİ", "PARÇA", "UÇ"], rows: wires, work: true }), bom.length && P("parca", "table", "MALZEME LİSTESİ · " + nm, { columns: ["PARÇA", "ADET", "NOT"], rows: bom, work: true })].filter(Boolean), "make_project");
+  }
+  /** Proje bitti: kablo ve malzeme tabloları birkaç saniye sonra çekilir, sahne projeye kalır. now: hemen ("ateşle", "devreyi göster"). */
+  settle(now = false) {
+    const mine = (id) => /^oto-(baglanti|parca|bosta)/.test(id), t = this.now(); if (now) this.queue = this.queue.filter((q) => !mine(q.p.id));
+    for (const [id, w] of [...this.live]) if (mine(id) && !w.keep) { if (now) this.drop(id); else w.until = t + 7000; }
+    this.until = now ? 0 : t + 7000;
+  }
   /** Sahnede başka bir proje açıldı: boştayken açılıp eskisini anlatan paneller hemen çekilir. */
   stage() { this.queue = this.queue.filter((q) => !q.idle); for (const [id, w] of [...this.live]) if (w.idle && !w.keep) this.drop(id); }
   clear() { this.queue = []; for (const id of [...this.live.keys()]) this.drop(id); this.idleAt = this.now() + 45000; }
@@ -262,6 +275,7 @@ export class Director {
         this.live.set(p.id, { p, sig, t, idle, keep: cur?.keep }); this.lastOpen = t; this.show(p, { from, fresh: !cur }); this.onOpen(p, from);
       }
     }
+    if (t < (this.until || 0) + 400) for (const [id, w] of [...this.live]) if (/^oto-(baglanti|parca)$/.test(id) && !w.keep) { w.until ||= this.until; if (t >= w.until) this.drop(id); }
     // toplama: görev bitince 45 sn, boştakiler 24 sn sonra
     for (const [id, w] of this.live) { if (w.keep) continue; if (w.idle ? t - w.t > 24000 || (w.old && t - this.freshAt > 9000) : !c.busy && (w.old ? t - this.lastAct > 9000 : t - Math.max(w.t, this.ended) > 45000)) { this.drop(id); break; } }
     if (mode === "all" && !this.queue.length && !c.busy && c.idleOk !== false && t - this.lastAct > 20000 && t > this.idleAt && ![...this.live.values()].some((w) => !w.idle && !w.keep)) {

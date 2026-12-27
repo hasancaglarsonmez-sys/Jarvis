@@ -52,15 +52,42 @@ export function normalize(bk, connections) {
   });
 }
 
-export function wokwiDiagram(bk, comps, conns) {
-  const b = board(bk), bid = boardId(bk);
-  const parts = [{ type: b.wokwi, id: bid, top: 0, left: 0, attrs: {} }];
+/** Kart ucunun Wokwi'deki adı: board:GND → GND.1, ESP32'de board:36 → VP, Pico'da board:15 → GP15. */
+export function wokwiPin(bk, pin) {
+  const k = String(bk || "uno").toLowerCase(), p = String(pin || "").trim(), g = p.replace(/^(GPIO|IO|D|GP)(?=\d)/i, ""), u = p.toUpperCase();
+  if (/^GND(\.\d)?$/.test(u)) return u === "GND" ? "GND.1" : u;
+  if (/^(3V3|3\.3V)$/.test(u)) return { esp32: "3V3", esp32s3: "3V3.1", esp8266: "3V3", pico: "3V3" }[k] || "3.3V";
+  if (u === "5V") return { pico: "VBUS" }[k] || "5V";
+  if (u === "VIN") return { esp32: "5V", esp32s3: "5V", esp8266: "5V", pico: "VSYS" }[k] || "VIN";
+  if (k === "esp32") return { 36: "VP", 39: "VN", 1: "TX", 3: "RX", SDA: "21", SCL: "22" }[g] || { SDA: "21", SCL: "22", TX2: "17", RX2: "16" }[u] || g;
+  if (k === "esp32s3") return { 43: "TX", 44: "RX", SDA: "8", SCL: "9" }[g] || g;
+  if (k === "pico") return /^\d+$/.test(g) ? "GP" + g : { SDA: "GP4", SCL: "GP5", A0: "GP26", A1: "GP27", A2: "GP28" }[u] || p;
+  if (k === "uno" || k === "nano" || k === "leonardo") return { SDA: "A4", SCL: "A5" }[u] || (/^D\d+$/i.test(p) ? g : p);
+  return /^D\d+$/i.test(p) ? g : p;
+}
+
+/** D: parça tablosu (maker/parts.json). Verilirse Wokwi'de olmayan parçaların yerine benzeri konur ya da parça atlanır. */
+export function wokwiDiagram(bk, comps, conns, D = null) {
+  const b = board(bk), bid = boardId(bk), parts = [{ type: b.wokwi, id: bid, top: 0, left: 0, attrs: {} }], sub = new Map(), join = new Map(), feed = new Map();
   comps.forEach((c, i) => {
-    const attrs = Object.fromEntries(Object.entries(attrsOf(c)).map(([k, v]) => [k, String(v)]));
+    const id = compId(c, i), def = D?.types?.[c.type], w = def && "wokwi" in def ? def.wokwi : undefined;
+    if (w === null) { sub.set(id, null); if (def.supply) for (const [n, role] of Object.entries(def.pins)) feed.set(`${id}:${n}`, role === "src-" ? "GND" : def.supply > 5.5 ? "VIN" : "5V"); return; }
+    if (w === "tel") { join.set(id, Object.keys(def.pins)); return; }   // diyot gibi: iki ucu birleşik sayılır
+    const attrs = Object.fromEntries(Object.entries({ ...(w?.attrs || {}), ...attrsOf(c) }).map(([k, v]) => [k, String(v)]));
     if (c.value != null && attrs.value == null) attrs.value = String(c.value);
-    parts.push({ type: c.type || "wokwi-led", id: compId(c, i), top: -180 + Math.floor(i / 3) * 140, left: 330 + (i % 3) * 150, attrs });
+    if (/^wokwi-lcd(1602|2004)$/.test(c.type) && !attrs.pins && (conns || []).some((x) => [x.from ?? x.a, x.to ?? x.b].some((e) => new RegExp(`^${id}:(SDA|SCL)$`, "i").test(String(e))))) attrs.pins = "i2c";
+    if (w?.pins) sub.set(id, w.pins);
+    parts.push({ type: w?.type || c.type || "wokwi-led", id, top: -180 + Math.floor((parts.length - 1) / 3) * 140, left: 330 + ((parts.length - 1) % 3) * 150, attrs });
   });
-  return { version: 1, author: "Jarvis", editor: "wokwi", parts, connections: normalize(bk, conns).map((c) => [`${c.aPart}:${c.aPin}`, `${c.bPart}:${c.bPin}`, c.color, []]), dependencies: {} };
+  let ws = normalize(bk, conns);
+  for (const [id, [p1, p2]] of join) {
+    const mine = (w, pin) => (w.aPart === id && w.aPin === pin ? [w.bPart, w.bPin] : w.bPart === id && w.bPin === pin ? [w.aPart, w.aPin] : null), a = ws.map((w) => mine(w, p1)).find(Boolean);
+    ws = ws.filter((w) => !mine(w, p1)).map((w) => { const z = mine(w, p2); return !z ? w : a && { ...w, aPart: a[0], aPin: a[1], bPart: z[0], bPin: z[1] }; }).filter(Boolean);
+  }
+  ws = ws.map((w) => { const a = feed.get(`${w.aPart}:${w.aPin}`), z = feed.get(`${w.bPart}:${w.bPin}`); return { ...w, ...(a ? { aPart: bid, aPin: a } : {}), ...(z ? { bPart: bid, bPin: z } : {}) }; }).filter((w) => w.aPart !== w.bPart);
+  const pin = (part, n) => (part === bid ? wokwiPin(bk, n) : sub.has(part) ? sub.get(part)?.[n] : n);
+  const connections = ws.map((c) => { const a = pin(c.aPart, c.aPin), z = pin(c.bPart, c.bPin); return a && z && [`${c.aPart}:${a}`, `${c.bPart}:${z}`, c.color, []]; }).filter(Boolean);
+  return { version: 1, author: "Jarvis", editor: "wokwi", parts, connections, dependencies: {} };
 }
 
 export function bom(bk, comps, extra = []) {
@@ -82,7 +109,7 @@ export function bom(bk, comps, extra = []) {
 export function svg(bk, comps, conns, title = "") {
   const b = board(bk), bid = boardId(bk), cs = normalize(bk, conns);
   const labels = { [bid]: b.name };
-  comps.forEach((c, i) => { const a = attrsOf(c); labels[compId(c, i)] = label(c) + (a.value ? ` ${a.value}` : "") + (a.color ? ` (${a.color})` : ""); });
+  comps.forEach((c, i) => { const a = attrsOf(c); const n = label(c); labels[compId(c, i)] = (n + (a.value && !n.includes(String(a.value)) && !/k|m/i.test(n.replace(/^\S+/, "")) ? ` ${a.value}` : "") + (a.color && !/\(/.test(n) ? ` (${a.color})` : "")).slice(0, 30); });
   const pins = {}, order = [bid];
   for (const c of cs) for (const [p, pin] of [[c.aPart, c.aPin], [c.bPart, c.bPin]]) {
     if (!order.includes(p)) order.push(p);
@@ -126,15 +153,22 @@ export function svg(bk, comps, conns, title = "") {
   return out.join("\n");
 }
 
-export function readme({ name, board: bk, description = "", components = [], connections = [], libraries = [], notes = "", extra = [] }) {
-  const b = board(bk);
+export function readme({ name, board: bk, description = "", components = [], connections = [], libraries = [], notes = "", extra = [], how = "", steps = [], tests = [], trouble = [], safety = [], tune = [], verify = [], prints = [] }) {
+  const b = board(bk), ul = (a) => a.map((x) => `- ${x}`);
   const L = [`# ${name}`, "", description, "", `**Kart:** ${b.name} (\`${b.fqbn}\`) — mantık seviyesi ${b.logic}`, "",
+    ...(how ? ["## Nasıl çalışır", "", how, ""] : []), ...(safety.length ? ["## Güvenlik", "", ...ul(safety), ""] : []),
     "## Malzeme listesi (BOM)", "", "| Parça | Adet | Not |", "|---|---|---|",
     ...bom(bk, components, extra).map((i) => `| ${i.part} | ${i.qty} | ${i.note} |`),
     "", "## Bağlantılar", "", "| Nereden | Nereye | Kablo |", "|---|---|---|",
     ...normalize(bk, connections).map((c) => `| ${c.aPart}:${c.aPin} | ${c.bPart}:${c.bPin} | ${c.color} |`),
     "", "![Bağlantı şeması](wiring.svg)", ""];
   if (libraries.length) L.push("## Kütüphaneler", "", ...libraries.map((l) => `- ${l}`), "");
+  if (steps.length) L.push("## Montaj adımları", "", ...steps.map((s, i) => `${i + 1}. ${s.t ? `**${s.t}.** ` : ""}${s.d}`), "");
+  if (prints.length) L.push("## 3D baskı", "", "Parçalar tablaya oturur biçimde, mm ölçeğinde. PC'de `stl` klasöründedir; her yerde 3D görüntüleyicideki **STL** düğmesi hepsini tek zip olarak indirir:", "", ...ul(prints.map((p) => `\`${p}.stl\``)), "", "Öneri: PLA ya da PETG, 0,2 mm katman, %15-20 doluluk, 3 duvar.", "");
+  if (tests.length) L.push("## Deneme", "", ...ul(tests), "");
+  if (tune.length) L.push("## Kodun başındaki ayarlar", "", "| Ayar | Ne işe yarar |", "|---|---|", ...tune.map((t) => `| \`${t.k}\` | ${t.d} |`), "");
+  if (trouble.length) L.push("## Sorun giderme", "", ...trouble.map((t) => `- **${t.p}** ${t.s ? "→ " + t.s : ""}`), "");
+  if (verify?.length) L.push("## Jarvis'in denetimi", "", ...verify.flatMap((v) => String(v).split("\n")).map((v) => (/^- /.test(v) ? "  " + v : "- " + v)), "");
   if (notes) L.push("## Notlar ve güvenlik", "", notes, "");
   L.push("## Simülasyon (Wokwi)", "", "1. https://wokwi.com adresinde aynı kartla yeni proje açın.",
     "2. `sketch.ino` sekmesine `.ino` kodunu, `diagram.json` sekmesine `diagram.json` içeriğini yapıştırın.",

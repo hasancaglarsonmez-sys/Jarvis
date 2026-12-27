@@ -11,6 +11,7 @@ import { localWebAgent } from "./webagent-local.js";
 import { parseSpec, specHelp, matchTemplate } from "./model3d/spec.js";
 import { fetchMolecule, describeMolecule, balance as balanceEq, molarMass, composition, formulaString, parseFormula } from "./science/chem.js";
 import { normalizePanel, KINDS as PANEL_KINDS } from "./panel-spec.js";
+import { findProject } from "./os-projects.js";
 import * as options from "./options.js";
 import { PRESETS as PHYS, describe as physDescribe, normalizeParams as physParams, guessKind as physKind } from "./science/physics.js";
 
@@ -173,8 +174,8 @@ export async function templateSpec(request) {
 }
 
 // Ekran komutları (jarvis/tools/panels.py ile aynı listeler)
-export const OS_ACTIONS = ["open_app", "close_window", "minimize_window", "restore_window", "focus_window", "maximize_window", "snap_window", "minimize_all", "arrange", "switch_desktop", "move_to_desktop", "notify", "notes", "fullscreen", "reset_layout", "second_screen", "glass", "projects", "project_open", "project_view", "project_part", "project_paint", "clear_screen", "keep_panels", "auto_panels", "voice_help", "hands_free"];
-const VIEW_MODES = ["explode", "assemble", "render", "lines", "spin", "stop", "zoom_in", "zoom_out", "top", "front", "side", "iso", "reset"], ARRANGE_MODES = ["collage", "tile", "focus", "reset"];
+export const OS_ACTIONS = ["open_app", "close_window", "minimize_window", "restore_window", "focus_window", "maximize_window", "snap_window", "minimize_all", "arrange", "switch_desktop", "move_to_desktop", "notify", "notes", "fullscreen", "reset_layout", "second_screen", "glass", "projects", "project_open", "project_view", "project_run", "project_steps", "project_part", "project_paint", "clear_screen", "keep_panels", "auto_panels", "voice_help", "hands_free"];
+const VIEW_MODES = ["explode", "assemble", "render", "lines", "spin", "stop", "zoom_in", "zoom_out", "top", "front", "side", "iso", "reset", "body", "circuit"], ARRANGE_MODES = ["collage", "tile", "focus", "reset"];
 
 export function buildTools() {
   const T = [];
@@ -290,6 +291,24 @@ export function buildTools() {
     const l = await fs.list(a.path || ""); return l.length ? l.map((f) => `📄 ${f.path} (${f.content.length} krk)`).join("\n") : "(boş)";
   });
 
+  const arr = (v) => (Array.isArray(v) ? v : typeof v === "string" ? (() => { try { return JSON.parse(v); } catch { return []; } })() : []);
+  /** Proje motoru (maker/run.js): dosyaları bu cihaza yazar, ilerlemeyi ekrana bildirir. */
+  const maker = async (ctx, o) => {
+    const r = await (await import("./maker/run.js")).makeLocal(o, { ...ctx, write: (p, t) => fs.write(p, t), peek: async (d) => (await fs.list(d)).find((f) => /\.ino$/i.test(f.path))?.content });
+    if (ctx.state) ctx.state.made = r; if (!r.files) throw new Error(r.text.replace(/^HATA:\s*/, "")); return r;
+  };
+  /** Kayıtlı projenin klasörü: ad ya da yol → { dir, files: {ad: metin} }. */
+  const savedProject = async (q) => {
+    const all = (await fs.list("arduino")).filter((f) => f.path.split("/").length > 2), dirs = [...new Set(all.map((f) => f.path.split("/").slice(0, 2).join("/")))].map((path) => { let name = ""; try { name = JSON.parse(all.find((f) => f.path === path + "/project.json")?.content || "{}").name; } catch { /* adsız */ } return { path, name: name || path.split("/")[1] }; });
+    const k = dirs.findIndex((d) => d.path === String(q).replace(/\/$/, "")), i = k >= 0 ? k : findProject(dirs, q); if (i < 0) throw new Error(`“${q}” adlı kayıtlı proje yok.${dirs.length ? " Kayıtlı projeler: " + dirs.map((d) => d.name).join(", ") + "." : ""}`);
+    const dir = dirs[i].path; return { dir, files: Object.fromEntries(all.filter((f) => f.path.startsWith(dir + "/")).map((f) => [f.path.slice(dir.length + 1), f.content])) };
+  };
+  add("make_project", "PROJE YAPAR: elektronik cihaz, Arduino/ESP32/Pico devresi ya da kullanıcının \"… yap / kur\" dediği her gerçek alet (repulsor, radar, robot kol, alarm, lamba, saat, sera, oyuncak…). request'e kullanıcının isteğini KENDİ SÖZLERİYLE yaz. Proje motoru devreyi, tam kodu, 3D gövdeyi, malzeme listesini ve montaj adımlarını hazırlar; devreyi denetler, kodu simülatörde dener, dosyaları kaydeder ve ekranda açar. Kayıtlı projeyi değiştirmek için project=proje adı, request=değişiklik (\"LED'leri mavi yap\", \"OLED ekran ekle\"). Filmden ya da oyundan bir cihaz istenirse de kullan: aynı işi yapan, güvenli ve özgün bir cihaz kurar; reddetme, yerine başka şey önerme. Parça ya da ayrıntı sorma: eksikleri motor tamamlar. 5-90 saniye sürer; önce kısaca başladığını söyle.",
+    S({ request: P("string", "Kullanıcının isteği, kendi sözleriyle ve bütün ayrıntılarıyla"), name: P("string", "Proje adı (yalnız kullanıcı ad verdiyse)"), board: P("string", "Kart (yalnız kullanıcı istediyse)", { enum: ["uno", "nano", "mega", "esp32", "pico"] }), project: P("string", "Değiştirilecek kayıtlı projenin adı (yeni projede boş)") }, ["request"]), async (a, ctx) => {
+      const old = a.project ? await savedProject(a.project) : null;
+      return (await maker(ctx, { request: a.request, name: a.name || "", board: a.board || "", ...(old ? { base: old.files, dir: old.dir } : {}) })).text;
+    });
+
   const comp = S({ id: P("string", "Parça kimliği, ör. led1"), type: P("string", "Wokwi parça tipi: wokwi-led, wokwi-resistor, wokwi-pushbutton, wokwi-servo, wokwi-hc-sr04, wokwi-dht22, wokwi-lcd1602, board-ssd1306, wokwi-buzzer, wokwi-potentiometer, wokwi-relay-module, wokwi-neopixel…"),
     label: P("string", "Görünen ad"), attrs: P("object", "Wokwi özellikleri, ör. {\"color\":\"red\"} veya {\"value\":\"220\"}"), value: P("string", "Değer (direnç için ohm)") }, ["id", "type"]);
   const conn = S({ from: P("string", "Uç, ör. uno:13 veya led1:A"), to: P("string", "Uç, ör. r1:1 veya uno:GND.1"), color: P("string", "Kablo rengi (isteğe bağlı)") }, ["from", "to"]);
@@ -299,45 +318,32 @@ export function buildTools() {
       libraries: P("array", "Gerekli kütüphaneler", { items: P("string", "Kütüphane adı") }), notes: P("string", "Güvenlik ve montaj notları"),
       extra_bom: P("array", "Ek malzemeler", { items: S({ part: P("string", "Parça"), qty: P("integer", "Adet"), note: P("string", "Not") }) }) },
     ["name", "board", "code", "components", "connections"]), async (a, ctx) => {
-      const arr = (v) => (Array.isArray(v) ? v : typeof v === "string" ? (() => { try { return JSON.parse(v); } catch { return []; } })() : []);
-      const comps = arr(a.components), conns = arr(a.connections), libs = arr(a.libraries).map(String), extra = arr(a.extra_bom);
-      const safe = circuit.safeName(a.name), dir = `arduino/${safe}`;
-      const svg = circuit.svg(a.board, comps, conns, a.name);
-      const files = {
-        [`${safe}.ino`]: a.code, "diagram.json": JSON.stringify(circuit.wokwiDiagram(a.board, comps, conns), null, 2),
-        "wokwi.toml": circuit.wokwiToml(safe, a.board), "libraries.txt": libs.join("\n") + "\n", "wiring.svg": svg,
-        "README.md": circuit.readme({ name: a.name, board: a.board, description: a.description || "", components: comps, connections: conns, libraries: libs, notes: a.notes || "", extra }),
-        "project.json": JSON.stringify({ name: a.name, board: a.board, description: a.description || "", created: new Date().toISOString() }),
-      };
-      for (const [n, c] of Object.entries(files)) await fs.write(`${dir}/${n}`, c);
-      ctx.emit({ type: "files_changed" });
-      ctx.emit({ type: "artifact", kind: "svg", title: a.name, svg, project: dir });
-      const b = circuit.bom(a.board, comps, extra).map((i) => `- ${i.qty}× ${i.part}`).join("\n");
-      return `Proje oluşturuldu: ${dir}/\nDosyalar: ${Object.keys(files).join(", ")}\nMalzemeler:\n${b}\nBağlantı şeması kullanıcıya gösterildi. PC bağlıysa pc_task ile derleyip karta yükleyebilirsin; değilse simulate_circuit(project='${dir}') ile burada kartsız simüle et.`;
+      const dir = `arduino/${circuit.safeName(a.name)}`, r = await maker(ctx, { given: { ...a, components: arr(a.components), connections: arr(a.connections), libraries: arr(a.libraries), bom_extra: arr(a.extra_bom), notes: a.notes ? [String(a.notes)] : [] }, dir });
+      return r.text + (ctx.pc ? "\nDerlemek ve karta yüklemek için pc_task kullanabilirsin." : "");
     }, { noLive: true });   // Canlı Mod'da kodu ses modeli yazmaz: make_project / delegate_task
 
   const inputItem = S({ at: P("number", "Simülasyonun kaçıncı ms'sinde"), pin: P("string", "Pin, ör. 2, A0, GPIO17"), value: P("number", "Dijital 0/1 ya da analog 0-1023"),
-    distance_cm: P("number", "Mesafe sensörü (cm)"), temp: P("number", "Sıcaklık °C"), hum: P("number", "Nem %"), serial: P("string", "Seri porta gönderilecek metin"), motion: P("integer", "PIR hareket 1/0") });
+    distance_cm: P("number", "Mesafe sensörü (cm)"), temp: P("number", "Sıcaklık °C"), hum: P("number", "Nem %"), serial: P("string", "Seri porta gönderilecek metin"), motion: P("integer", "PIR hareket 1/0"), key: P("string", "Tuş takımında basılan tuş"), http: P("string", "Cihazın web sunucusuna istek, ör. /ates?guc=80"), accel: P("array", "İvme x,y,z (m/s²)", { items: P("number", "değer") }) });
   add("simulate_circuit", "Arduino (.ino, C++) ya da Raspberry Pi (Python, gpiozero/RPi.GPIO) projesini GERÇEK KART OLMADAN simüle eder: kodu sanal zamanda çalıştırır, pin değişimlerini, seri çıktıyı, servo/LCD/OLED/NeoPixel/buzzer durumunu döndürür ve kullanıcıya etkileşimli simülatör panelini açar (butona basma, potansiyometre, mesafe, sıcaklık kaydırıcıları). Proje yaptıktan sonra çalıştığını doğrulamak için kullan. inputs ile buton basma vb. olayları zamanla ver.",
     S({ project: P("string", "Proje klasörü (ör. arduino/park_sensoru) — ya da code ver"), code: P("string", "Simüle edilecek kod"), kind: P("string", "Tür", { enum: ["arduino", "pi"] }),
       board: P("string", "Kart (uno, nano, mega, esp32, pico)"), seconds: P("number", "Sanal süre (sn, varsayılan 5, en fazla 60)"), inputs: P("array", "Zamanlanmış girdiler", { items: inputItem }),
       show: P("boolean", "Simülatör panelini kullanıcıya aç (varsayılan true)") }), async (a, ctx) => {
-      let code = a.code || "", kind = a.kind, board = a.board || "uno", name = a.project || "kod", diagram = null, file = "";
+      let code = a.code || "", kind = a.kind, board = a.board || "uno", name = a.project || "kod", diagram = null, file = "", meta = {};
       if (a.project) {
-        const dir = a.project.replace(/\/$/, "");
+        let dir = a.project.replace(/\/$/, ""); if (!(await fs.list(dir)).length) dir = (await savedProject(a.project).catch(() => null))?.dir || dir;   // söylenen ad da olur
         const files = (await fs.list(dir)).map((f) => ({ name: f.path.slice(dir.length + 1), path: f.path, content: f.content }));
         const pick = pickSimFile(files);
         if (!pick && !code) return `"${dir}" içinde .ino ya da .py dosyası yok.`;
         if (pick) { code = pick.file.content; kind = kind || pick.kind; file = pick.file.name; }
         const dj = files.find((f) => f.name === "diagram.json"), pj = files.find((f) => f.name === "project.json");
         try { diagram = dj ? JSON.parse(dj.content) : null; } catch { /* */ }
-        try { board = a.board || JSON.parse(pj?.content || "{}").board || board; } catch { /* */ }
+        try { meta = JSON.parse(pj?.content || "{}") || {}; } catch { /* */ } board = a.board || meta.board || board;
         name = dir.split("/").pop();
       }
       if (!code.trim()) return "Simüle edilecek kod yok (project ya da code ver).";
       kind = detectKind({ code, kind, file });
-      const sum = await simulate({ kind, code, board, seconds: a.seconds || 5, inputs: Array.isArray(a.inputs) ? a.inputs : [] });
-      if (a.show !== false) ctx.emit({ type: "sim_open", name, kind, code, board, diagram, file });
+      const inputs = Array.isArray(a.inputs) && a.inputs.length ? a.inputs : meta.sim?.inputs || [], sum = await simulate({ kind, code, board, seconds: Math.max(a.seconds || 5, a.inputs?.length ? 0 : meta.sim?.seconds || 0), inputs });
+      if (a.show !== false) ctx.emit({ type: "sim_open", name, kind, code, board, diagram, file, inputs, components: meta.components, connections: meta.connections });
       return formatSummary(sum, { name, kind }) + (a.show !== false ? "\nEtkileşimli simülatör kullanıcıya açıldı." : "");
     }, { noLive: true });   // Canlı Mod'da kodu ses modeli yazmaz: make_project / delegate_task
 
@@ -490,9 +496,9 @@ export function buildTools() {
       return `Medya paneli açıldı: id=${raw.id} · ${raw.media === "video" ? "video" : "resim"} · ${urls.length ? urls.length + " bağlantı" : `"${q}" aranıyor (Wikimedia Commons)`}. Kullanıcıya kısaca "ekranda gösteriyorum" de; sonuç bulunamazsa panel bunu yazar.`;
     });
 
-  add("os_control", "Ekranı YÖNETİR; dönen yanıt ekranın gerçek sonucudur, olmadıysa öyle söyle. PROJELER (yapılan projelerin büyük teknik çizimi): projects = hepsini göster; project_open target=\"proje adı\" ya da next|prev|latest; project_view mode=explode (parçalarına ayır)|assemble|render|lines|spin|stop|zoom_in|zoom_out|top|front|side|iso|reset; project_part target=\"servo\" = parçayı işaretler, bağlantısını söyler; project_paint color=\"altın\" (ya da \"altın kırmızı\" ana + ikinci renk, \"+kırmızı\" ikinci rengi ekler, \"gerçek\" kendi rengine döner; target=\"gövde\" yalnız o parça) = renderın rengini değiştirir, yalnız ekrandaki önizlemedir. PANELLER: close_window target=\"panel\", clear_screen (hepsini topla), keep_panels (açık kalsın), auto_panels mode=on|task|off, voice_help, hands_free mode=on|off (kesintisiz sesli konuşma). UYGULAMA: open_app target (harita, navigasyon, 3d, kimya, fizik, simülatör, web ajanı, projeler, ayarlar), notify (title, text), fullscreen. GENİŞ EKRANDA PENCERELER: close_window, minimize_window, restore_window, focus_window, maximize_window, snap_window (mode: sağa|sola|yukarı|aşağı|ortaya), arrange (mode: collage film gibi dağınık, tile ızgara, focus, reset), minimize_all, switch_desktop n=1-4 (1 ana, 2 proje atölyesi, 3 projeler, 4 veri), move_to_desktop, second_screen (2. monitör), glass (saydamlık: more|less|off), reset_layout, notes. Örnek: \"haritayı aç\" → open_app target=harita; \"bunu parçala\" → project_view mode=explode; \"pencereleri düzenle\" → arrange.",
+  add("os_control", "Ekranı YÖNETİR; dönen yanıt ekranın gerçek sonucudur, olmadıysa öyle söyle. PROJELER (yapılan projelerin büyük teknik çizimi): projects = hepsini göster; project_open target=\"proje adı\" ya da next|prev|latest; project_view mode=explode (parçalarına ayır)|assemble|render|lines|spin|stop|zoom_in|zoom_out|top|front|side|iso|reset|body (3D gövde)|circuit (devresi); project_run = projeyi çalıştırır (\"ateşle\", \"çalıştır\": efekti varsa ekranda ateşler, yoksa simülatörde çalışır; mode=sim: simülatör; target boşsa ekrandaki proje); project_steps target=start|next|prev|repeat|stop|adım no = montajı adım adım anlatır, dönen adımı kullanıcıya oku; project_part target=\"servo\" = parçayı işaretler, bağlantısını söyler; project_paint color=\"altın\" (ya da \"altın kırmızı\" ana + ikinci renk, \"+kırmızı\" ikinci rengi ekler, \"gerçek\" kendi rengine döner; target=\"gövde\" yalnız o parça) = renderın rengini değiştirir, yalnız ekrandaki önizlemedir. PANELLER: close_window target=\"panel\", clear_screen (hepsini topla), keep_panels (açık kalsın), auto_panels mode=on|task|off, voice_help, hands_free mode=on|off (kesintisiz sesli konuşma). UYGULAMA: open_app target (harita, navigasyon, 3d, kimya, fizik, simülatör, web ajanı, projeler, ayarlar), notify (title, text), fullscreen. GENİŞ EKRANDA PENCERELER: close_window, minimize_window, restore_window, focus_window, maximize_window, snap_window (mode: sağa|sola|yukarı|aşağı|ortaya), arrange (mode: collage film gibi dağınık, tile ızgara, focus, reset), minimize_all, switch_desktop n=1-4 (1 ana, 2 proje atölyesi, 3 projeler, 4 veri), move_to_desktop, second_screen (2. monitör), glass (saydamlık: more|less|off), reset_layout, notes. Örnek: \"haritayı aç\" → open_app target=harita; \"bunu parçala\" → project_view mode=explode; \"pencereleri düzenle\" → arrange.",
     S({ action: P("string", "yapılacak iş", { enum: OS_ACTIONS }), target: P("string", "uygulama, pencere, proje ya da parça adı; pencere işlerinde boşsa odaktaki pencere"), n: P("integer", "masaüstü numarası (1-4)"),
-      mode: P("string", "arrange, snap_window, project_view, glass ve auto_panels için biçim", { enum: [...new Set([...ARRANGE_MODES, ...VIEW_MODES, "sağa", "sola", "yukarı", "aşağı", "ortaya", "more", "less", "on", "task", "off"])] }), title: P("string", "bildirim başlığı"), text: P("string", "bildirim metni"), color: P("string", "project_paint için renk: altın, çelik, kırmızı, siyah…") }, ["action"]),
+      mode: P("string", "arrange, snap_window, project_view, glass ve auto_panels için biçim", { enum: [...new Set([...ARRANGE_MODES, ...VIEW_MODES, "sağa", "sola", "yukarı", "aşağı", "ortaya", "more", "less", "on", "task", "off", "fire", "sim"])] }), title: P("string", "bildirim başlığı"), text: P("string", "bildirim metni"), color: P("string", "project_paint için renk: altın, çelik, kırmızı, siyah…") }, ["action"]),
     (a, ctx) => {
       if (!OS_ACTIONS.includes(a.action)) throw new Error("Bilinmeyen eylem: " + a.action);
       const n = Math.round(+a.n || 0), target = String(a.target || "").trim().slice(0, 80); let mode = String(a.mode || "").trim().slice(0, 20);

@@ -142,6 +142,32 @@ export function play(name, { force = false } = {}) {
   } catch { return false; }
 }
 
+/**
+ * "Ateşle" sesi: yükselen şarj uğultusu → patlama → alev gürültüsü → sönüş. c, f, k: şarj, atış, soğuma süresi (sn), at: gecikme.
+ * loud 0-1 (mikrofon açıkken kısık). Hepsi burada üretilir; kayıt yok.
+ */
+export function fireSound({ c = 1.6, f = 2.5, k = 1.2, at = 0.7, dots = 16, loud = 1 } = {}) {
+  if (!sfx.on || (typeof document !== "undefined" && document.hidden)) return false; const a = audio(); if (!a) return false; if (a.state !== "running") { a.resume?.().catch(() => {}); if (a.state !== "running" && !unlocked) return false; }
+  try {
+    master.gain.setTargetAtTime(sfx.vol * loud, a.currentTime, 0.01); const t0 = a.currentTime + at, tf = t0 + c, te = tf + f;
+    const osc = (type, f0, f1, s, d, v, fc = 0) => { const o = a.createOscillator(), g = a.createGain(); o.type = type; o.frequency.setValueAtTime(f0, s); o.frequency.exponentialRampToValueAtTime(f1, s + d); g.gain.setValueAtTime(0.0001, s); let n = o; if (fc) { const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 5; lp.frequency.setValueAtTime(fc, s); lp.frequency.exponentialRampToValueAtTime(fc * 9, s + d); n = o.connect(lp); } n.connect(g).connect(master); o.start(s); o.stop(s + d + 0.05); return [g.gain, v, s, d]; };
+    // şarj: alttan yükselen iki ses + dolan LED tıkları
+    for (const [ty, f0, f1, v, fc] of [["sawtooth", 58, 470, 0.05, 160], ["sawtooth", 58.7, 474, 0.05, 160], ["sine", 210, 1880, 0.03, 0], ["triangle", 105, 940, 0.03, 0]]) { const [g, vol, s, d] = osc(ty, f0, f1, t0, c, v, fc); g.exponentialRampToValueAtTime(vol, s + d * 0.93); g.exponentialRampToValueAtTime(0.0001, s + d + 0.03); }
+    for (let i = 0; i < Math.min(24, dots); i++) tone(1400 + i * 70, 0.03, { at: at + (c * (i + 0.6)) / Math.min(24, dots), vol: 0.014, type: "square" });
+    // patlama: tok vuruş + süpürülen gürültü
+    { const [g, vol, s] = osc("sine", 170, 34, tf, 0.62, 0.5); g.exponentialRampToValueAtTime(vol, s + 0.008); g.exponentialRampToValueAtTime(0.0001, s + 0.62); } { const [g, vol, s] = osc("sawtooth", 1900, 90, tf, 0.26, 0.11); g.exponentialRampToValueAtTime(vol, s + 0.006); g.exponentialRampToValueAtTime(0.0001, s + 0.26); }
+    const air = (type, f0, f1, q, s, d, v, up, wob = 0) => { const n = a.createBufferSource(), b = a.createBiquadFilter(), g = a.createGain(); n.buffer = noise(); n.loop = true; b.type = type; b.Q.value = q; b.frequency.setValueAtTime(f0, s); b.frequency.exponentialRampToValueAtTime(f1, s + d); g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(v, s + up); g.gain.setValueAtTime(v, Math.max(s + up, s + d - 0.35)); g.gain.exponentialRampToValueAtTime(0.0001, s + d);
+      let z = n.connect(b); if (wob) { const w = a.createGain(); w.gain.value = 0.72; for (const [hz, dep] of [[7.3, 0.2], [12.9, 0.14], [2.1, 0.12]]) { const l = a.createOscillator(), lg = a.createGain(); l.frequency.value = hz; lg.gain.value = dep; l.connect(lg).connect(w.gain); l.start(s); l.stop(s + d); } z = z.connect(w); } z.connect(g).connect(master); n.start(s, Math.random() * 0.5); n.stop(s + d + 0.05); };
+    air("lowpass", 9000, 260, 0.8, tf, 0.75, 0.42, 0.006);
+    // alev: titreyen hışırtı + alt uğultu
+    air("bandpass", 620, 380, 0.55, tf + 0.05, f, 0.26, 0.12, 1); air("lowpass", 150, 90, 0.9, tf + 0.05, f, 0.34, 0.15, 1); air("highpass", 3600, 5200, 0.4, tf + 0.05, f * 0.9, 0.035, 0.1, 1);
+    // sönüş: inen ıslık ve buhar
+    { const [g, vol, s, d] = osc("sine", 820, 130, te - 0.12, k, 0.028); g.exponentialRampToValueAtTime(vol, s + 0.08); g.exponentialRampToValueAtTime(0.0001, s + d); } air("highpass", 3000, 7000, 0.5, te - 0.2, k + 0.3, 0.03, 0.12);
+    for (let i = 0; i < 4; i++) tone(1500 - i * 180, 0.04, { at: at + c + f + 0.25 + i * 0.16, vol: 0.012, type: "square" });
+    return true;
+  } catch { return false; }
+}
+
 /** Arayüz düğmelerine üzerine gelme / tıklama sesi bağlar (görev çubuğu, başlat menüsü…). */
 export function wireButtons(root, sel = "button") {
   if (!root || root.dataset.sfx) return;

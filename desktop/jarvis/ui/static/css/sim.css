@@ -40,6 +40,8 @@
 .sim-lcd span { display: inline-block; width: .62em; text-align: center; background: rgba(0,0,0,.05); margin-right: 1px; }
 .sim-lcd.off { background: #2c3a22; color: #1f2a17; }
 .sim-oled { width: 256px; max-width: 100%; image-rendering: pixelated; border: 3px solid #111; background: #03070b; }
+.sim-meter { width: 100%; height: 12px; border: 1px solid #2b4855; background: #06121a; } .sim-meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #4fb6d6, #ffd690); transition: width .09s linear; }
+.sim-web { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; } .sim-keys { display: grid; gap: 5px; width: 100%; } .sim-keys .sim-push.small { min-width: 0; padding: 6px 0; }
 .sim-pix { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
 .sim-pix i { width: 18px; height: 18px; border-radius: 50%; background: #111; border: 1px solid #333; }
 .sim-dial { width: 54px; height: 54px; border-radius: 50%; border: 2px solid #3b6170; position: relative; }

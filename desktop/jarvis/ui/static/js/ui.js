@@ -1,7 +1,7 @@
 // Arayüz katmanı: sohbet, plan, reaktör, onay, ekran, ayarlar, eşleştirme, projeler.
 // main.js'ten gelen `app` nesnesi eylemleri sağlar; burada yalnızca DOM işleri vardır.
 import { buildCore, blip, sweepSound, soundsOn, setSounds } from "./hud.js";
-import { sfx, play } from "./sfx.js";
+import { sfx, play, fireSound } from "./sfx.js";
 import { DEFAULT_PROVIDERS, fs, memory, histKey, historyPlan } from "./store.js";
 import { GeminiProvider, OpenAIProvider } from "./llm.js";
 import { makeZip } from "./zip.js";
@@ -358,8 +358,10 @@ export function initUI(app) {
   const addCard = (el) => { $("#welcome").classList.add("hidden"); messages.appendChild(el); while (messages.children.length > 200) messages.firstChild.remove(); scroll(); };
   // PROJE TEZGÂHI: yapılan projelerin canlı teknik çizimi (Jarvis OS'un ve telefonun sahnesi aynı tezgâhı çizer)
   const bench = new Bench({
-    projects: () => app.projects(), read: (p, f) => app.readProjectFile(p, f), sound: (n) => { if (ws?.on) play(n); },
-    onChange: (b, why) => { if (why === "project") { ws?.s2Project(); if (ws?.on) ws.code?.fresh(); director.stage(); } deck?.changed(why); screenChanged(); },
+    projects: () => app.projects(), read: (p, f) => app.readProjectFile(p, f),
+    // "ateşle" sesi telefonda da çalar; mikrofon açıkken yankı yapmasın diye kısılır
+    sound: (n, x) => { if (n === "fire") { fireSound({ c: x.c, f: x.f, k: x.k, dots: x.dots.length, loud: (sfx.hot?.() || 0) >= 2 ? 0.35 : 1 }); navigator.vibrate?.([700, 60, 90, 40, 700]); } else if (ws?.on) play(n); },
+    onChange: (b, why) => { if (why === "fire") return; if (why === "project") { ws?.s2Project(); if (ws?.on) ws.code?.fresh(); director.stage(); } deck?.changed(why); screenChanged(); },
   });
   bench.onCmd = (a, arg) => ws?.s2Send({ t: "view", a, arg });
   // TELEFON SAHNESİ: Jarvis OS kapalıyken (telefon, dar pencere) aynı pencereler sohbetin üstünde durur
@@ -378,10 +380,16 @@ export function initUI(app) {
       idleOk: !document.hidden && !input.value && !S.confirm && (ws?.on ? ws.vd === 1 && !ws.desk?.querySelector(".ws-app:not(.hidden)") : !!deck?.idleOk()),
     }),
   });
+  const drawDraft = (p) => bench.draft(p).then(() => director.project(bench.prj)).catch((e) => console.warn("Taslak çizilemedi:", e));
   panels.onClosed = (id) => director.closed(id);
   // dikte bandı 2. monitörde de aynı anda akar
   if (ws) { const own = { ...band }; for (const k of Object.keys(own)) band[k] = (...a) => { own[k](...a); ws.s2Send({ t: "say", k, a }); }; }
-  const screen = screenControl({ ws, bench, panels, director, deck, files: () => openProjects(), tab: (t) => { if (document.body.dataset.tab !== t) setTab(t); }, handsFree: (on) => app.handsFree(on), voice: (o) => app.voiceRun(o) });
+  const screen = screenControl({ ws, bench, panels, director, deck, files: () => openProjects(), tab: (t) => { if (document.body.dataset.tab !== t) setTab(t); }, handsFree: (on) => app.handsFree(on), voice: (o) => app.voiceRun(o), onGuide: () => screenChanged(),
+    // projenin kendi girdileriyle (düğme, algılayıcı) simülatör
+    simulate: (p) => { const c = p.code?.find((x) => /\.ino$/i.test(x.name)) || p.code?.[0]; if (!c) throw new Error("Bu projede çalıştırılacak kod yok, efendim."); const raw = (f) => (p.src?.files || []).find((x) => x.name === f);
+      const go = (d) => simOpen({ name: p.name, kind: /\.py$/i.test(c.name) ? "pi" : "arduino", board: p.circuit?.board || p.board || p.src?.board || "uno", code: c.text, file: c.name, diagram: d, inputs: p.sim?.inputs || [], components: p.circuit?.comps, connections: p.circuit?.conns });
+      const f = raw("diagram.json"); if (f) app.readProjectFile(p.src, f).then((t) => { let d = null; try { d = JSON.parse(t); } catch { /* şemasız */ } go(d); }).catch(() => go(null)); else go(null);
+      return `${p.name} simülatörde çalışıyor.`; } });
   loadRules().then(() => { if (ws) ws.hints = hintLines(); if (deck) deck.hints = hintLines(true); });
   // ekran durumu Jarvis'e bildirilir: "bunu parçala", "ekrandaki proje", "paneli kapat" sözlerini anlasın
   let stateT = 0, stateS = "";
@@ -722,6 +730,19 @@ export function initUI(app) {
           .catch((e) => app.mediaResult(ev.id, { error: e.message }));
         break;
       }
+      // PROJE MOTORU: PC, motoru bu pencerede adım adım yürütür (maker/run.js); taslak ve ilerleme sahneye yansır
+      case "maker_step":
+        if (ev.start && !mediaMine(ev)) break;
+        import("./maker/run.js").then(async (m) => { if (ev.start || m.owns(ev.session)) app.mediaResult(ev.id, { step: await m.step(ev, { note: (t, f) => { sub("› " + t); bench.progress(f); }, draft: drawDraft }) }); }).catch((e) => app.mediaResult(ev.id, { error: e.message || String(e) }));
+        break;
+      case "maker_match": if (mediaMine(ev)) import("./maker/engine.js").then(async (m) => app.mediaResult(ev.id, { name: await m.direct(ev.text) })).catch((e) => app.mediaResult(ev.id, { error: e.message || String(e) })); break;
+      case "project_note": sub("› " + ev.text); bench.progress(ev.f); break;
+      case "project_draft": drawDraft(ev.project); break;
+      case "project_ready":
+        if (ev.prefer && (ev.prefer === "remote") !== app.isRemote()) break;
+        bench.made(ev.path);
+        if (ev.svg && !ws?.on) { const node = safeSvg(ev.svg); if (node) { const el = addMsg("assistant", `**${ev.name}**`); el.appendChild(node); const b = document.createElement("button"); b.className = "btn primary sim-go"; b.textContent = "▶ SİMÜLE ET"; b.onclick = () => simProjectByPath(ev.path, ev.name); el.appendChild(b); scroll(); } }
+        break;
       case "model3d_render": {
         if (!mediaMine(ev)) break;
         sys("◈ 3D model çiziliyor…");
@@ -1228,7 +1249,7 @@ export function initUI(app) {
     setTab("chat");
     bench.startWork("simulate_project", { project: ev.name || "" });
     openSimulator({
-      name: ev.name, kind: ev.kind, code: ev.code, board: ev.board, diagram: ev.diagram, file: ev.file,
+      name: ev.name, kind: ev.kind, code: ev.code, board: ev.board, diagram: ev.diagram, file: ev.file, inputs: ev.inputs || [], components: ev.components, connections: ev.connections,
       onPins: (pins) => bench.livePins(pins),
       onClose: () => { bench.livePins(null); if (bench.work?.tool === "simulate_project") bench.endWork(true); },
     });
@@ -1242,7 +1263,8 @@ export function initUI(app) {
     if (dj) { try { diagram = JSON.parse(await app.readProjectFile(p, dj)); } catch { /* */ } }
     let board = p.board;
     if (!board && diagram?.parts?.[0]?.type) board = /esp32/.test(diagram.parts[0].type) ? "esp32" : /nano/.test(diagram.parts[0].type) ? "nano" : /mega/.test(diagram.parts[0].type) ? "mega" : /pico/.test(diagram.parts[0].type) ? "pico" : "uno";
-    simOpen({ name: p.name, kind: pick.kind, code, board: board || "uno", diagram, file: pick.file.name });
+    let meta = null; const mj = p.files.find((f) => /(^|\/)project\.json$/.test(f.name)); if (mj) { try { meta = JSON.parse(await app.readProjectFile(p, mj)); } catch { /* elle bozulmuş */ } }
+    simOpen({ name: p.name, kind: pick.kind, code, board: board || "uno", diagram, file: pick.file.name, inputs: meta?.sim?.inputs, components: meta?.components, connections: meta?.connections });
   }
   async function simProjectByPath(path, title) {
     try {

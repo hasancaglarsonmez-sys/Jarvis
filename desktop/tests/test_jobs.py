@@ -23,15 +23,12 @@ from test_live import _recv_until, _wait, make_core
 @pytest.fixture(autouse=True)
 def clean_registry():
     """Testlerin eklediği araçlar ortak kayıtta kalmasın."""
-    from jarvis.tools import registry
+    from jarvis.tools import load_all, registry
+    load_all()
     before = dict(registry.tools)
     yield
-    if before:
-        registry.tools.clear()
-        registry.tools.update(before)
-    else:
-        for n in ("agir_is",):
-            registry.tools.pop(n, None)
+    registry.tools.clear()
+    registry.tools.update(before)
 
 
 # ------------------------------------------------------------------ iş tahtası

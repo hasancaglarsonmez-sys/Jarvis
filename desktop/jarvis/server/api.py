@@ -980,7 +980,7 @@ def list_projects(workspace: Path) -> list[dict]:
                 break
         out.append({
             "name": meta.get("name") or d.name, "board": meta.get("board", ""), "kind": kind,
-            "description": meta.get("description", ""),
+            "description": meta.get("description", ""), "fire": bool(meta.get("effect")),
             "path": d.relative_to(workspace).as_posix(),
             "mtime": max((f["mtime"] for f in files), default=int(d.stat().st_mtime)),
             "files": files,

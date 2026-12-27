@@ -274,11 +274,11 @@ async def close_panel(id: str = "all", ctx=None) -> ToolResult:
 OS_ACTIONS = ["open_app", "close_window", "minimize_window", "restore_window", "focus_window", "maximize_window",
               "snap_window", "minimize_all", "arrange", "switch_desktop", "move_to_desktop", "notify", "notes",
               "fullscreen", "reset_layout", "second_screen", "glass", "projects", "project_open", "project_view",
-              "project_part", "project_paint", "clear_screen", "keep_panels", "auto_panels", "voice_help",
-              "hands_free"]
+              "project_run", "project_steps", "project_part", "project_paint", "clear_screen", "keep_panels",
+              "auto_panels", "voice_help", "hands_free"]
 ARRANGE_MODES = ("collage", "tile", "focus", "reset")
 VIEW_MODES = ("explode", "assemble", "render", "lines", "spin", "stop", "zoom_in", "zoom_out", "top", "front",
-              "side", "iso", "reset")
+              "side", "iso", "reset", "body", "circuit")
 # Arayüz yanıt veremezse (eski arayüz, test) söylenecek sözler; normalde ekranın gerçek yanıtı kullanılır
 _OS_DONE = {
     "open_app": "Ekranda açıldı: {target}.", "close_window": "Kapatıldı: {target}.",
@@ -291,6 +291,7 @@ _OS_DONE = {
     "reset_layout": "Yerleşim sıfırlandı.", "glass": "Saydamlık değişti.",
     "second_screen": "2. monitör ekranı açılıyor (resim, video ve kod panelleri orada açılır).",
     "projects": "Projeler ekranda.", "project_open": "Proje ekranda.", "project_view": "Proje çizimi değişti.",
+    "project_run": "Proje ekranda çalışıyor.", "project_steps": "Montaj adımları ekranda.",
     "project_part": "Parça işaretlendi: {target}.", "project_paint": "Renk değişti (yalnız ekranda).",
     "clear_screen": "Paneller toplandı.",
     "keep_panels": "Panel açık kalacak.", "auto_panels": "Otomatik panel ayarı değişti.",
@@ -306,8 +307,10 @@ tile = ızgara; focus = odaktaki büyük; reset), minimize_all, reset_layout, fu
 (2. monitör), glass (saydamlık; mode: more|less|off), notify (title, text), notes (bildirim geçmişi).
 PROJELER (yapılan projelerin büyük teknik çizimi): projects = hepsini göster; project_open target="proje adı"
 ya da next|prev|latest; project_view mode=explode (parçalarına ayır)|assemble|render|lines|spin|stop|
-zoom_in|zoom_out|top|front|side|iso|reset; project_part target="servo" = parçayı işaretler, yerini ve
-bağlantısını söyler; project_paint color="altın" (ya da "altın kırmızı" ana + ikinci renk, "+kırmızı"
+zoom_in|zoom_out|top|front|side|iso|reset|body (3D gövdesi)|circuit (devresi); project_run = projeyi
+çalıştırır ("ateşle", "çalıştır": efekti varsa ekranda ateşler, yoksa simülatörde çalışır; mode=sim: simülatör;
+target boşsa ekrandaki proje); project_steps target=start|next|prev|repeat|stop|adım no = montajı adım adım
+anlatır, dönen adımı kullanıcıya oku; project_part target="servo" = parçayı işaretler, yerini ve bağlantısını söyler; project_paint color="altın" (ya da "altın kırmızı" ana + ikinci renk, "+kırmızı"
 ikinci rengi ekler, "gerçek" kendi rengine döner; target="gövde" yalnız o parça) = renderın rengini
 değiştirir: yalnız ekrandaki önizlemedir, projenin dosyası değişmez.
 PANELLER: close_window target="panel", clear_screen (hepsini topla), keep_panels (açık kalsın),
@@ -333,12 +336,13 @@ async def os_control(action: Literal["open_app", "close_window", "minimize_windo
                                      "focus_window", "maximize_window", "snap_window", "minimize_all",
                                      "arrange", "switch_desktop", "move_to_desktop", "notify", "notes",
                                      "fullscreen", "reset_layout", "second_screen", "glass", "projects",
-                                     "project_open", "project_view", "project_part", "project_paint",
+                                     "project_open", "project_view", "project_run", "project_steps",
+                                     "project_part", "project_paint",
                                      "clear_screen", "keep_panels", "auto_panels", "voice_help", "hands_free"],
                      target: str = "", n: int = 0,
                      mode: Literal["collage", "tile", "focus", "reset", "explode", "assemble", "render", "lines",
                                    "spin", "stop", "zoom_in", "zoom_out", "top", "front", "side", "iso",
-                                   "sağa", "sola", "yukarı", "aşağı", "ortaya", "more", "less", "on", "task",
+                                   "body", "circuit", "fire", "sim", "sağa", "sola", "yukarı", "aşağı", "ortaya", "more", "less", "on", "task",
                                    "off"] = "",
                      title: str = "", text: str = "", color: str = "", ctx=None) -> ToolResult:
     if action not in OS_ACTIONS:

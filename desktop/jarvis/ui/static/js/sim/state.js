@@ -144,10 +144,10 @@ export class SimState {
   }
   /** I2S sesi: gerçek zamanlı modda arayüze yollanır; hızlı modda 100 ms'lik dilimlerin seviyesi ve frekansı tutulur. */
   audio(pcm, rate, id) {
-    if (!this.fast) { this.emit({ type: "audio", rate, pcm: pcm.buffer, id }); }
     if (this.onAudio) this.onAudio(pcm, rate);
     const a = (this.au ??= { n: 0, e: 0, z: 0, last: 0, rate });
     for (const v of pcm) { a.e += v * v; if ((v >= 0) !== (a.last >= 0)) a.z++; a.last = v; if (++a.n >= rate / 10) this._audioRow(a, id); }
+    if (!this.fast) this.emit({ type: "audio", rate, pcm: pcm.buffer, id });   // en sonda: tampon arayüze devredilir
   }
   _audioRow(a, id) {
     const level = Math.round((Math.sqrt(a.e / a.n) / 32768) * 100), freq = Math.round((a.z / 2) * (a.rate / a.n)), c = this.comps[id];

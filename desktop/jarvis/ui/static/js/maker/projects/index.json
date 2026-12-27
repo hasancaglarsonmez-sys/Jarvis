@@ -1,0 +1,48 @@
+{
+ "about": "Kitaplık dizini (projects/*.json'dan üretilir). keys: isteğin adı, covers: bu projede zaten bulunan özellikler.",
+ "projects": [
+  {
+   "id": "repulsor",
+   "keys": [
+    "repulsor",
+    "repulsoru",
+    "repulsör",
+    "itici eldiven",
+    "enerji eldiveni",
+    "el lazeri",
+    "avuc ici silah"
+   ],
+   "covers": [
+    "ates",
+    "atan",
+    "atabilen",
+    "ateş",
+    "alev",
+    "puskurten",
+    "cikaran",
+    "iron",
+    "man",
+    "demir",
+    "adam",
+    "gibi",
+    "filmdeki",
+    "eldiven",
+    "gercek",
+    "elime",
+    "elim",
+    "avuc",
+    "avcum",
+    "isik",
+    "isikli",
+    "sesli",
+    "calisan",
+    "tony",
+    "stark"
+   ],
+   "name": "Repulsor",
+   "board": "esp32",
+   "say": "Repulsor hazır: düğmeyi basılı tutunca şarj oluyor, bırakınca ateşliyor. Alevi, turuncu aydınlatılan su buharıyla yapıyor; elinizde gerçek ateş yok.",
+   "description": "Avuç içine takılan ışık, ses ve buhar püskürten repulsor. Basılı tut: şarj olur. Bırak: beyaz patlama, ardından alev gibi parlayan buhar jeti, ses ve titreşim. Alev efekti ultrasonik su buharının turuncu LED ile aydınlatılmasıdır; gerçek ateş, gaz ya da lazer yoktur."
+  }
+ ]
+}

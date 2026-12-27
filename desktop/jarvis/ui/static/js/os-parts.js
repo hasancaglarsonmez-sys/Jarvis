@@ -473,7 +473,7 @@ const COMP = {
   },
   speaker() {
     const P = [L("sasi", [[20, 9], [18.4, 9], [9, 3], [9, 0], [0, 0]], 0, 0, 0, "steel", { ex: 0 }), C("miknatis", 8, 5, 0, -5, 0, "carbon", { ex: -8, label: "Mıknatıs" }), L("kon", [[18, 8.6], [6, 4.4], [0, 4.4]], 0, 0, 0, "carbon", { ex: 7, label: "Koni" }), { id: "toz", shape: "sphere", r: 5, scale: [1, 0.5, 1], pos: [0, 5, 0], material: "rubber", explode: [0, 12, 0] }];
-    return { parts: P.map((p) => ({ ...p, pos: [p.pos[0], p.pos[1] + 5, p.pos[2]] })), pins: [["1", [-9, 4, 6]], ["2", [9, 4, 6]]], k: 1 };
+    return { parts: P.map((p) => ({ ...p, pos: [p.pos[0], p.pos[1] + 5, p.pos[2]] })), pins: [["+", [-9, 4, 6]], ["-", [9, 4, 6]]], k: 1 };
   },
   rfid() {
     const P = []; moduleBoard(P, 60, 40, BLUE);
@@ -493,6 +493,74 @@ const COMP = {
     P.push(B("anten", 25, 7, 25, 0, 0, -4, "plastic", { color: "#b99b6a", ex: 10, label: "Seramik anten" }), C("nokta", 1, 0.3, 2, 7, -4, "steel", { ex: 10 })); const pins = []; head(P, pins, ["VCC", "RX", "TX", "GND"], -1.5 * D, 14.6);
     return { parts: P, pins, k: 1 };
   },
+  diode() {
+    const P = [C("govde", 1.35, 5.2, 0, 3, 0, "carbon", { axis: "x", ex: 0 }), C("cizgi", 1.42, 0.8, 1.7, 3, 0, "steel", { axis: "x", ex: 0 })];
+    P.forEach((p) => { p.pos[1] = 3; }); P.push({ id: "tel", shape: "tube", smooth: false, r: 0.35, material: "steel", explode: [0, 0, 0], path: [[-7, 0, 0], [-7, 3, 0], [7, 3, 0], [7, 0, 0]] });
+    return { parts: P, pins: [["A", [-7, 0.3, 0]], ["C", [7, 0.3, 0]]], k: 1.9 };
+  },
+  capacitor(c) {
+    const big = parseFloat(String(c.attrs?.value ?? c.value ?? "").replace(",", ".")) >= 47, r = big ? 4 : 2.4, h = big ? 12 : 4;
+    const P = big ? [L("govde", [[0, 0], [r, 0], [r, 1.2], [r * 0.93, 1.7], [r, 2.2], [r, h], [r * 0.9, h + 0.4], [0, h + 0.4]], 0, 3, 0, "plastic", { color: "#23456e", ex: 0 }), B("serit", 0.4, h - 2.6, 3, -r + 0.1, 5.4, 0, "plastic", { color: "#d9e2ea", ex: 0 }), C("tepe", r * 0.82, 0.2, 0, h + 3.4, 0, "aluminum", { ex: 5 })]
+      : [B("govde", 5, h, 2.4, 0, 3, 0, "plastic", { color: "#c98a35", ex: 0 })];
+    P.push(B("bacak", 0.5, 3.4, 0.5, 1.7, 0, 0, "steel", { ex: -3, mirror: ["x"] }));
+    return { parts: P, pins: [["+", [1.7, 0.4, 0]], ["-", [-1.7, 0.4, 0]]], k: 1.6 };
+  },
+  mosfet() {
+    const P = []; moduleBoard(P, 34, 17, BLUE, 0, 0);
+    P.push(B("klemens-a", 7.6, 10, 10.2, -12.6, 0, 0, "plastic", { color: "#2f8f5b", ex: 9, label: "Güç girişi" }), B("klemens-b", 7.6, 10, 10.2, 12.6, 0, 0, "plastic", { color: "#2f8f5b", ex: 9, label: "Yük çıkışı" }), C("vida", 1.8, 0.4, -12.6, 10, -2.54, "steel", { ex: 13, mirror: ["x", "z"] }));
+    P.push(B("mosfet-a", 6.4, 2.2, 6, -3, 0, -3.6, "carbon", { ex: 11, label: "MOSFET" }), B("mosfet-b", 6.4, 2.2, 6, 4.4, 0, -3.6, "carbon", { ex: 11 }), B("led", 1.4, 0.7, 0.8, 5.6, 0, 5, "led", { color: "#ff5a4a", ex: 6 }));
+    const pins = [["VIN+", [-16, 4, -2.54]], ["VIN-", [-16, 4, 2.54]], ["OUT+", [16, 4, -2.54]], ["OUT-", [16, 4, 2.54]]]; head(P, pins, ["PWM", "GND"], -D / 2, 6.6);
+    return { parts: P, pins, k: 1.05 };
+  },
+  mist() {
+    const P = []; moduleBoard(P, 30, 18, GREEN);
+    P.push(B("bobin", 8, 5, 8, -5, 0, 0, "carbon", { ex: 10, label: "Bobin" })); chip(P, "cip", 5, 4, 6, -2, { ex: 8 });
+    P.push(C("disk", 10, 0.8, 34, 0.4, 0, "brass", { ex: 6, label: "Ultrasonik disk 20 mm" }), C("disk-o", 4.6, 1, 34, 0.4, 0, "steel", { ex: 9 }), { id: "kenar", shape: "torus", r: 10, tube: 0.9, pos: [34, 0.8, 0], material: "rubber", explode: [0, 3, 0] });
+    for (const [i, z] of [[0, -2], [1, 2]]) P.push({ id: "kablo" + i, shape: "tube", r: 0.6, material: "plastic", color: i ? "#20262b" : "#c8372d", explode: [0, 0, 0], path: [[14, 0.8, z], [19, 3, z * 1.4], [25, 1, z]] });
+    const pins = []; head(P, pins, ["+", "-"], -D / 2, 7);
+    return { parts: P, pins, k: 0.95 };
+  },
+  fan() {
+    const s = 15, K = [[-s, -s + 2], [-s + 2, -s], [s - 2, -s], [s, -s + 2], [s, s - 2], [s - 2, s], [-s + 2, s], [-s, s - 2]];
+    const P = [{ ...X("cerceve", K, 10, 0, 0, 0, "plastic", { color: "#23282d", ex: 0, label: "Fan 30×30", holes: [{ circle: [0, 0, 13.6] }, ...[[-12, -12], [12, -12], [-12, 12], [12, 12]].map(([a, b]) => ({ circle: [a, b, 1.6] }))] }) }];
+    P.push(C("gobek", 6, 8, 0, 1, 0, "plastic", { color: "#454c54", ex: 9 }), { ...B("kanat", 7.4, 5.6, 1.1, 9.4, 2.2, 0, "plastic", { color: "#5b646d", ex: 9 }), rot: [30, 0, 0], array: { count: 7, radial: "y" } }, B("kol", 13, 1.2, 1.8, 0, 0, 0, "plastic", { color: "#23282d", ex: -4, array: { count: 3, radial: "y" } }));
+    for (const [i, z] of [[0, -1.3], [1, 1.3]]) P.push({ id: "kablo" + i, shape: "tube", r: 0.6, material: "plastic", color: i ? "#20262b" : "#c8372d", explode: [0, 0, 0], path: [[-14, 1, z], [-19, 1.6, z], [-24, 1, z * 1.2]] });
+    return { parts: P, pins: [["+", [-24, 1, -1.6]], ["-", [-24, 1, 1.6]]], k: 1, motion: { part: ["kanat", "gobek"], kind: "spin", pivot: [0, 0, 0], axis: "y" } };
+  },
+  vib() {
+    const P = []; moduleBoard(P, 23, 21, BLUE);
+    P.push(C("motor", 5, 2.8, 0, 0, -1, "steel", { ex: 9, label: "Titreşim motoru" }), C("kapak", 3.2, 0.3, 0, 2.8, -1, "brass", { ex: 13 }), B("tr", 2.8, 1.1, 1.4, 7, 0, 4, "carbon", { ex: 6 }));
+    const pins = []; head(P, pins, ["GND", "VCC", "IN"], -D, 8.6);
+    return { parts: P, pins, k: 1.4 };
+  },
+  amp() {
+    const P = []; moduleBoard(P, 19, 18, PURPLE, 0, 0);
+    chip(P, "cip", 3.2, 3.2, 0, -1, { ex: 9, label: "MAX98357A" }); P.push(B("smd", 1.4, 0.7, 0.8, -5, 0, -2, "aluminum", { ex: 6, ...rowZ(3, 1.8) }), B("klemens", 7, 8.4, 6.4, 0, 0, -5.6, "plastic", { color: "#2a62b8", ex: 8, label: "Hoparlör" }));
+    const pins = [["OUT+", [-1.8, 4, -9]], ["OUT-", [1.8, 4, -9]]]; head(P, pins, ["LRC", "BCLK", "DIN", "GAIN", "SD", "GND", "VIN"], -3 * D, 7);
+    return { parts: P, pins, k: 1.45 };
+  },
+  powerbank(c) {
+    const v12 = /12/.test(c.type || c.label || "");
+    const P = v12 ? [B("govde", 62, 30, 38, 0, 0, 0, "carbon", { ex: 0, label: "12V adaptör" }), C("fis", 2.6, 10, 0, 0, 0, "steel", { axis: "x", ex: [6, 0, 0] })] : [{ ...B("govde", 92, 14, 58, 0, 0, 0, "aluminum", { color: "#5a636d", ex: 0, label: "5V powerbank" }), radius: 5 }, B("usb", 1, 5, 13, 46, 4.6, -8, "carbon", { ex: [6, 0, 0] })];
+    if (v12) P[1].pos = [36, 15, 0]; else P.push(...[0, 1, 2, 3].map((i) => C("led" + i, 0.9, 0.3, 30, 14, 12 + i * 4, "led", { color: "#7fe0ff", ex: 3 })));
+    return { parts: P, pins: [[v12 ? "12V" : "5V", [v12 ? 41 : 47, v12 ? 15 : 7, -11]], ["GND", [v12 ? 41 : 47, v12 ? 15 : 7, -5]]], k: 0.72 };
+  },
+  buck() {
+    const P = []; moduleBoard(P, 43, 21, BLUE);
+    P.push(B("bobin", 12, 7, 12, 3, 0, 0, "carbon", { ex: 10, label: "Bobin" }), C("kon1", 4, 9, -13, 0, 3, "aluminum", { ex: 12 }), C("kon2", 4, 9, 15.4, 0, 3, "aluminum", { ex: 12 }), B("cip", 10, 4.4, 9, -7, 0, -4, "carbon", { ex: 9, label: "LM2596" }), B("trim", 9.5, 9, 4.4, 5, 0, -8, "plastic", { color: "#2a62b8", ex: 8 }));
+    return { parts: P, pins: [["IN+", [-20, 0.6, -8]], ["IN-", [-20, 0.6, 8]], ["OUT+", [20, 0.6, -8]], ["OUT-", [20, 0.6, 8]]], k: 0.95 };
+  },
+  lock() {
+    const P = [B("govde", 27, 28, 16, 0, 0, 0, "steel", { ex: 0, label: "Solenoid kilit" }), B("dil", 10, 10, 8, 18, 9, 0, "aluminum", { ex: [9, 0, 0], label: "Dil" }), B("flans", 2, 28, 34, 13.4, 0, 0, "steel", { ex: [3, 0, 0] })];
+    return { parts: P, pins: [["+", [-14, 6, -4]], ["-", [-14, 6, 4]]], k: 0.95 };
+  },
+  uln() {
+    const P = []; moduleBoard(P, 32, 35, GREEN);
+    P.push(B("cip", 19, 4, 7, 0, 0, -3, "carbon", { ex: 9, label: "ULN2003" }), B("fis", 14, 7, 6, 0, 0, -13, "plastic", { ex: 8 }), B("led", 1.4, 0.7, 0.8, -7, 0, 6, "led", { color: "#ff5a4a", ex: 6, ...rowX(4, 4.6) }));
+    const pins = []; head(P, pins, ["IN1", "IN2", "IN3", "IN4", "GND", "VCC"], -2.5 * D, 13);
+    return { parts: P, pins, k: 1 };
+  },
+  power() { return COMP.powerbank({}); },
   generic(c, names) {
     const n = Math.max(3, Math.min(10, names?.length || 4)), w = Math.max(24, n * D + 6), P = []; moduleBoard(P, w, 20, BLUE);
     chip(P, "cip", 7, 7, 0, -2.5, { ex: 10, label: String(c.label || "").slice(0, 24) || undefined }); P.push(B("smd", 1.6, 0.7, 0.9, w / 2 - 5, 0, -5, "aluminum", { ex: 6, ...rowZ(3, 2) }), B("reg", 3, 1.3, 1.8, -w / 2 + 5, 0, -3, "carbon", { ex: 7 }));
@@ -504,7 +572,9 @@ const COMP = {
 const TYPES = { led: "led", resistor: "resistor", pushbutton: "button", "pushbutton-6mm": "button", servo: "servo", "hc-sr04": "hcsr04", dht22: "dht", dht11: "dht", lcd1602: "lcd", lcd2004: "lcd", ssd1306: "oled", buzzer: "buzzer", potentiometer: "pot", "slide-potentiometer": "pot",
   "relay-module": "relay", neopixel: "neopixel", "led-ring": "ring", "photoresistor-sensor": "ldr", "pir-motion-sensor": "pir", "ir-receiver": "ir", "membrane-keypad": "keypad", "7segment": "seg7", "rgb-led": "rgbled", "slide-switch": "slide", "stepper-motor": "stepper",
   a4988: "a4988", "microsd-card": "sd", ds1307: "rtc", mpu6050: "imu", hx711: "loadcell", "analog-joystick": "joystick", ili9341: "tft", "max7219-matrix": "matrix", "ky-040": "encoder", "gas-sensor": "gas", "ntc-temperature-sensor": "to92", ds18b20: "to92", "dc-motor": "motor",
-  "tm1637-7segment": "display4", breadboard: "breadboard", "breadboard-half": "breadboard", "breadboard-mini": "breadboard" };
+  "tm1637-7segment": "display4", diode: "diode", capacitor: "capacitor", "mosfet-module": "mosfet", "mist-module": "mist", "fan-5v": "fan", "pump-5v": "motor", "vibration-module": "vib", "i2s-amp": "amp", speaker: "speaker",
+  "power-5v": "powerbank", "power-12v": "powerbank", "battery-9v": "battery", "battery-2s": "battery", "battery-4aa": "battery", "buck-5v": "buck", "solenoid-lock": "lock", uln2003: "uln", l298n: "l298", "soil-moisture": "soil", bme280: "imu", "rfid-rc522": "rfid",
+  nrf24l01: "radio", "bluetooth-hc05": "radio", "gps-neo6m": "gps", "line-sensor": "ldr", "sound-sensor": "ldr", "flame-sensor": "ldr", breadboard: "breadboard", "breadboard-half": "breadboard", "breadboard-mini": "breadboard" };
 // etiketten/tipten tahmin: önce daha özel olanlar
 const GUESS = [[/toprak|soil|nem sens/i, "soil"], [/l298|l293|motor sür|motor driver/i, "l298"], [/a4988|drv8825|tmc22/i, "a4988"], [/step|nema/i, "stepper"], [/servo|sg90|mg99/i, "servo"], [/pompa|pump|fan|pervane|dc motor|\bmotor/i, "motor"], [/röle|relay/i, "relay"],
   [/hc-?sr|ultrason/i, "hcsr04"], [/dht|sht|am23|sıcaklık.*nem/i, "dht"], [/ds18|lm35|ntc|sıcaklık/i, "to92"], [/bme|bmp|basınç/i, "imu"], [/oled|ssd13/i, "oled"], [/tft|ili9|st77|ekran/i, "tft"], [/lcd/i, "lcd"], [/matris|matrix|max72/i, "matrix"], [/tm16|7.?seg|gösterge/i, "display4"],

@@ -6,7 +6,8 @@
 
 import { engine, engineNow, projector, fitCam, rects, cover, subScene, build2, wire2d } from "./os-render.js";
 import { perfLevel } from "./perf.js";
-import { loadProject, sampleProject, findProject, projectFromArgs, kindOf, KIND, MATERIAL_TR } from "./os-projects.js";
+import { loadProject, sampleProject, findProject, projectFromArgs, draftProject, bodyOf, kindOf, KIND, MATERIAL_TR } from "./os-projects.js";
+import { FireFx } from "./os-fire.js";
 import { MATERIALS } from "./model3d/spec.js";
 import { layoutGraph } from "./panel-spec.js";
 import { PAINTS, parsePaint, mixCoat, paintNames } from "./os-paint.js";
@@ -19,7 +20,7 @@ const fold = (s) => String(s || "").toLocaleLowerCase("tr").replace(/ı/g, "i").
 const POWER = /^(gnd|vcc|vdd|v\+|v-|vin|vbus|[35]v|3v3|3\.3v)(\.\d+)?$/i;
 const PHASES = { build: ["KURULUYOR", 4.6], line: ["ÇİZİM", 12], burst: ["PATLATILMIŞ", 13], real: ["RENDER", 11], rest: ["ÇİZİM", 7] };
 const NEXT = { build: "line", line: "burst", burst: "real", real: "rest", rest: "line" };
-export const BENCH_TOOLS = { arduino_project: "DEVRE KURULUYOR", create_project: "YAZILIM YAZILIYOR", design_3d: "3D TASARLANIYOR", make_3d_model: "3D TASARLANIYOR", arduino_compile: "DERLENİYOR", arduino_upload: "KARTA YÜKLENİYOR", simulate_project: "SİMÜLASYON", micropython_run: "KARTTA ÇALIŞIYOR", pi_python: "PI'DE ÇALIŞIYOR", run_code: "KOD ÇALIŞIYOR" };
+export const BENCH_TOOLS = { make_project: "PROJE KURULUYOR", arduino_project: "DEVRE KURULUYOR", create_project: "YAZILIM YAZILIYOR", design_3d: "3D TASARLANIYOR", make_3d_model: "3D TASARLANIYOR", arduino_compile: "DERLENİYOR", arduino_upload: "KARTA YÜKLENİYOR", simulate_project: "SİMÜLASYON", micropython_run: "KARTTA ÇALIŞIYOR", pi_python: "PI'DE ÇALIŞIYOR", run_code: "KOD ÇALIŞIYOR" };
 
 export class Bench {
   /** projects(): liste · read(p, f): dosya metni · onChange(b, why) · sound(ad) */
@@ -50,7 +51,8 @@ export class Bench {
     const sig = (p) => p.path + "|" + (p.files || []).length, old = new Map(this.list.map((p) => [p.path, sig(p)]));
     const fresh = this.list.length || prefer ? list.find((p) => old.get(p.path) !== sig(p)) : null, cur = this.list[this.i]?.path;
     this.list = list;
-    let i = prefer ? findProject(list, prefer) : -1;
+    let i = prefer ? list.findIndex((p) => p.path === prefer) : -1;
+    if (i < 0 && prefer) i = findProject(list, prefer);
     if (i < 0 && prefer) i = list.findIndex((p) => String(prefer).includes(p.path) || p.path.endsWith(String(prefer)));
     if (i < 0 && fresh && this.i >= 0) i = list.indexOf(fresh);
     if (prefer || fresh) for (const p of [list[i], fresh]) if (p) this.forget(p.path);
@@ -60,14 +62,21 @@ export class Bench {
     if (i >= 0) { this.i = i; this.onChange(this, "list"); return; }
     return this.select(list.length ? 0 : -1);
   }
-  forget(id) { const c = this.cache.get(id); if (c && c.prj !== this.prj) c.sc?.dispose?.(); this.cache.delete(id); for (const k of [...this.thumbs.keys()]) if (k.startsWith(id + "|")) this.thumbs.delete(k); }
+  forget(id) { const c = this.cache.get(id); for (const q of c ? [c, c.alt] : []) if (q && q.prj !== this.prj) q.sc?.dispose?.(); this.cache.delete(id); for (const k of [...this.thumbs.keys()]) if (k.startsWith(id + "|")) this.thumbs.delete(k); }
   async load(p) {
     if (!p) return { prj: sampleProject(), sc: null };
     const c = this.cache.get(p.path); if (c) { this.cache.delete(p.path); this.cache.set(p.path, c); return c; }
     const prj = await loadProject(p, (f) => this.read(p, f)), out = { prj, sc: null };
-    this.cache.set(p.path, out);
-    for (const [k, v] of this.cache) { if (this.cache.size <= 5) break; if (v.prj !== this.prj && v !== out) { v.sc?.dispose?.(); this.cache.delete(k); } }
+    this.pair(out); this.cache.set(p.path, out);
+    for (const [k, v] of this.cache) { if (this.cache.size <= 5) break; if (v.prj !== this.prj && v.alt?.prj !== this.prj && v !== out) { v.sc?.dispose?.(); v.alt?.sc?.dispose?.(); this.cache.delete(k); } }
     return out;
+  }
+  /** Projenin iki yüzü: devre ve 3D gövde (alt ↔ alt). */
+  pair(c) { const b = bodyOf(c.prj); if (b) { c.alt = { prj: b, sc: null, alt: c }; } return c; }
+  /** Devre ↔ gövde: "devreyi göster", "gövdeyi göster". want: "body" | "circuit" | "" (öbür yüz) */
+  async face(want = "", { by = "user", fresh = false } = {}) {
+    const c = this.at, cur = c?.prj.face || "circuit"; if (!c || (want && want === cur)) return !!c; if (!c.alt) return false;
+    const n = ++this.loading; await this.scene(c.alt); if (n !== this.loading) return true; const i = this.i, laps = this.laps; this.show(c.alt, i, { fresh, by }); this.laps = laps; return true;
   }
   async scene(c) {
     if (c.sc || !(c.prj.circuit || c.prj.spec)) return c.sc;
@@ -77,20 +86,22 @@ export class Bench {
   }
   async select(i, { fresh = true, by = "" } = {}) {
     const p = this.list[i] || null, n = ++this.loading;
-    const c = await this.load(p); await this.scene(c);
+    let c = await this.load(p); if (c.alt && c.prj.own && fresh) c = c.alt;   // özgün gövdesi olan proje önce gövdesiyle açılır
+    await this.scene(c);
     if (n !== this.loading) return;   // bu arada başka proje seçildi
     this.show(c, p ? i : -1, { fresh, by });
     return this.prj;
   }
   show(c, i, { fresh = true, by = "" } = {}) {
     const old = this.draftC; if (old && old !== c) { old.sc?.dispose?.(); this.draftC = null; }
-    this.settled = true; this.i = i; this.prj = c.prj; this.sc = c.sc; this.at = c; this.coat = c.coat ? { from: null, to: c.coat, at: -99 } : null; this.key++; this.fits.clear(); this.hot = null; this.laps = 0;
+    this.settled = true; this.fx = null; this.i = i; this.prj = c.prj; this.sc = c.sc; this.at = c; this.coat = c.coat ? { from: null, to: c.coat, at: -99 } : null; this.key++; this.fits.clear(); this.hot = null; this.laps = 0;
     this.user = { yaw: 0, pitch: 0, zoom: 1, spin: false, focus: 0 }; this.manual = null; this.hold = by ? 60 : 0;
     if (fresh) { this.go("build"); Object.assign(this.v, { build: 0, wire: 0, ex: 0, real: 0 }); this.sound("build"); } else this.go("line");
     this.onChange(this, "project");
   }
   /** Hazır proje nesnesini gösterir (2. monitör ana pencereden alır). */
-  async adopt(prj, o = {}) { const n = ++this.loading, c = { prj, sc: null }; await this.scene(c); if (n !== this.loading) return; const old = this.held; this.held = c; this.show(c, o.i ?? -1, o); if (old) old.sc?.dispose?.(); }
+  adopt(prj, o = {}) { return (this.adopting = this.take(prj, o)); }
+  async take(prj, o = {}) { const n = ++this.loading, c = { prj, sc: null }; await this.scene(c); if (n !== this.loading) return; const old = this.held; this.held = c; this.show(c, o.i ?? -1, o); if (old) old.sc?.dispose?.(); }
   go(ph) { this.phase = ph; this.t = 0; }
   next(d = 1) { const n = this.list.length; return n ? this.select((this.i + d + n) % n, { by: "user" }) : null; }
 
@@ -104,10 +115,18 @@ export class Bench {
     this.onChange(this, "work");
   }
   progress(f) { if (this.work) this.work.f = f; }
+  /** Proje motoru dosyaları yazdı: taslağın yerini kayıtlı proje alır (iş kaydı kapanınca da aynı proje kalır). */
+  async made(path) { this.fresh = path; this.forget(path); if (!this.work) await this.refresh(path); }
+  /** Proje motorunun taslağı: dosyalar yazılmadan önce kurulmaya başlar. */
+  async draft(q) {
+    if (!this.work) this.work = { tool: "make_project", label: BENCH_TOOLS.make_project, t0: this.time, f: null, name: q.name || "" };
+    const c = this.pair({ prj: draftProject(q), sc: null }), first = !this.prj?.draft || this.prj.name !== q.name, n = ++this.loading; await this.scene(c); if (n !== this.loading || !this.work) { c.sc?.dispose?.(); return; }
+    this.show(c, -1, { fresh: first }); this.draftC = c; this.onChange(this, "work");
+  }
   /** Simülasyon sürerken enerjili kart pinleri: [{ pin, hot }] (null: kapat). O pinlerin kabloları parlar. */
   livePins(list) { this.pins = list ? new Set(list.filter((p) => p.hot).map((p) => String(p.pin).replace(/^D(?=\d)/i, ""))) : null; }
   async endWork(ok = true, made = "") {
-    const w = this.work; this.work = null; if (!w) return;
+    const w = this.work; this.work = null; if (!w) return; made ||= this.fresh || ""; this.fresh = "";
     const creates = /project$|3d/.test(w.tool) && w.tool !== "simulate_project";
     if (creates && ok) { await this.refresh(made || w.name || " "); this.done = this.time + 7; }
     else if (creates) await this.select(Math.max(0, this.i), { fresh: false });
@@ -127,8 +146,10 @@ export class Bench {
       if (n < 0 || !this.list[n]) return say(`“${arg}” adlı bir proje bulamadım, efendim.`, false);
       await this.select(n, { by: "user" }); return say(`${name()} ekranda. ${this.summary()}`);
     }
-    if (!["next", "prev", "show", "open", "list"].includes(a)) this.onCmd?.(a, arg);   // 2. monitördeki sahne de aynısını yapar
+    if (!["next", "prev", "show", "open", "list", "fire", "body", "circuit"].includes(a)) this.onCmd?.(a, arg);   // 2. monitördeki sahne de aynısını yapar
     if (a === "explode") { man({ ex: 1 }); return say("Parçalarına ayırıyorum."); }
+    if (a === "body" || a === "circuit") { const has = await this.face(a); return has ? say(a === "body" ? `${name()} gövdesi ekranda. ${this.summary()}` : `${name()} devresi ekranda. ${this.summary()}`) : say(a === "body" ? "Bu projenin 3D gövdesi yok, efendim." : "Bu projenin devresi yok, efendim.", false); }
+    if (a === "fire") return this.fire();
     if (a === "assemble") { man({ ex: 0 }); this.hot = null; this.user.focus = 0; return say("Birleştiriyorum."); }
     if (a === "render") { man({ real: 1 }); return say("Render alınıyor."); }
     if (a === "lines") { man({ real: 0 }); return say("Teknik çizime döndüm."); }
@@ -152,6 +173,15 @@ export class Bench {
     if (a === "reset") { this.manual = null; this.hold = 0; this.hot = null; this.user = { yaw: 0, pitch: 0, zoom: 1, spin: false, focus: 0 }; this.go("line"); return say("Görünümü sıfırladım."); }
     if (a === "list") { if (!this.list.length) await this.refresh(); return say(this.list.length ? `${this.list.length} proje var: ${this.list.slice(0, 6).map((p) => p.name).join(", ")}.` : "Henüz kayıtlı proje yok, efendim.", !!this.list.length); }
     return say("Bu komutu tanımadım, efendim.", false);
+  }
+  /** "Ateşle": projenin kendi efekti ekranda oynar (şarj, atış, soğuma). */
+  async fire() {
+    await this.adopting?.catch?.(() => {}); const e = this.prj?.effect; if (!e) return { ok: false, none: true, text: "Bu projenin ateşleme efekti yok, efendim." };
+    if (this.prj.face !== "body" && this.at?.alt) await this.face("body");
+    if (!this.sc || this.sc.flat) return { ok: false, text: "Bu ekranda 3D çizilemediği için gösteremiyorum, efendim." };
+    this.manual = { ex: 0, real: 1, view: [1.02, 0.3] }; this.hot = null; Object.assign(this.user, { focus: 0, zoom: 0.62, yaw: 0, pitch: 0, spin: false });
+    this.v.build = this.v.wire = 1; this.fx = new FireFx(e, this.sc, (this.time || 0) + 0.7); this.hold = this.fx.total + 5; this.sound("fire", this.fx); this.onCmd?.("fire"); this.onChange(this, "fire");
+    return { ok: true, text: "Şarj oluyor… Ateş!" };
   }
   /** Ekrandaki projenin tek cümlelik gerçek özeti. */
   summary() {
@@ -188,7 +218,8 @@ export class Bench {
     const w = this.work, busyBuild = w && this.prj?.draft;
     if (!this.manual && !calm) {
       if (this.phase === "build" ? this.t > PHASES.build[1] : !w && this.t > PHASES[this.phase][1]) {
-        if (this.phase === "rest" && ++this.laps >= 1 && this.auto && this.list.length > 1 && !this.hold) { this.laps = 0; this.select((this.i + 1) % this.list.length); }
+        if (this.phase === "rest" && this.at?.alt && !this.laps && !this.hold && !busyBuild) { this.laps = 1; this.go("line"); this.face("", { by: "", fresh: true }); }   // aynı projenin öbür yüzü
+        else if (this.phase === "rest" && ++this.laps >= 1 && this.auto && this.list.length > 1 && !this.hold) { this.laps = 0; this.select((this.i + 1) % this.list.length); }
         else if (!busyBuild) this.go(this.sc ? NEXT[this.phase] : this.phase === "build" ? "line" : this.phase === "line" ? "rest" : "line");
       }
     }
@@ -262,7 +293,9 @@ export class Bench {
     const slim = compact && !tiny && H > 210 * dpr, rul = slim && cw > 190 * dpr, one = slim ? 27 * dpr : 0, rx = X1 - (compact ? 0 : room ? 34 : 0) * dpr, edge = (compact ? 8 : 20) * dpr, rz = (wide || slim) && !still() ? ease(clamp((v.real - 0.1) / 0.8, 0, 1)) : wide || slim ? Math.round(v.real) : 0;
     const colW = wide ? Math.min(120 * dpr, cw * 0.1) : rul ? 26 * dpr : 0, box = [l + edge + colW, top + 8 * dpr, rx - l - edge * 2 - colW - (room ? 38 * dpr : 0), py - top - 14 * dpr - one], plan = wide || slim ? this.shotPlan(l, slim ? W - l : cw, slim ? W : rx, top, py, dpr, slim) : null;
     const flat = this.sc.size[1] / Math.max(this.sc.size[0], this.sc.size[2], 1), tall = box[3] / Math.max(1, box[2]); this.tilt = flat < 0.55 ? clamp(0.44 + (tall - 0.8) * 0.55, 0.44, 0.82) : 0.44;
-    const ex = ease(clamp(v.ex, 0, 1)), cam = (this.camera = this.cam(W, H, box, ex, plan?.model, rz)), tags = this.tagList(), focus = !!this.user.focus;
+    if (this.fx && this.time > this.fx.t0 + this.fx.total) this.fx = null;
+    const ex = ease(clamp(v.ex, 0, 1)), fx = this.fx, cam = (this.camera = this.cam(W, H, box, ex, fx ? null : plan?.model, fx ? 0 : rz)), tags = this.tagList(), focus = !!this.user.focus;
+    if (fx && !still()) { const k = fx.kick(T); cam.oy += k * 7 * dpr; cam.ox += k * 3 * dpr * Math.sin(T * 53); }
     if (room) this.rows(g, l + 10 * dpr, top + 16 * dpr, wide ? 104 * dpr : 74 * dpr, py - 14 * dpr, dpr, tags, 1 - rz * 0.85);
     // çizgi + render tek karede: çizim aşamasında gezen tarama bandı, render aşamasında soldan sağa silme
     const scan = !still() && perfLevel() !== "low" && (this.phase === "line" || this.phase === "rest" || (this.phase === "build" && v.build >= 1)) && v.real === 0 && !this.manual && !this.work; let R = null;
@@ -276,6 +309,7 @@ export class Bench {
     }
     if (this.pins?.size) this.livewires(g, W, H, dpr, cam, ex);
     if (rul && rz < 0.98) this.gauge(g, l + 3 * dpr, top + 5 * dpr, py - 7 * dpr, W, H, dpr, cam, ex, 0, { flip: true, k: 0.72, a: 1 - rz });
+    if (fx) { g.save(); g.beginPath(); g.rect(l, top, cw, py - top); g.clip(); fx.draw(g, cam, W, H, dpr, T); g.restore(); this.hits.set(g.canvas, []); under(); return; }
     if (rz < 0.6) this.labels(g, W, H, dpr, cam, ex, { x0: l + (compact ? (rul ? 42 : 8) : wide ? 132 : room ? 106 : 14) * dpr, x1: rx - (room ? 52 : 6) * dpr, y0: top + 14 * dpr, y1: compact ? py - 15 * dpr : py - 20 * dpr, compact, a: (1 - rz / 0.6) * (focus ? 0.9 : 1), boxes, bare: tiny }); else this.hits.set(g.canvas, []);
     if (rz > 0.02) this.shots(g, plan, top, dpr, rz);
     if (room) this.gauge(g, rx, top + 2 * dpr, H - foot - 8 * dpr, W, H, dpr, cam, ex, X1);

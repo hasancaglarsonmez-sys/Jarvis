@@ -1,6 +1,6 @@
 // Devre denetçisi: çalışmayacak ya da tehlikeli bağlantıları bulur (kısa devre, 5V → 3.3V pin, dirençsiz LED, ortak olmayan GND,
 // karta doğrudan bağlı motor, yetmeyen akım, kod ↔ devre uyuşmazlığı…) ve güvenle düzeltilebilenleri kendisi düzeltir.
-// Parça bilgisi parts.json'da. PC tarafı (jarvis/tools/circuit_check.py) aynı kuralları uygular; ortak testler ikisini karşılaştırır.
+// Parça bilgisi parts.json'da. PC'de de aynı kod çalışır: jarvis/tools/maker.py işi arayüzdeki motora yaptırır.
 import { boardId, attrsOf, PART_NAMES } from "../circuit.js";
 
 let DB = null, READY = null;

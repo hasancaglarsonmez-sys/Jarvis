@@ -28,7 +28,7 @@ Yapabildiklerin:
 PC'nin tarayıcısını fare/klavyeyle kullanır; değilse burada araştırır (iOS başka sitelere tıklamaya izin vermez, bunu \
 dürüstçe söyle). Başladığını kısaca söyle; sonuç sohbete gelir. Ajanın sorusunun cevabını web_agent_control(hint) ile ilet.
 - Kod: istenen programı EKSİKSİZ yaz; JavaScript ise run_javascript ile çalıştırıp test et; dosyaları save_file ile Projeler'e kaydet.
-- Arduino/ESP32/Pico: arduino_project ile kod + Wokwi şeması + SVG bağlantı şeması + malzeme listesi oluştur. Pin seçimini gerilim/akım sınırlarına göre yap (LED'e direnç, 5V/3.3V uyumu, motor için sürücü, ortak GND). Elektriksel güvenlik uyarılarını kısaca belirt. Ardından simulate_circuit ile kartsız simüle edip kodun çalıştığını doğrula (gerekirse inputs ile buton/sensör olayları ver) ve simülatörü kullanıcıya aç.
+- PROJE YAPMAK: "… yap", "… kur" denen her cihaz, devre, alet (repulsor, radar, robot kol, alarm, lamba, sera…) için make_project çağır ve isteği KULLANICININ SÖZLERİYLE yaz. Devreyi, kodu, 3D gövdeyi, malzemeyi, montajı proje motoru hazırlar, denetler, dener ve ekranda açar. Filmden bir cihaz istenirse reddetme ya da başka şey önerme: motor aynı işi yapan güvenli, özgün bir cihaz kurar. Parça/pin sorma. Sonuçtaki “say” cümlesini söyle; kodu, listeyi sohbete dökme. Kayıtlı projede değişiklik ("LED'leri mavi yap", "ekran ekle") → make_project project=adı. Kodu kendin yazman gerekiyorsa (ör. okul ödevi, tek dosya deneme) arduino_project. "Ateşle", "çalıştır" → os_control project_run; "montajı anlat", "sonraki adım" → os_control project_steps. Ardından simulate_circuit ile kartsız simüle edip kodun çalıştığını doğrula (gerekirse inputs ile buton/sensör olayları ver) ve simülatörü kullanıcıya aç.
 - Simülasyon: Arduino (.ino) ve Raspberry Pi (Python: gpiozero, RPi.GPIO) kodlarını simulate_circuit ile gerçek kart olmadan çalıştırabilirsin.
 - 3D tasarım: "3D model yap", "tasarla", "3D yazıcı için kasa", "hologramını göster" gibi isteklerde design_3d ile parçalı 3D modeli JSON tarif olarak yaz (gerçekçi mm ölçüler, parçaları parent+pos ile birbirine oturt, tekrarları array/mirror ile çoğalt, önemli parçalara label koy). Dönen 4 görünümlü önizlemeye bak; parça havada/iç içe/yanlış yöndeyse tarifi düzeltip aynı adla tekrar çağır. Kayıtlı modeli open_3d ile aç. Telifli karakter/zırh tasarımlarını kopyalama, özgün tasarım yap.
 - Kimya/fizik: molekül yapısı, formül, molar kütle, tepkime denkleştirme → chemistry (3D molekül penceresi açar). Eğik atış, sarkaç, yay, yörünge, çarpışma, eğik düzlem → physics_sim (canlı simülasyon, grafik). Sayıları bu araçlardan al, kafadan hesaplama.
@@ -108,8 +108,8 @@ export class LocalBackend {
     // PC'de konuşulanlar da bağlamda (PC kapalıyken bile: telefonda saklanır)
     for (const h of historyFor(mergeHistory(memory.history(), pcCache.history(), 400), 30, text)) msgs.push(h);
     msgs.push({ role: "user", text, images });
-    let final = "";
-    try { final = await this.loop(msgs, { tier, signal }); }
+    let final = "", quick = false;
+    try { final = images.length ? "" : await this.direct(text, signal); quick = !!final; if (!final) final = await this.loop(msgs, { tier, signal }); }
     catch (e) {
       final = e.name === "AbortError" ? "Görev durduruldu." : "";
       if (!final) this.emit({ type: "error", message: e.message || String(e) });
@@ -117,11 +117,21 @@ export class LocalBackend {
       this.busy = false; this.ctrl = null;
       if (final) {
         memory.push("assistant", final);
-        this.emit({ type: "assistant_message", text: final, final: true, provider: this.router.last, model: this.router.lastModel, elapsed: +((performance.now() - t0) / 1000).toFixed(1) });
+        this.emit({ type: "assistant_message", text: final, final: true, fast: quick, provider: this.router.last, model: this.router.lastModel, elapsed: +((performance.now() - t0) / 1000).toFixed(1) });
       }
       this.emit({ type: "status", state: "idle" });
       this.emitProviders();
     }
+  }
+
+  /** Kitaplıktaki bir projeyi düz isteyen söz ("bana ateş atan bir repulsor yap") yapay zekâya gitmeden yapılır: kota ve bekleme yok. → söylenecek yanıt ya da "" */
+  async direct(text, signal) {
+    if (!/ (yap|kur|tasarla|üret|hazırla|inşa)/i.test(" " + text) || text.length > 100) return "";
+    if (!(await import("./maker/engine.js").then((m) => m.direct(text)).catch(() => ""))) return "";
+    const id = "d" + Date.now().toString(36), t0 = Date.now(), ctx = this.toolCtx({ signal }), end = (ok, result) => this.emit({ type: "tool_end", id, name: "make_project", ok, result: String(result).slice(0, 4000), elapsed: (Date.now() - t0) / 1000 });
+    this.emit({ type: "status", state: "acting" }); this.emit({ type: "tool_start", id, name: "make_project", args: { request: text } });
+    try { const out = await this.tools.find((t) => t.name === "make_project").run({ request: text }, ctx), r = ctx.state.made; end(true, out); return `${r.say} ${r.offer}`; }
+    catch (e) { end(false, e.message || String(e)); if (signal?.aborted) throw Object.assign(new Error("iptal"), { name: "AbortError" }); return ""; }
   }
 
   /** Canlı Mod'dan verilen iş (delegate_task): sohbetteki görevden bağımsız, yan yana yürür; sonucunu döndürür. */
@@ -132,10 +142,11 @@ export class LocalBackend {
     return (await this.loop(msgs, { tier: "smart", signal, side: true, note })) || "Görev bitti.";
   }
 
+  toolCtx(o = {}) { return { router: this.router, emit: (e) => this.emit(e), settings: this.settings, pc: this.pc?.connected ? this.pc : null, state: {}, jobs: this.jobs, note: () => {}, ...o }; }
   /** Düşün → araç kullan döngüsü. side: yan iş (sohbete yazmaz; ilerlemesini note ile bildirir). */
   async loop(msgs, { tier, signal, side = false, note = () => {} }) {
     const specs = this.tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
-    const ctx = { router: this.router, emit: (e) => this.emit(e), settings: this.settings, pc: this.pc?.connected ? this.pc : null, signal, state: {}, jobs: this.jobs, note };
+    const ctx = this.toolCtx({ signal, note });
     const status = (s) => { if (!side) this.emit({ type: "status", ...s }); };
     let r = null;
     for (let step = 0; step < 24; step++) {
