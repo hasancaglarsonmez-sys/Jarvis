@@ -95,7 +95,7 @@ export class GptLive extends WebLive {
       throw new GptError(/HTTP 40[45]/.test(e.message) ? "PC'deki Jarvis bu özelliği tanımıyor; PC sürümünü güncelleyin." : e.name === "AbortError" ? "PC yanıt vermedi." : e.message || String(e), "old");
     });
     if (r.error) throw Object.assign(new GptError(r.error, r.code), { fromPc: true });
-    this.alive(); this.info = r;
+    this.alive(); this.info = r; if (r.sensitivity && this.where === "host") this.gate.setSensitivity(r.sensitivity);
     this.line = this.makeLine(); this.tone?.setMode(this.timbre()); this.applyGain();
     await peer.setRemoteDescription({ type: "answer", sdp: r.sdp });
     await up; this.alive();
@@ -103,7 +103,7 @@ export class GptLive extends WebLive {
     clearInterval(this.tickT); this.tickT = setInterval(() => this.tick(), TICK_MS);
   }
   /** Telefonun PC'de olmayan (ya da yalnız telefona ait) araçları. */
-  offers() { return this.tools.filter((t) => !t.liveOnly && !PC_BETTER.has(t.name)).map((t) => ({ name: t.name, description: t.description, parameters: t.parameters, own: !!t.own })); }
+  offers() { return this.tools.filter((t) => !t.liveOnly && t.name !== "background_tasks" && !PC_BETTER.has(t.name)).map((t) => ({ name: t.name, description: t.description, parameters: t.parameters, own: !!t.own })); }
   async openMic() {
     await super.openMic();
     if (this.micName && !this.micId) {      // aygıt adları ancak izin verildikten sonra görünür
@@ -185,7 +185,7 @@ export class GptLive extends WebLive {
     this.gate.feed(level * 32767, this.outNow(), playing, now);
     // modelin kendi sesi kesilince sunucu anlar; dış sesi burada kesmek gerekir
     if (this.line && playing && this.gate.justOpened) this.bargeLate();
-    const pass = now > this.holdUntil && (!this.line || !this.gate.guarded(now) || this.gate.isOpen(now));   // dış sesin yankısı söz sanılmasın
+    const pass = now > this.holdUntil && !this.muted() && (!this.line || !this.gate.guarded(now) || this.gate.isOpen(now));   // dış sesin yankısı söz sanılmasın
     if (this.mic.enabled !== pass) this.mic.enabled = pass;
   }
   ownLevel() {
@@ -244,7 +244,8 @@ export class GptLive extends WebLive {
   on({ type: _t, sid: _s, ev, ...data }) {
     if (ev === "closed") return this.closed(data);
     if (ev === "hush") return this.hush();
-    if (ev === "voice") { Object.assign(this.info, data); return this.refreshVoice(); }
+    if (ev === "mute") return this.mute(data.ms || 0);
+    if (ev === "voice") { Object.assign(this.info, data); if (data.sensitivity) this.gate.setSensitivity(data.sensitivity); return this.refreshVoice(); }
     if (ev === "tool") return this.deviceTool(data);
     if (ev === "live_state") { if (this.active && data.active) { this.state = data.state; this.show(); } return; }
     this.heard(ev, data);
@@ -257,7 +258,7 @@ export class GptLive extends WebLive {
   flushPending() { if (this.where === "device") this.tell("flush"); }
 
   // ------------------------------------------------------------ gönderme
-  sendText(text, note = "") { if (!this.tell("text", { text, note })) this.emit({ type: "error", message: "PC bağlantısı yok — yeniden bağlanılıyor…" }); }
+  sendText(text, note = "") { if (this.muted()) this.mute(0); if (!this.tell("text", { text, note })) this.emit({ type: "error", message: "PC bağlantısı yok — yeniden bağlanılıyor…" }); }
   sendImage(img) { this.tell("image", { data: img.data }); }
   /** Durdur düğmesi: ses susar, süren iş de kesilir. */
   interrupt() { this.hush(); this.tell("interrupt"); }

@@ -282,6 +282,21 @@ export function initUI(app) {
     if (!ev.ok) blip(220, .09, .035, "square");
   }
 
+  /** Arka planda süren iş (konuşma sürerken): SES penceresinde ve aktivitede tek satır; ilerledikçe güncellenir. */
+  function jobLine(ev) {
+    S.jobs ||= new Map();
+    const run = ev.state === "running", secs = Math.round(ev.elapsed || 0), was = S.jobs.get(ev.id);
+    let el = document.getElementById("job-" + ev.id);
+    if (!el) { el = document.createElement("div"); el.id = "job-" + ev.id; activity.prepend(el); }
+    el.className = "act " + (run ? "run" : ev.state === "done" ? "ok" : "fail");
+    el.innerHTML = `<div class="name">${run ? "⏳" : ev.state === "done" ? "✓" : "✗"} arka plan · ${esc(ev.title)}<span class="t">${run ? "" : secs + "s"}</span></div><div class="args">${esc(run ? ev.note || "başladı" : { done: "tamamlandı", failed: "yapılamadı", cancelled: "durduruldu" }[ev.state] || "")}</div>`;
+    if (run) S.jobs.set(ev.id, ev); else S.jobs.delete(ev.id);
+    if (!was || !run || was.note !== ev.note) band.line(run ? `⏳ ${ev.title}${ev.note ? " — " + ev.note.slice(0, 60) : ""}` : `${ev.state === "done" ? "✓" : "✗"} ${ev.title} · ${secs} sn`);
+    if (!was && run) ws?.notify({ title: "ARKA PLANDA", text: ev.title, kind: "live", quiet: true, ttl: 4000 });
+    if (!run && was) ws?.notify({ title: ev.state === "done" ? "İŞ TAMAMLANDI" : ev.state === "failed" ? "İŞ YAPILAMADI" : "İŞ DURDURULDU", text: ev.title, kind: ev.state === "failed" ? "error" : "live", quiet: true, ttl: 6000 });
+  }
+  const setTheme = (film) => { setFilmTheme(film); deck?.sync(); };
+
   // ---------------------------------------------------------------- plan
   function renderPlan(p) {
     S.plan = p;
@@ -600,6 +615,7 @@ export function initUI(app) {
         // ekran komutu ("parçalarına ayır"): süren görevin yanıt balonuna dokunmadan araya yazılır
         if (ev.screen) { delete addMsg("user", ev.text, { source: ev.source }).dataset.k; band.final("user", ev.text); break; }
         S.current = null; S.step = -1;
+        if (ev.session === "live-task") { sys("▸ Görev: " + String(ev.text).replace(/\s+/g, " ").slice(0, 160)); break; }   // Canlı Mod'un verdiği iş: kullanıcının sözü değil
         if (ev.source === "live" || ev.session === "live") { liveFinal("user", ev); band.final("user", ev.text); break; }
         addMsg("user", ev.text + (ev.queued ? "\n\n_(sırada — görev sürerken eklendi)_" : ""), { source: ev.source });
         if (ev.text) { const f = splitFiles(ev.text); band.say([f.text, ...f.files.map((x) => "📎 " + x.name)].filter(Boolean).join("  ")); }
@@ -642,6 +658,7 @@ export function initUI(app) {
       case "voice_state": S.voice = ev.state; if (ev.wake !== undefined) setLink({ wake: app.mode === "host" && !!ev.wake }); refreshCore(); break;
       case "voice_transcript": if (ev.text) sub("“" + ev.text + "”"); break;
       case "tool_start": actStart(ev); break;
+      case "job": jobLine(ev); break;
       case "tool_end": actEnd(ev); break;
       case "plan": renderPlan(ev); break;
       case "game_state": renderGame(ev); break;
@@ -1461,7 +1478,7 @@ export function initUI(app) {
     bindTransfer(b);
     $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
     $("#ui-vol").oninput = (e) => { sfx.vol = +e.target.value; play("notify", { force: true }); };
-    $("#ui-theme").onchange = (e) => { setFilmTheme(e.target.value === "film"); deck?.sync(); };
+    $("#ui-theme").onchange = (e) => setTheme(e.target.value === "film");
     $("#ui-perf") && ($("#ui-perf").onchange = (e) => setPerfMode(e.target.value));
     bindScreenFields();
     bindMapTiles();
@@ -1619,7 +1636,7 @@ export function initUI(app) {
     b.innerHTML = html;
     $("#ui-sounds").onchange = (e) => setSounds(e.target.checked);
     $("#ui-vol").oninput = (e) => { sfx.vol = +e.target.value; play("notify", { force: true }); };
-    $("#ui-theme").onchange = (e) => { setFilmTheme(e.target.value === "film"); deck?.sync(); };
+    $("#ui-theme").onchange = (e) => setTheme(e.target.value === "film");
     $("#ui-perf") && ($("#ui-perf").onchange = (e) => setPerfMode(e.target.value));
     bindScreenFields();
     bindMapTiles();
@@ -1675,7 +1692,7 @@ export function initUI(app) {
   }
 
   return {
-    handle, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen, simOpen, screenCommand,
+    handle, setTheme, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen, simOpen, screenCommand,
     setStepBtn, setSpeakBtn, core, state: S, ext, web,
     setPartial(t) { sub(t ? "“" + t + "”" : ""); },
     setVoice(v) { S.voice = v; refreshCore(); },

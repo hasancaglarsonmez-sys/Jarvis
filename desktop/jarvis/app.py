@@ -17,7 +17,9 @@ from typing import Optional
 from . import __version__
 from .agent.core import Agent, register_meta_tools
 from .agent.events import EventBus
+from .agent import options
 from .agent.intents import FastIntents
+from .agent.jobs import Job, JobBoard
 from .agent.memory import Memory
 from .config import Config, data_dir, load_config
 from .game.env import default_env
@@ -67,6 +69,9 @@ class JarvisCore:
         register_meta_tools(self.registry, self.memory)
         self.agent = Agent(cfg, self.router, self.registry, self.memory, self.bus)
         self.agent.upgrader = self.upgrader
+        self.jobs = JobBoard(self.bus)      # uzun işler konuşmayı bekletmeden arka planda sürer
+        self.jobs.deliver = self.job_done
+        self.agent.jobs = self.jobs
         from .media import MediaHub
         self.media = MediaHub(self.bus)
         self.agent.media = self.media
@@ -83,6 +88,8 @@ class JarvisCore:
         from .webagent import WebAgent, router_llm as web_llm
         self.web = WebAgent(self.bus, web_llm(lambda: self.router))
         self.agent.web = self.web
+        self.agent.live = self.live
+        self.agent.options_changed = self.options_changed
         # Uzaktan girdi tek iş parçacığında, sırayla (tuş bas/bırak sırası bozulmasın)
         import concurrent.futures
         self.input_exec = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="jarvis-input")
@@ -119,6 +126,28 @@ class JarvisCore:
             await self.live.start()
         else:
             await self.live.stop()
+
+    async def job_done(self, job: Job):
+        """Arka planda biten iş: konuşma sürüyorsa orada, değilse sohbette (sesli kullanımda okunarak) bildirilir."""
+        if self.live.take(job):
+            return
+        if await self.gpt_live.job_done(job) or job.state == "cancelled":
+            return
+        text = (job.result.text if job.result else "").strip()
+        said = text
+        if job.name != "delegate_task":     # görevin yanıtı sohbete zaten yazıldı
+            said = f"{'✓' if job.state == 'done' else '✗'} {job.title}\n\n{text[:1500]}"
+            await self.bus.emit("assistant_message", text=said, session="live-task", final=True)
+        self.memory.add_message("default", "assistant", f"[Arka plan işi] {said[:1500]}")
+        v = self.cfg.voice
+        if self.voice and not self.voice.muted and v.speak_mode != "never" and v.tts_engine != "none":
+            first = " ".join(text.split("\n")[0].split())[:220]
+            self.voice.say(first if job.name == "delegate_task" and first
+                           else f"{job.title} {'tamamlandı' if job.state == 'done' else 'yapılamadı'} efendim.")
+
+    def talking(self) -> bool:
+        """Jarvis şu an sesli konuşuyor mu? (normal ses, Canlı Mod)"""
+        return bool(self.voice and self.voice.tts.speaking) or self.live.status().get("state") == "speaking"
 
     def hands_free_ready(self) -> bool:
         """"Hey Jarvis" ile kesintisiz konuşma (Canlı Mod) açık ve kullanılabilir mi?"""
@@ -159,8 +188,47 @@ class JarvisCore:
             self.voice.cfg = self.cfg.voice   # takip süresi, ne zaman konuşsun… yeniden başlatmadan geçerli olsun
             self.voice.stt.gemini = self.router.get("gemini")
         await self.refresh_voice()
-        await old.aclose()
+        asyncio.create_task(self._close_router(old))
         await self.bus.emit("settings_changed")
+
+    async def _close_router(self, old):
+        """Eski bağlantılar süren işler bitince kapanır (ayar kaydetmek yürüyen görevi kesmesin)."""
+        end = time.time() + 900
+        while time.time() < end and (self.agent.busy or self.jobs.running()):
+            await asyncio.sleep(1)
+        await old.aclose()
+
+    async def options_changed(self, key: str, value) -> str:
+        """jarvis_settings: ayarı yazar ve yeniden başlatmadan geçerli kılar. Dönen: söylenecek ek not."""
+        cfg, live, note = self.cfg, self.live, ""
+        if key == "live_provider":
+            why = await live.cannot_use(value)
+            if why:
+                raise options.OptionError(why)
+        options.put(cfg, key, value)
+        cfg.save()
+        if key == "brain":
+            old = self.router
+            self.router = build_router(cfg)
+            self._wire_router(old)
+            self.agent.router = self.router
+            asyncio.create_task(self._close_router(old))
+        elif key == "live_provider" and live.active:
+            asyncio.create_task(live.switch())
+            note = "Sözün bitince bağlantı yenilenecek ve orada süreceğiz."
+        elif key in ("gemini_voice", "mic_sensitivity", "idle_minutes"):
+            await live.options_changed(key)
+        elif key == "screen_marks":
+            self.overlay.enabled = value
+        elif key == "status_orb" and not value:
+            self.overlay.status(None)
+        elif key == "board":
+            load_all(cfg)
+        if options.TABLE[key].get("profile"):
+            from .agent.core import profile_dict
+            await self.bus.emit("profile_changed", profile=profile_dict(cfg))
+        await self.bus.emit("settings_changed")
+        return note
 
     async def refresh_voice(self):
         """Ses ayarı (motor, ses, hız, tını) değişti: normal konuşma ve açık Canlı Mod yeni sesi kullanır."""

@@ -87,7 +87,8 @@ export class PCBackend {
     return r.reply || "(PC yanıt vermedi)";
   }
   async toolSpecs() { return this.api("/api/tools/specs"); }
-  async callTool(name, args) { return this.api("/api/tools/call", { method: "POST", body: { name, args }, timeout: 300000 }); }
+  /** Uzun iş PC'de arka plana geçer (yanıtta job no): bitince PC `job_result` olayı yollar. */
+  async callTool(name, args) { return this.api("/api/tools/call", { method: "POST", body: { name, args, background: true }, timeout: 300000 }); }
   async screenshot(width = 1280) {
     const r = await this.api(`/api/screen.jpg?w=${width}&q=60`, { raw: true });
     return new Uint8Array(await r.arrayBuffer());

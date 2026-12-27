@@ -92,6 +92,7 @@ class ConfirmIn(BaseModel):
 class ToolCallIn(BaseModel):
     name: str
     args: dict[str, Any] = {}
+    background: bool = False    # uzun iş konuşmayı bekletmesin: bitince telefona `job_result` olayı gider
 
 
 class InputIn(BaseModel):
@@ -708,21 +709,40 @@ def create_app(core: "JarvisCore") -> FastAPI:
     @app.post("/api/tools/call", dependencies=[Depends(auth)])
     async def tool_call(body: ToolCallIn):
         from ..agent.core import ToolContext
-        if body.name == "delegate_task":
-            text = await core.agent.handle(str(body.args.get("task", "")), session="live-task",
-                                           source="ios")
-            return {"ok": True, "text": text, "images": []}
+        from ..agent.jobs import is_slow, title_of
+        from ..tools.registry import ToolResult
         if body.name not in {t.name for t in core.live.tool_specs(remote=True)}:
             raise HTTPException(404, f"'{body.name}' uzaktan kullanılamaz")
-        ctx = ToolContext(core.cfg, core.bus, core.agent, session="remote-live", source="ios",
-                          loop=asyncio.get_running_loop(), state=remote_state)
-        try:
-            res = await core.registry.call(body.name, body.args, ctx)
-        except Exception as e:  # araç hatası istemciye metin olarak döner
-            return {"ok": False, "text": f"{type(e).__name__}: {e}", "images": []}
-        return {"ok": res.ok, "text": res.text,
+
+        async def work() -> ToolResult:
+            if body.name == "delegate_task":
+                return ToolResult(text=await core.agent.run_task(str(body.args.get("task", "")), source="ios"))
+            ctx = ToolContext(core.cfg, core.bus, core.agent, session="remote-live", source="ios",
+                              loop=asyncio.get_running_loop(), state=remote_state)
+            return await core.registry.call(body.name, body.args, ctx)
+        tool = core.registry.tools.get(body.name)
+        slow = is_slow(body.name, tool.category if tool else "")
+        res, job = await core.jobs.run(title_of(body.name, body.args), work(), name=body.name, slow=slow,
+                                       wait=None if body.background else 3600.0, late=late_to_phone)
+        return {"ok": res.ok, "text": res.text, "job": job.id if job.background else 0,
                 "images": [{"data": base64.b64encode(i.data).decode(), "mime": i.mime}
                            for i in res.images[-1:]]}
+
+    async def late_to_phone(job):
+        """Telefondan verilen iş bitti: konuşma orada sürüyorsa telefonda, sürmüyorsa sohbette söylenir."""
+        from ..agent.jobs import finished_text
+        taken = False
+        if core.media.ready("remote"):
+            imgs = [{"data": base64.b64encode(i.data).decode(), "mime": i.mime}
+                    for i in (job.result.images if job.result else [])[-1:]]
+            try:
+                r = await core.media.request("job_result", 20, prefer="remote", job=job.id, title=job.title,
+                                             state=job.state, text=finished_text(job), images=imgs)
+                taken = isinstance(r, dict) and bool(r.get("ok"))
+            except RuntimeError:
+                pass
+        if not taken:
+            await core.job_done(job)
 
     # ------------------------------------------------------------ projeler
     @app.get("/api/projects", dependencies=[Depends(auth)])
@@ -798,7 +818,8 @@ def create_app(core: "JarvisCore") -> FastAPI:
                                 session=msg.get("session", "default"),
                                 images=_decode_images(msg.get("images") or []))
                 elif kind == "stop":
-                    core.agent.cancel()
+                    # Jarvis konuşurken "durdur" yalnız sözü keser; susarken basılırsa arka plan işleri de durur
+                    core.agent.cancel(side=not core.talking())
                     if core.voice:
                         core.voice.tts.stop()
                     core.live.hush()

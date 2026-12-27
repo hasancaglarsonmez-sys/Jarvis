@@ -172,8 +172,8 @@ class VoiceAssistant:
 
     async def _on_event(self, ev: dict):
         t = ev.get("type")
-        if ev.get("session") == "live":
-            return  # Canlı Mod kendi sesini kendisi çalar ve dinler
+        if ev.get("session") in ("live", "live-task"):
+            return  # Canlı Mod kendi sesini kendisi çalar ve dinler; arka plan işini app.job_done söyler
         if ev.get("session") == "screen":
             return self._on_screen_event(t, ev)
         if t == "user_message" and not ev.get("queued"):

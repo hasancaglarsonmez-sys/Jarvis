@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal, Optional
 from ..llm import LLMError, LLMRouter, Message
 from ..llm.types import ImagePart
 from ..tools.registry import Registry, ToolResult
-from . import osvoice, persona, prompts, screen
+from . import jobs, osvoice, persona, prompts, screen
 from .events import EventBus
 from .memory import Memory
 
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("jarvis.agent")
 
+SIDE = "live-task"      # Canlı Mod'un verdiği işlerin oturumu: sohbetteki görevden bağımsız yürür
 ALWAYS_CATEGORIES = {"computer", "apps", "system", "web", "files", "memory", "meta"}
 
 KEYWORDS = {
@@ -149,6 +150,8 @@ class Agent:
         self.bus = bus
         self._task: Optional[asyncio.Task] = None
         self._inbox: list[tuple[str, list[ImagePart]]] = []
+        self._side: set[asyncio.Task] = set()   # Canlı Mod'un verdiği, yan yana süren işler
+        self.jobs: Optional[jobs.JobBoard] = None   # app.py: arka plan işleri
         self.intents = None  # app.py tarafından atanır (FastIntents)
         self.on_live = None  # app.py: Canlı Mod aç/kapat (async callable)
         self.game = None  # app.py: GamePilot (otonom oyun modu)
@@ -179,9 +182,12 @@ class Agent:
     def busy(self) -> bool:
         return self._task is not None and not self._task.done()
 
-    def cancel(self) -> bool:
-        """Yürüyen görevi ve (varsa) oyun pilotunu durdurur."""
-        stopped = False
+    def cancel(self, side: bool = True) -> bool:
+        """Yürüyen görevi, (side) arka plan işlerini ve (varsa) oyun pilotunu durdurur."""
+        stopped = bool(side and self.jobs and self.jobs.cancel(self.jobs.running(background=True)))
+        for t in list(self._side) if side else []:
+            t.cancel()
+            stopped = True
         if self.game is not None and self.game.active:
             self.game.request_stop("kullanıcı durdurdu")
             stopped = True
@@ -195,6 +201,8 @@ class Agent:
         text = (text or "").strip()
         if not text and not images:
             return ""
+        if session == SIDE:
+            return await self.run_task(text, images=images, source=source)
         if self.on_live and len(text) < 60 and (LIVE_OFF.search(text) or LIVE_ON.search(text)):
             on = not LIVE_OFF.search(text)
             reply = "Canlı moda geçiyorum, efendim. Sizi dinliyor ve ekranı izliyorum." if on \
@@ -222,12 +230,23 @@ class Agent:
             await self.bus.emit("user_message", text=text, source=source, session=session,
                                 queued=True)
             return ""
-        self._task = asyncio.create_task(self._run(text, images or [], session, source))
+        self._task = asyncio.create_task(self._run(text, images or [], session, source, self._inbox))
         try:
             return await self._task
         except asyncio.CancelledError:
             if self._task and self._task.cancelled():
                 return "Durduruldu."
+            raise
+
+    async def run_task(self, text: str, *, images: list[ImagePart] | None = None, source: str = "live") -> str:
+        """Canlı Mod'dan verilen iş: sohbette süren görev varken de hemen başlar (eskiden boş yanıt dönerdi)."""
+        t = asyncio.create_task(self._run(text, images or [], SIDE, source, []))
+        self._side.add(t)
+        t.add_done_callback(self._side.discard)
+        try:
+            return await t
+        except asyncio.CancelledError:
+            t.cancel()
             raise
 
     async def screen_command(self, text: str, source: str) -> Optional[str]:
@@ -272,11 +291,16 @@ class Agent:
         return reply
 
     # ------------------------------------------------------------------ main
-    async def _run(self, text: str, images: list[ImagePart], session: str, source: str) -> str:
+    async def _status(self, session: str, state: str, **kw):
+        if session != SIDE:      # yan iş, sohbetin "düşünüyor / hazır" durumunu değiştirmez
+            await self.bus.emit("status", state=state, **kw)
+
+    async def _run(self, text: str, images: list[ImagePart], session: str, source: str,
+                   inbox: list[tuple[str, list[ImagePart]]]) -> str:
         bus = self.bus
         self.memory.add_message(session, "user", text or ("[görsel]" if images else ""))
         await bus.emit("user_message", text=text, source=source, session=session)
-        await bus.emit("status", state="thinking")
+        await self._status(session, "thinking")
         started = time.time()
         try:
             if self.cfg.agent.fast_intents and self.intents and not images:
@@ -284,14 +308,14 @@ class Agent:
                 if handled is not None:
                     await self._finish(session, text, handled, started, fast=True)
                     return handled
-            reply = await self._llm_loop(text, images, session, source)
+            reply = await self._llm_loop(text, images, session, source, inbox)
             await self._finish(session, text, reply, started)
             return reply
         except asyncio.CancelledError:
             self.memory.add_message(session, "assistant", "Görev durduruldu.")
             await bus.emit("assistant_message", text="Görev durduruldu.", session=session,
                            final=True)
-            await bus.emit("status", state="idle")
+            await self._status(session, "idle")
             raise
         except LLMError as e:
             msg = f"Yapay zekâ servisine ulaşamadım: {e}"
@@ -305,7 +329,7 @@ class Agent:
             await self._finish(session, text, msg, started)
             return msg
         finally:
-            self._inbox.clear()
+            inbox.clear()
 
     async def _finish(self, session: str, user_text: str, reply: str, started: float,
                       fast: bool = False):
@@ -314,7 +338,7 @@ class Agent:
         await self.bus.emit("assistant_message", text=reply, session=session, final=True,
                             elapsed=round(time.time() - started, 2), fast=fast,
                             provider=self.router.last_provider, model=self.router.last_model)
-        await self.bus.emit("status", state="idle")
+        await self._status(session, "idle")
 
     def _ctx(self, session: str, source: str) -> ToolContext:
         return ToolContext(cfg=self.cfg, bus=self.bus, agent=self, session=session,
@@ -343,6 +367,8 @@ class Agent:
         seen = self.screens.prompt(screen.who(source))
         if seen:
             extra = (extra + "\n" + seen).strip()
+        if session == SIDE:
+            extra = (extra + "\n" + prompts.SIDE_NOTE).strip()
         system = prompts.build_system_prompt(
             user_name=self.cfg.agent.user_name, facts=facts, source=source, extra=extra,
             workspace=str(self.cfg.workspace_dir), hidden_categories=hidden, agent_cfg=self.cfg.agent)
@@ -370,7 +396,7 @@ class Agent:
                     m.content = m.content[:1500] + "\n…[eski çıktı kısaltıldı]"
                     m.raw["trimmed"] = True
 
-    async def _llm_loop(self, text, images, session, source) -> str:
+    async def _llm_loop(self, text, images, session, source, inbox) -> str:
         tier, cats = classify(text)
         if self.game is not None and self.game.active:
             cats.add("game")
@@ -385,26 +411,29 @@ class Agent:
         repeats: dict[str, int] = {}
         last_text = ""
         for step in range(self.cfg.agent.max_steps):
-            while self._inbox:
-                t, imgs = self._inbox.pop(0)
+            while inbox:
+                t, imgs = inbox.pop(0)
                 messages.append(Message.user(f"[Kullanıcı görev sırasında ekledi]: {t}", imgs))
             self._trim(messages)
-            await self.bus.emit("status", state="thinking", step=step)
+            await self._status(session, "thinking", step=step)
 
             async def on_text(delta: str, _step=step):
                 await self.bus.emit("text_delta", text=delta, step=_step, session=session)
 
-            resp = await self.router.chat(messages, tools, tier=tier, on_text=on_text,
-                                          prefer=prefer)
+            resp = await self.router.chat(messages, tools, tier=tier,
+                                          on_text=None if session == SIDE else on_text, prefer=prefer)
             prefer = self.router.last_provider
             messages.append(resp.to_message())
             if resp.text:
                 last_text = resp.text
-                await self.bus.emit("assistant_step", text=resp.text, step=step,
-                                    session=session)
+                if session == SIDE:
+                    jobs.progress(resp.text)
+                else:
+                    await self.bus.emit("assistant_step", text=resp.text, step=step,
+                                        session=session)
             if not resp.tool_calls:
                 return resp.text or last_text or "Tamam."
-            await self.bus.emit("status", state="acting", step=step)
+            await self._status(session, "acting", step=step)
             for call in resp.tool_calls:
                 sig = _sig(call)
                 repeats[sig] = repeats.get(sig, 0) + 1
@@ -417,6 +446,8 @@ class Agent:
                 else:
                     await self.bus.emit("tool_start", id=call.id, name=call.name,
                                         args=_preview_args(call.args), session=session)
+                    if session == SIDE:
+                        jobs.progress(jobs.title_of(call.name, call.args))
                     t0 = time.time()
                     result = await self.registry.call(call.name, call.args, ctx)
                     await self.bus.emit(
@@ -459,9 +490,9 @@ def profile_dict(cfg) -> dict:
 
 
 def register_meta_tools(registry: Registry, memory: Memory):
-    @registry.tool("Ek araç gruplarını yükler. Gruplar: code (kodlama/terminal), arduino, "
-                   "circuit (devre şeması), pi (Raspberry Pi), browser (web otomasyonu), "
-                   "game (video oyunu oynama), upgrade (kendine/arayüze yeni özellik ekleme), "
+    @registry.tool("Ek araç gruplarını yükler. Gruplar: code (kodlama/terminal), arduino (devre, kart, derleme, "
+                   "simülasyon), design (3D model/tasarım), science (kimya, fizik), pi (Raspberry Pi), browser "
+                   "(web otomasyonu), game (video oyunu oynama), upgrade (kendine/arayüze yeni özellik ekleme), "
                    "media (kamera, sinematik reklam filmi).",
                    category="meta", thread="loop")
     def load_tools(categories: list[str]) -> str:  # agent döngüsü özel olarak işler
@@ -517,6 +548,35 @@ def register_meta_tools(registry: Registry, memory: Memory):
     @registry.tool("Hafızadaki bir bilgiyi siler (id ile).", category="memory", thread="loop")
     def forget(fact_id: int) -> str:
         return "Silindi." if memory.delete_fact(fact_id) else "Bulunamadı."
+
+    @registry.tool("Arka planda SÜREN İŞLER (proje, kod, derleme, 3D model, reklam filmi, araştırma, web ajanı, "
+                   "oyun): action=list durumlarını söyler (\"ne durumda?\", \"bitti mi?\"), cancel durdurur. "
+                   "which: iş numarası ya da adından bir söz; boş = hepsi.", category="meta", thread="loop")
+    async def background_tasks(action: Literal["list", "cancel"] = "list", which: str = "", ctx=None) -> ToolResult:
+        agent = getattr(ctx, "agent", None)
+        board = getattr(agent, "jobs", None)
+        web, game = getattr(agent, "web", None), getattr(agent, "game", None)
+        if action == "cancel":
+            names = [j.title for j in board.cancel(board.find(which))] if board else []
+            low = which.lower()
+            if web is not None and web.active and (not which or "web" in low or "ajan" in low):
+                await web.stop("kullanıcı durdurdu")
+                names.append("web ajanı")
+            if game is not None and game.active and (not which or "oyun" in low):
+                game.request_stop("kullanıcı durdurdu")
+                names.append("oyun")
+            return ToolResult(text="Durduruldu: " + ", ".join(names)) if names else \
+                ToolResult.error("Durdurulacak bir iş yok." if not which else f"“{which}” adında süren bir iş yok.")
+        rows = [board.summary()] if board else []
+        if web is not None and web.active:
+            w = web.status()
+            rows.append(f"web ajanı: {w['goal']} — adım {w['step']}, sayfa: {w['title']}")
+        if game is not None and game.active:
+            g = game.status()
+            rows.append(f"oyun: {g['goal']} — adım {g['step']}")
+        if agent is not None and agent.busy:
+            rows.append("yazılı sohbetteki görev de sürüyor")
+        return ToolResult(text="\n".join(r for r in rows if r) or "Şu an arka planda süren bir iş yok.")
 
     @registry.tool("Çok adımlı bir görevin adımlarını kullanıcıya canlı kontrol listesi olarak "
                    "gösterir. 3+ adımlı işlere başlamadan önce çağır.", category="meta",

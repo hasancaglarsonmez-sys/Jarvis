@@ -31,8 +31,11 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from .. import __version__
 from ..agent import prompts
+from ..agent.jobs import Job, finished_text, is_slow, title_of
 from ..agent.osvoice import confirm_answer, confirm_question
 from ..llm.cli_providers import CodexProvider, _work_dir
+from ..llm.types import ImagePart
+from ..tools.registry import ToolResult
 from ..voice.echo import SpokenLog, is_echo
 
 if TYPE_CHECKING:
@@ -44,6 +47,8 @@ WINDOW_WAIT_S = 9.0     # Jarvis penceresi ses bağlantısını bu sürede hazı
 ANSWER_WAIT_S = 30.0    # OpenAI'nin ses bağlantısına yanıtı
 LINGER_S = 600.0        # iş bitince program bu kadar açık bekler (sonraki açılış hızlı olsun)
 DEVICE_TOOL_S = 300.0   # telefonun kendi yaptığı araç işi
+WORK_WAIT_S = 25.0      # uzun sürebilen işi iş modeli bu kadar bekler; sonra iş arka planda sürer (jobs.py)
+TOOL_WAIT_S = 60.0
 REOPEN_MAX = 3          # kendiliğinden kopan oturum en çok bu kadar yeniden açılır
 YES_SETTLE_S = 0.7      # "yap" + "ma" gibi parça parça gelen sözün devamı beklenir
 RESULT_MAX = 12000
@@ -54,6 +59,10 @@ SKIP_TOOLS = {"load_tools", "make_3d_model"}
 # Codex'in Jarvis'te işi olmayan yetenekleri. Adlar sürümden sürüme değişir: yalnız programın bildikleri kapatılır
 FEATURES_OFF = ("shell_tool", "unified_exec", "multi_agent", "apps", "plugins", "remote_plugin", "goals",
                 "tool_suggest", "sleep_tool", "image_generation", "hooks", "view_image")
+
+
+def data_url(img: ImagePart) -> str:
+    return f"data:{img.mime};base64," + base64.b64encode(img.data).decode()
 
 
 class GptLiveError(RuntimeError):
@@ -277,6 +286,7 @@ class Session:
         self.said = SpokenLog()
         self.yes: Optional[asyncio.Task] = None
         self.closing = False
+        self.muted = 0.0        # "beni dinleme": mikrofon bu ana kadar kapalı
 
     @property
     def host(self) -> bool:
@@ -555,7 +565,8 @@ class ChatGptLive:
 
     def voice_info(self) -> dict:
         """PC penceresi bu sesle konuşur (telefon kendi ses ayarını kullanır)."""
-        return {"voice": self.core.live.voice_engine(), "timbre": self.core.cfg.voice.timbre}
+        return {"voice": self.core.live.voice_engine(), "timbre": self.core.cfg.voice.timbre,
+                "sensitivity": self.core.cfg.live.sensitivity}
 
     async def _foreign(self, link: CodexLink) -> list[str]:
         """Kullanıcının Codex ayarındaki MCP sunucuları: Jarvis oturumunda çalıştırılmaz."""
@@ -701,6 +712,7 @@ class ChatGptLive:
             await asyncio.sleep(2)
             now = time.time()
             if s.state != "listening" or s.jobs or core.bus.pending_confirms() or core.agent.busy \
+                    or core.jobs.running() \
                     or (core.game and core.game.active) or (core.web and core.web.active):
                 s.touched = now
             if now - s.touched > s.idle_s:
@@ -887,6 +899,8 @@ class ChatGptLive:
         if s is None or not text.strip():
             return
         s.touched = time.time()
+        if s.muted > time.time():
+            await self.mute(0)
         await self._flush(s, "user")
         if s.host:
             self.core.memory.add_message("default", "user", text.strip())
@@ -905,10 +919,15 @@ class ChatGptLive:
         link = await self._ensure()
         items: list[dict] = []
         if s.image and time.time() - s.image[1] < 20:
-            items.append({"type": "image", "url": "data:image/jpeg;base64," + base64.b64encode(s.image[0]).decode()})
+            items.append({"type": "image", "url": data_url(ImagePart(s.image[0], "image/jpeg"))})
         s.image = None
         items.append({"type": "text", "text": (note.strip() + "\n" if note.strip() else "") + text, "text_elements": []})
         await self._context(s, f"[Kullanıcı yazdı] {text}")
+        await self._turn(s, items)
+
+    async def _turn(self, s: Session, items: list[dict]):
+        """İş modeline söz (yazılan ya da biten işin sonucu); yanıtı Jarvis'in sesiyle söylenir."""
+        link = await self._ensure()
         if s.turn:   # süren işe ek istek: aynı tura katılır, yanıtı o turun yanıtıyla söylenir
             try:
                 await link.call("turn/steer", {"threadId": s.thread, "expectedTurnId": s.turn, "input": items}, 20)
@@ -946,6 +965,13 @@ class ChatGptLive:
             except GptLiveError as e:
                 log.debug("iş kesilemedi: %s", e)
 
+    async def mute(self, seconds: float):
+        """"Beş dakika beni dinleme": mikrofonu taşıyan ekran (PC penceresi ya da telefon) sesi göndermez."""
+        s = self.session
+        if s is not None:
+            s.muted = time.time() + seconds if seconds > 0 else 0.0
+            await self.core.bus.emit("gpt_live", sid=s.sid, ev="mute", ms=round(seconds * 1000))
+
     async def voice_changed(self):
         if self.host_active:
             await self.core.bus.emit("gpt_live", sid=self.session.sid, ev="voice", **self.voice_info())
@@ -971,8 +997,6 @@ class ChatGptLive:
         return t
 
     async def _call(self, s: Session, p: dict) -> dict:
-        from ..agent.core import RESULT_CHARS, _preview_args
-        bus = self.core.bus
         name, cid, args = str(p.get("tool") or ""), str(p.get("callId") or uuid.uuid4().hex), p.get("arguments")
         if isinstance(args, str):
             try:
@@ -982,37 +1006,57 @@ class ChatGptLive:
         args = args if isinstance(args, dict) else {}
         s.jobs += 1
         await self._refresh(s)
-        t0, ok, images = time.time(), True, []
-        mine = name not in s.local    # telefonun kendi aracını telefon çalıştırır ve kendi ekranında gösterir
+        tool = self.core.registry.tools.get(name)
         try:
-            if mine:
-                await bus.emit("tool_start", id=cid, name=name, args=_preview_args(args), session="live")
+            res, _ = await self.core.jobs.run(title_of(name, args), self._tool(s, name, args, cid), name=name,
+                                              slow=is_slow(name, tool.category if tool else ""), wait=self._patience(name))
+        finally:
+            s.jobs -= 1
+        await self._refresh(s)
+        items: list[dict] = [{"type": "inputText", "text": res.text[:RESULT_MAX] or "Tamam."}]
+        items += [{"type": "inputImage", "imageUrl": data_url(i)} for i in res.images[-2:]]
+        return {"contentItems": items, "success": res.ok}
+
+    def _patience(self, name: str) -> float:
+        """İş sürerken ses modeli zaten konuşabilir; ama iş modeli meşgulken yeni istekleri yapamaz."""
+        tool = self.core.registry.tools.get(name)
+        return WORK_WAIT_S if is_slow(name, tool.category if tool else "") else TOOL_WAIT_S
+
+    async def _tool(self, s: Session, name: str, args: dict, cid: str) -> ToolResult:
+        from ..agent.core import RESULT_CHARS, _preview_args
+        bus, t0 = self.core.bus, time.time()
+        mine = name not in s.local    # telefonun kendi aracını telefon çalıştırır ve kendi ekranında gösterir
+        if mine:
+            await bus.emit("tool_start", id=cid, name=name, args=_preview_args(args), session="live")
+        res = ToolResult.error("Durduruldu.")
+        try:
             if name == "end_live":
-                text = "Konuşma birkaç saniye içinde kapanacak. Tek kısa cümleyle veda et."
+                res = ToolResult(text="Konuşma birkaç saniye içinde kapanacak. Tek kısa cümleyle veda et.")
                 asyncio.get_running_loop().call_later(6.0, lambda: asyncio.ensure_future(self.stop(sid=s.sid)))
             elif mine:
                 res = await self.core.registry.call(name, args, s.ctx)
-                text, ok, images = res.text, res.ok, list(res.images)
             else:
                 text, ok, images = await self._device_call(s, cid, name, args)
-        except asyncio.CancelledError:
-            raise
+                res = ToolResult(text=text, ok=ok, images=images)
         except Exception as e:
-            text, ok = f"{type(e).__name__}: {e}", False
+            res = ToolResult.error(f"{type(e).__name__}: {e}")
         finally:
-            s.jobs -= 1
-        if mine:
-            await bus.emit("tool_end", id=cid, name=name, ok=ok, result=text[:RESULT_CHARS],
-                           elapsed=round(time.time() - t0, 2), has_image=bool(images), session="live")
-        await self._refresh(s)
-        items: list[dict] = [{"type": "inputText", "text": text[:RESULT_MAX] or "Tamam."}]
-        for img in images[-2:]:
-            items.append({"type": "inputImage",
-                          "imageUrl": f"data:{img.mime};base64," + base64.b64encode(img.data).decode()})
-        return {"contentItems": items, "success": ok}
+            if mine:
+                await bus.emit("tool_end", id=cid, name=name, ok=res.ok, result=res.text[:RESULT_CHARS],
+                               elapsed=round(time.time() - t0, 2), has_image=bool(res.images), session="live")
+        return res
+
+    async def job_done(self, job: Job) -> bool:
+        """Arka planda biten iş: konuşma sürüyorsa iş modeli sonucu görür, Jarvis kısaca söyler."""
+        s = self.session
+        if s is None or s.closing or not s.began:
+            return False
+        items = [{"type": "image", "url": data_url(i)} for i in (job.result.images if job.result else [])[-1:]]
+        items.append({"type": "text", "text": finished_text(job), "text_elements": []})
+        self._spawn(s, self._turn(s, items))
+        return True
 
     async def _device_call(self, s: Session, cid: str, name: str, args: dict) -> tuple[str, bool, list]:
-        from ..llm.types import ImagePart
         fut = s.calls[cid] = asyncio.get_running_loop().create_future()
         try:
             await self.core.bus.emit("gpt_live", sid=s.sid, ev="tool", id=cid, name=name, args=args)

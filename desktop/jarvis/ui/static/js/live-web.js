@@ -5,6 +5,7 @@ import { functionDeclarations } from "./llm.js";
 import { EchoGate, SpokenLog, isEcho, isHallucination } from "./echo.js";
 import { timbreNode } from "./timbre.js";
 import { LABELS, VoiceError, VoiceLine } from "./voices.js";
+import { finishedText, isSlow, Jobs, titleOf } from "./jobs.js";
 
 // öğrenilen hoparlör→mikrofon yankı oranı oturumdan oturuma saklanır (her seferinde sıfırdan öğrenip
 // ilk cümlelerde kendi sesine takılmasın)
@@ -61,6 +62,8 @@ export function camFrameDue({ now, talking, acting, lastUser = -1e9, sentAt = -1
   return !!(talking || acting || nudge || moved || now - (lastUser ?? -1e9) < 5000 || now - (sentAt ?? -1e9) >= CAM_IDLE_MS);
 }
 const NO_THINK_KEY = "jarvis.live.nothink";
+const PC_WAIT_MS = 60000;    // PC uzun işi kendisi arka plana alır (jobs.py); eski PC sürümü almazsa telefon alır
+const LATE_QUIET_MS = 1200;  // arka planda biten iş söz arasında söylenir: bu kadar sessizlik beklenir
 export const noThinkLive = () => { try { return JSON.parse(localStorage.getItem(NO_THINK_KEY) || "[]"); } catch { return []; } };
 const markNoThinkLive = (m) => { try { localStorage.setItem(NO_THINK_KEY, JSON.stringify([...new Set([...noThinkLive(), m])].slice(-20))); } catch { /* */ } };
 export const RESUME_CUT = "[sistem notu] Az önce duyduğun söz senin kendi sesinin yankısıydı, kullanıcı bir şey söylemedi; onu yok say. Kesilen cevabını kaldığın yerden kısaca tamamla, baştan başlama.";
@@ -84,6 +87,8 @@ export class WebLive {
     this.muteTurn = false; this.muteAt = 0; this.lastChunk = 0; this.lastRecover = 0;
     this.camera_ = new LiveCam(); this.watch = new SceneWatch(); this.camComment = o.camComment !== false;
     this.lastUserAt = 0; this.camNudges = 0;
+    // uzun işler konuşmayı bekletmez: arka planda sürer, bitince sonucu söz arasında söylenir
+    this.jobs ||= new Jobs({ emit: (e) => this.emit(e) }); this.lateNotes = []; this.running = 0; this.dropped = new Set(); this.muteUntil = 0;
     // dış ses: modelin yazısı seçilen motorla söylenir; modelin kendi sesi yedekte tutulur
     this.line = null; this.lineOff = false; this.turnOver = true; this.spare = []; this.spareLen = 0;
   }
@@ -186,6 +191,7 @@ export class WebLive {
         if (msg.setupComplete) { ready = true; this.usedModel = model; this.setState("listening"); this.startVideo(); return; }
         if (msg.serverContent) this.onContent(msg.serverContent);
         if (msg.toolCall) { this.turnOk = true; this.runTools(msg.toolCall.functionCalls || []); }
+        for (const id of msg.toolCallCancellation?.ids || []) this.dropped.add(id);
         if (msg.sessionResumptionUpdate?.resumable && msg.sessionResumptionUpdate.newHandle) this.handle = msg.sessionResumptionUpdate.newHandle;
         if (msg.goAway) { try { ws.close(); } catch { /* */ } }
       };
@@ -198,7 +204,7 @@ export class WebLive {
     });
   }
   send(obj) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(obj)); }
-  sendText(text, note = "") { this.send({ realtimeInput: { text: (note ? note + " " : "") + text } }); this.emit({ type: "user_message", text, source: "live" }); }
+  sendText(text, note = "") { if (this.muted()) this.mute(0); this.send({ realtimeInput: { text: (note ? note + " " : "") + text } }); this.emit({ type: "user_message", text, source: "live" }); }
   /** Kullanıcının gönderdiği resim: kare olarak gider; ekran/kamera karesi birkaç saniye onu ezmez. */
   sendImage(img) { this.holdVideo = performance.now() + 6000; this.send({ realtimeInput: { video: { data: img.data, mimeType: img.mime || "image/jpeg" } } }); }
 
@@ -238,6 +244,7 @@ export class WebLive {
   onMic(pcm, level) {
     this.lastChunk = performance.now();
     if (this.state === "off" || this.state === "connecting") { this.emit({ type: "live_level", mic: level * 9000 }); return; }
+    if (this.muted()) { this.send({ realtimeInput: { audio: { data: b64(new ArrayBuffer(pcm.byteLength)), mimeType: "audio/pcm;rate=16000" } } }); return; }
     const playing = this.isPlaying();
     let chunks = this.gate.process(pcm, level * 32767, this.outNow(), playing);
     if (this.gate.justOpened && this.lateVoice()) this.bargeLate();   // dış ses sürerken kullanıcı araya girdi
@@ -350,7 +357,36 @@ export class WebLive {
     this.tone?.setMode(this.timbre?.() || "jarvis");
     if (!this.active) { this.voice = voice; return; }
     this.lineOff = false; const old = this.line; this.line = this.makeLine(); old?.close();
-    if (voice !== this.voice) { this.voice = voice; if (!this.line) { try { this.ws?.close(); } catch { /* */ } } }
+    if (voice !== this.voice) { this.voice = voice; if (!this.line) this.renew(); }
+  }
+  /** Bağlantıyı söz arasında yeniler: süren yanıt ve araç sonucu yarıda kalmasın. */
+  async renew() {
+    const ws = this.ws, end = performance.now() + 12000;
+    while (this.ws === ws && this.active && performance.now() < end && !this.quiet()) await new Promise((r) => setTimeout(r, 200));
+    if (this.ws === ws) { try { ws?.close(); } catch { /* */ } }
+  }
+  /** Söz arası: kimse konuşmuyor, araç ve onay yanıtı beklenmiyor. */
+  quiet() { return this.state === "listening" && !this.running && !this.gate.isOpen() && !this.isPlaying() && !this.line?.busy && !this.asking?.() && performance.now() - this.lastUserAt > LATE_QUIET_MS; }
+  /** Arka planda biten iş: söz arasında modele verilir, Jarvis kısaca söyler. n: { text, images } */
+  async late(n) {
+    this.lateNotes.push(n); if (this.lateBusy) return; this.lateBusy = true;
+    try {
+      while (this.lateNotes.length && this.active) {
+        while (this.active && !this.quiet()) await new Promise((r) => setTimeout(r, 200));
+        if (!this.active) break;
+        const { text, images } = this.lateNotes[0];
+        if (images?.[0]) this.send({ realtimeInput: { video: { data: images[0].data, mimeType: images[0].mime || "image/jpeg" } } });
+        this.send({ realtimeInput: { text } }); this.lateNotes.shift();
+        await new Promise((r) => setTimeout(r, 2000));      // sıradaki sonuç bu yanıtın üstüne binmesin
+      }
+    } finally { this.lateBusy = false; }
+  }
+  muted() { const n = performance.now(); return n >= (this.muteFrom || 0) && n < this.muteUntil; }
+  /** "Beş dakika beni dinleme": yanıt bitince mikrofon yerine sessizlik gider; süre dolunca ya da yazınca açılır. */
+  mute(ms, grace = 5000) {
+    const n = performance.now(); this.muteFrom = ms > 0 ? n + grace : 0; this.muteUntil = ms > 0 ? n + grace + ms : 0; clearTimeout(this.muteT);
+    if (ms > 0) this.muteT = setTimeout(() => { if (this.active) this.note("🎙 Mikrofon açık"); }, grace + ms);
+    this.note(ms > 0 ? `🔇 Mikrofon ${String(Math.round(ms / 6000) / 10).replace(".", ",")} dakika kapalı; yazarsanız ya da süre dolunca açılır` : "🎙 Mikrofon açık");
   }
   /** Sunucuya göre yanıt bitti ama dış ses hâlâ konuşuyor mu? (o zaman sunucu "kesildi" demez) */
   lateVoice() { return !!(this.line && this.turnOver && (this.line.busy || this.sources.length)); }
@@ -479,43 +515,55 @@ export class WebLive {
   }
   flushBot(cut = false) { const t = this.botText.replace(/\s+/g, " ").trim(); this.botText = ""; if (t) this.botLog.add(t); if (t) this.emit({ type: "assistant_message", text: t + (cut ? " …" : ""), final: true, provider: "gemini-live", model: this.usedModel }); }
 
-  /** Bir aracı çalıştırır (onay gerekiyorsa sorar) ve ekrana bildirir. */
-  async runTool(c) {
+  /** Bir aracı çalıştırır (onay gerekiyorsa sorar) ve ekrana bildirir. work: arka plan işi ({signal, note}). */
+  async runTool(c, work = null) {
     this.emit({ type: "tool_start", id: c.id, name: c.name, args: c.args || {} });
     const t0 = performance.now();
-    let text = "", ok = true, images = [];
+    let text = "", ok = true, images = [], away = false;
     try {
       if (c.name === "end_live") { text = "Kapanıyor."; setTimeout(() => this.stop(), 3500); }
-      else if (this.pcTools?.has(c.name) && !this.tools.some((t) => t.own && t.name === c.name)) { const r = await this.pc.callTool(c.name, c.args || {}); text = r.text; ok = r.ok !== false; }
+      else if (this.onPc(c.name)) { const r = await this.pc.callTool(c.name, c.args || {}); text = r.text; ok = r.ok !== false; images = r.images || []; if (r.job) { away = true; this.pcJob?.(r.job); } }
       else {
         const tool = this.tools.find((t) => t.name === c.name);
         if (!tool) throw new Error("araç yok: " + c.name);
         const reason = tool.confirm?.(c.args || {});
         if (reason && !(await this.confirm?.(`${c.name}: ${reason}`, JSON.stringify(c.args, null, 1)))) throw new Error("Kullanıcı bu işlemi ONAYLAMADI.");
-        const r = await tool.run(c.args || {}, this.toolCtx);
+        const r = await tool.run(c.args || {}, work ? { ...this.toolCtx, ...work } : this.toolCtx);
         text = typeof r === "string" ? r : r?.text || ""; images = r?.images || [];
       }
     } catch (e) { text = "HATA: " + (e.message || e); ok = false; }
     text = String(text);
     this.emit({ type: "tool_end", id: c.id, name: c.name, ok, result: text.slice(0, 4000), elapsed: +((performance.now() - t0) / 1000).toFixed(2) });
-    return { text, ok, images };
+    return { text, ok, images, away };      // away: iş PC'de arka plana geçti, sonucu PC yollayacak
   }
+  onPc(name) { return !!this.pcTools?.has(name) && !this.tools.some((t) => t.own && t.name === name); }
   async runTools(calls) {
-    this.setState("acting");
-    const responses = [];
-    for (const c of calls) {
-      const { text, ok, images } = await this.runTool(c);
-      if (images[0]) this.send({ realtimeInput: { video: { data: images[0].data, mimeType: images[0].mime || "image/jpeg" } } });
-      responses.push({ id: c.id, name: c.name, response: ok ? { result: text.slice(0, 9000) } : { error: text.slice(0, 3000) } });
-    }
-    this.send({ toolResponse: { functionResponses: responses } });
-    if (this.state === "acting") this.setState("listening");
+    this.setState("acting"); this.running++;
+    const late = (j) => this.lateJob(j), out = [];
+    const one = async (c, i) => {
+      const r = await this.jobs.run(titleOf(c.name, c.args), c.name, (work) => this.runTool(c, work), { asking: () => !!this.asking?.(), late, ...(this.onPc(c.name) ? { wait: PC_WAIT_MS } : {}) });
+      // sunucu bu çağrıdan vazgeçti (kullanıcı araya girdi): uzun işin sonucu kaybolmasın, sonra söylensin
+      if (this.dropped.delete(c.id)) { if (isSlow(c.name) && !r.job.background && !r.away) late(r.job); return; }
+      if (r.images?.[0]) this.send({ realtimeInput: { video: { data: r.images[0].data, mimeType: r.images[0].mime || "image/jpeg" } } });
+      const text = String(r.text || ""); out[i] = { id: c.id, name: c.name, response: r.ok !== false ? { result: text.slice(0, 9000) } : { error: text.slice(0, 3000) } };
+    };
+    try {
+      const slow = calls.map((c, i) => (isSlow(c.name) ? one(c, i) : null));   // uzun işler yan yana, ekran adımları sırayla
+      for (const [i, c] of calls.entries()) if (!slow[i]) await one(c, i);
+      await Promise.all(slow);
+    } finally { this.running--; }
+    const responses = out.filter(Boolean);
+    if (responses.length) this.send({ toolResponse: { functionResponses: responses } });
+    if (this.state === "acting" && !this.running) this.setState("listening");
   }
+  /** Bu oturumda başlayan iş bitti: konuşma açıksa burada, kapandıysa sohbette söylenir. */
+  lateJob(j) { if (this.active && !this.stopping) this.late({ text: finishedText(j), images: j.result?.images, job: j }); else this.jobs.deliver?.(j); }
 
   cleanup() {
     saveCoupling(this.gate.coupling);
     this.stopVideo(); this.hush(); this.line?.close(); this.line = null;
-    clearInterval(this.audioTimer); this.audioTimer = null;
+    clearInterval(this.audioTimer); this.audioTimer = null; clearTimeout(this.muteT); this.muteUntil = 0;
+    for (const n of this.lateNotes.splice(0)) if (n.job) this.jobs.deliver?.(n.job);   // söylenemeden kapandı: sohbete yazılsın
     if (this.onVisible) document.removeEventListener("visibilitychange", this.onVisible);
     if (this.tapHandler) document.removeEventListener("pointerdown", this.tapHandler, true);
     if (this.ctx) this.ctx.onstatechange = null;

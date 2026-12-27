@@ -1,6 +1,6 @@
 // Giriş noktası: ortamı algılar (PC'deki arayüz mü, iPhone/iPad uygulaması mı), arka ucu seçer,
 // sesi ve Canlı Mod'u bağlar.
-import { backgroundFx, bootSequence } from "./hud.js";
+import { backgroundFx, bootSequence, setSounds } from "./hud.js";
 import { filmBoot } from "./os-boot.js";
 import { PROBES } from "./os-code.js";
 import { filmTheme } from "./film.js";
@@ -23,6 +23,10 @@ import { confirmAnswer, confirmQuestion, loadRules } from "./os-voice.js";
 import { liveEngine, makeEngine, order, PcVoice } from "./voices.js";
 import { pcSide, run as runVoice, voicesPanel } from "./voice-control.js";
 import { trialText } from "./voice-ui.js";
+import { finishedText, Jobs } from "./jobs.js";
+import { loadOptions, run as runOptions } from "./options.js";
+import { perfMode, setPerfMode } from "./perf.js";
+import { play, sfx } from "./sfx.js";
 
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 const YES_SETTLE_MS = 700;   // "yap" + "ma" gibi parça parça gelen sözün devamı beklenir; "hayır" beklemez
@@ -83,7 +87,11 @@ async function start() {
     follow: false,       // yanıt bitince düğmeye basmadan yeniden dinle (eller serbest)
     confirmOwner: new Map(),
     wakeLock: null,
+    pcJobs: new Set(),   // PC'de arka planda süren, bu telefondan verilmiş işler
   };
+  // telefonda arka planda süren işler: Canlı Mod kapanıp açılsa da sürer
+  st.jobs = new Jobs({ emit: (e) => route(e, "live"), deliver: jobDone });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // ----------------------------------------------------------------- ses
   const voice = new DeviceVoice({
@@ -110,6 +118,79 @@ async function start() {
     const r = await runVoice({ s: settings, save: () => app.saveSettings(settings), pc, pcVoice: st.pcVoice }, o.action, o).catch((e) => ({ ok: false, text: "Ses değiştirilemedi: " + (e.message || e) }));
     if (r.rows) ui.handle({ type: "panel_show", panel: voicesPanel(r.rows), here: true });
     return r;
+  }
+  // ------------------------------------------- Jarvis'in kendi ayarları ve Canlı Mod'un yönetimi (araçlar)
+  /** Yalnız bu ekranın ayarları (PC penceresinde de telefonda da burada değişir). */
+  const uiOptions = {
+    camera_comments: { get: () => settings.live.camComment !== false, set: (v) => app.liveCamComment(v) },
+    ui_sounds: { get: () => sfx.on, set: setSounds },
+    ui_volume: { get: () => Math.round(sfx.vol * 100), set: (v) => { sfx.vol = v / 100; play("notify", { force: true }); } },
+    quality: { get: perfMode, set: setPerfMode },
+    theme: { get: () => (filmTheme() ? "film" : "classic"), set: (v) => ui.setTheme(v === "film") },
+  };
+  const geminiKey = () => settings.providers.find((p) => p.kind === "gemini" && p.enabled && p.apiKey);
+  async function optionCheck(key, value) {
+    if (key !== "live_provider" || st.mode === "host") return "";
+    if (value === "gemini") return geminiKey() ? "" : "Gemini Live için önce Ayarlar ekranından Gemini API anahtarını girin.";
+    if (!st.pc?.connected) return "ChatGPT Live, PC'deki Jarvis üzerinden çalışır; PC açık ve bağlı olmalı.";
+    // hesap bilgisi o an okunamıyorsa bağlantı yine de denenir (CANLI düğmesiyle aynı); yalnız kesin engel söylenir
+    const a = await st.pc.api("/api/live/gpt", { timeout: 12000 }).catch((e) => ({ error: /HTTP 404/.test(e.message) ? "old" : "net" }));
+    return a.error === "old" ? "PC'deki Jarvis bu özelliği tanımıyor; PC sürümünü güncelleyin." : a.logged_in || (a.error && a.error !== "login") ? "" : !a.installed ? "ChatGPT Live için önce bilgisayara Codex kurulmalı (Ayarlar → Canlı Mod)." : "ChatGPT hesabıyla giriş yapılmamış; Ayarlar → Canlı Mod bölümünden giriş yapın.";
+  }
+  function optionChanged(key, value) {
+    if (st.mode === "host") return "";
+    app.saveSettings(settings);
+    if (["address", "wit", "persona_note"].includes(key)) app.pushProfile();
+    if (key === "mic_sensitivity") st.live?.gate?.setSensitivity(value);
+    if (key === "work_mode") chooseActive();
+    if (key === "live_provider" && st.live?.active) { switchLive(); return "Sözün bitince bağlantı yenilenecek ve orada süreceğiz."; }
+    return "";
+  }
+  /** Gemini ↔ ChatGPT: Jarvis sözünü bitirince konuşma seçilen yapay zekâyla sürer. */
+  async function switchLive() {
+    const live = st.live, end = Date.now() + 15000;
+    await wait(1000); while (live.active && Date.now() < end && !live.quiet()) await wait(200);
+    if (!live.active || st.live !== live) return;
+    await live.stop(); await app.toggleLive().catch((e) => ui.addMsg("error", "⚠ " + (e.message || e)));
+  }
+  async function liveControl({ action, minutes }) {
+    const g = st.mode === "host" ? st.gpt : st.live, gpt = !!g?.active && g instanceof GptLive;
+    if (!(st.mode === "host" ? st.pcLive : st.live?.active)) throw new Error("Canlı Mod şu an kapalı.");
+    if (action === "camera_on") { if (!app.liveCamOn()) await app.liveCamera(true); return "Kamera açık. " + (gpt ? "Görmek için camera_snapshot kullan." : "Görüntü birazdan gelir."); }
+    if (action === "camera_off") { if (app.liveCamOn()) await app.liveCamera(false); return "Kamera kapalı."; }
+    if (action === "camera_flip") { if (!app.liveCamOn()) await app.liveCamera(true); await app.liveCamFlip(); }
+    const cam = app.liveCamOn(), facing = (st.mode === "host" ? st.hostCam?.cam : st.live?.camera_)?.facing;
+    if (action === "camera_flip") return `Şimdi ${facing === "user" ? "ön" : "arka"} kamera açık.`;
+    if (action === "mute") { const m = Math.max(0.5, Math.min(60, minutes || 5)); st.live.mute(m * 60000); return `Mikrofon birkaç saniye sonra ${String(m).replace(".", ",")} dakika kapanacak, sonra kendiliğinden açılacak. Tek kısa cümleyle söyle.`; }
+    return (st.mode === "host" ? "" : `Yapay zekâ: ${gpt ? "ChatGPT Live" : "Gemini Live"}. `) + `Kamera: ${cam ? (facing === "user" ? "açık (ön)" : "açık (arka)") : "kapalı"}.`;
+  }
+  /** PC'den gelen istek bu ekran için mi? ("host": PC penceresi, "remote": konuşulan telefon) */
+  const forMe = (ev) => (st.mode === "host" ? ev.prefer === "host" : ev.prefer === "remote" && app.sentRecently());
+  async function selfEvent(ev, from) {
+    if (from === "pc" && !forMe(ev)) return;
+    let r;
+    if (ev.type === "jarvis_settings") { await loadOptions(); r = await runOptions({ s: st.mode === "host" ? null : settings, ui: uiOptions, check: optionCheck, changed: optionChanged }, ev.action, ev.key, ev.value); }
+    else r = await liveControl(ev).then((text) => ({ ok: true, text }), (e) => ({ ok: false, text: e?.name === "NotAllowedError" ? "Kamera izni verilmedi." : e.message || String(e) }));
+    if (ev.id && from === "pc") app.mediaResult(ev.id, r);
+    ev.done?.(r.text, r.ok);
+  }
+  /** Telefonda arka planda biten iş: konuşma açıksa Jarvis söyler, değilse sohbete yazılır. */
+  function jobDone(j) {
+    if (st.live?.active && !(st.live instanceof GptLive)) { st.live.late({ text: finishedText(j), images: j.result?.images, job: j }); return; }
+    if (j.state === "cancelled") return;
+    const text = `${j.state === "done" ? "✓" : "✗"} ${j.title}\n\n${String(j.result?.text || "").slice(0, 3000)}`;
+    memory.push("assistant", "[Arka plan işi] " + text.slice(0, 1500));
+    ui.handle({ type: "assistant_message", text, final: true, session: "live-task" });
+    if (speakOn()) voice.say(`${j.title} ${j.state === "done" ? "tamamlandı" : "yapılamadı"} efendim.`);
+  }
+  /** PC'de biten iş (bu telefondan verilmişse): konuşma açıksa burada söylenir, değilse PC sohbete yazar. */
+  async function pcJobDone(ev) {
+    if (st.mode !== "device" || ev.prefer !== "remote") return;
+    for (let i = 0; i < 15 && !st.pcJobs.has(ev.job); i++) await wait(200);   // iş, no'su bize ulaşmadan bitmiş olabilir
+    if (!st.pcJobs.delete(ev.job)) return;
+    const take = !!st.live?.active && !(st.live instanceof GptLive);
+    app.mediaResult(ev.id, { ok: take });
+    if (take) st.live.late({ text: ev.text, images: ev.images });
   }
   const followOn = () => settings.voice.follow !== false && voice.sttAvailable;
   /** Onay penceresi açıkken "evet/hayır": yanıt odur. false: söz bir yanıt değil. */
@@ -151,6 +232,8 @@ async function start() {
     },
     stop() {
       st.follow = false;
+      // Jarvis konuşurken "durdur" yalnız sözü keser; susarken basılırsa arka plan işleri de durur
+      if (st.mode === "device" && !voice.speaking && st.live?.state !== "speaking") st.jobs.cancel();
       voice.cancelSpeech();
       if (st.live?.interrupt) st.live.interrupt(); else st.live?.hush?.();
       st.active?.stop();
@@ -187,7 +270,7 @@ async function start() {
       if (st.mode === "host") { st.pc.liveToggle(); return; }
       if (st.live?.active) { await st.live.stop(); return; }
       if (st.liveStarting) return;   // hafıza alınırken ikinci dokunuş ikinci oturum açmasın
-      const gem = settings.providers.find((p) => p.kind === "gemini" && p.enabled && p.apiKey);
+      const gem = geminiKey();
       const pc = st.pc?.connected ? st.pc : null;
       voice.cancelSpeech();
       st.liveStarting = true;
@@ -197,8 +280,8 @@ async function start() {
       const common = {
         camera: settings.live.camera, cameraFacing: settings.live.cameraFacing || "user", camComment: settings.live.camComment !== false, speechGate: settings.live.speechGate !== false, micSensitivity: settings.live.micSensitivity || "normal",
         tools: st.local.allTools || st.local.tools, pc, extraPrompt: settings.userName ? `Kullanıcının adı: ${settings.userName}` : "",
-        speech: liveVoice, timbre: () => settings.voice.timbre || "jarvis",
-        toolCtx: { router: st.local.router, emit: (e) => route(e, "live"), settings, pc, state: {}, liveFrame: () => (st.live?.camOn ? st.live.camera_.grab(1024, 0.8) : null) },
+        speech: liveVoice, timbre: () => settings.voice.timbre || "jarvis", jobs: st.jobs, pcJob: (id) => st.pcJobs.add(id), asking: () => !!ui.state.confirm,
+        toolCtx: { router: st.local.router, emit: (e) => route(e, "live"), settings, pc, state: {}, jobs: st.jobs, work: (task, o) => st.local.task(task, o), liveFrame: () => (st.live?.camOn ? st.live.camera_.grab(1024, 0.8) : null) },
         confirm: (title, detail) => st.local.requestConfirm(title, detail),
         emit: (e) => route(e, "live"),
       };
@@ -239,7 +322,8 @@ async function start() {
     },
     input(ev) { st.pc?.input(ev); },
     isRemote() { return !!st.pc?.remote; },
-    sentRecently(ms = 180000) { return Date.now() - (st.lastSent || 0) < ms; },
+    /** PC'nin "telefonda göster / çek / çiz" istekleri bu cihaz için mi? Konuşma ya da buradan verilmiş iş sürerken evet. */
+    sentRecently(ms = 180000) { return !!st.live?.active || st.pcJobs.size > 0 || Date.now() - (st.lastSent || 0) < ms; },
     mediaResult(id, obj) { st.pc?.raw({ type: "media_result", id, ...obj }); },
     /** Ekrandaki proje, açık paneller → Jarvis "bunu parçala", "ekrandaki proje" sözlerini anlar. */
     screenState(state) { st.screenState = state; if (st.pc?.connected) st.pc.raw({ type: "os_state", state }); },
@@ -391,7 +475,7 @@ async function start() {
 
   // ------------------------------------------------------------ yönlendirme
   // Etkin arka ucun bütün olayları arayüze gider; diğerlerinden yalnızca ilgili olanlar.
-  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "confirm_done", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step", "upgrade_progress", "upgrade_test_request", "extensions_changed", "llm_notice", "camera_request", "ad_render", "ad_saved", "sim_request", "geo_request", "model3d_render", "model3d_show", "chem_show", "phys_show", "web_agent_state", "web_agent_step", "web_agent_frame"]);
+  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "confirm_done", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step", "upgrade_progress", "upgrade_test_request", "extensions_changed", "llm_notice", "camera_request", "ad_render", "ad_saved", "sim_request", "geo_request", "model3d_render", "model3d_show", "chem_show", "phys_show", "web_agent_state", "web_agent_step", "web_agent_frame", "job"]);
   // Sohbet kaydı: telefondaki Canlı Mod konuşmaları ile kendini geliştirme / web ajanı mesajları da
   // geçmişe yazılır (eskiden yazılmıyordu: uygulama kapatılıp açılınca o kısım kayboluyordu).
   const SIDE = { upgrade: "Kendini geliştirme", webagent: "Web ajanı" };
@@ -409,7 +493,7 @@ async function start() {
   }
   /** voice_control: bu cihazın sesi değişir. PC'den gelen istek yalnız telefondan konuşuluyorsa bu cihaz içindir. */
   async function voiceEvent(ev, from) {
-    if (from === "pc" && (st.mode !== "device" || ev.prefer !== "remote" || !(app.sentRecently() || st.live?.active))) return;
+    if (from === "pc" && (st.mode !== "device" || ev.prefer !== "remote" || !app.sentRecently())) return;
     const r = await voiceRun({ action: ev.action, engine: ev.engine || "", voice: ev.voice || "", speed: ev.speed || "", where: ev.where || "" });
     if (ev.id && from === "pc") app.mediaResult(ev.id, { ok: r.ok, text: r.text });
     ev.done?.(r.text, r.ok);
@@ -417,6 +501,8 @@ async function start() {
   function route(ev, from) {
     if (ev.type === "gpt_live") { if (from === "pc") gptEvent(ev); return; }
     if (ev.type === "voice_control") { voiceEvent(ev, from); return; }
+    if (ev.type === "jarvis_settings" || ev.type === "live_control") { selfEvent(ev, from); return; }
+    if (ev.type === "job_result") { if (from === "pc") pcJobDone(ev); return; }
     if (ev.type === "voice_changed" && from === "pc") { st.pcVoice = ev.voice; if (st.mode === "device") { voice.changed(); st.live?.refreshVoice(); } return; }
     try { journal(ev, from); } catch { /* kota vb. */ }
     if (from !== "pc" && !ev.prefer) ev.here = true;   // işi bu cihazdaki Jarvis yapıyor: panel ve komutlar burada açılır
@@ -457,7 +543,7 @@ async function start() {
       if (st.mode === "host" && st.gpt?.active && /^(live_transcript|assistant_message)$/.test(ev.type) && (ev.type === "live_transcript" || ev.provider === "chatgpt-live")) st.gpt.heard(ev.type, ev);
       if (ev.type === "voice_state" && st.mode === "host") { st.pcMuted = !!ev.muted; ui.setSpeakBtn(); }
       if (ev.type === "profile_changed" && st.mode === "device") { applyProfile(settings, ev.profile); saveSettings(settings); st.local?.reload(settings); }
-      if (st.active === st.pc || FROM_PC_WHEN_LOCAL.has(ev.type) || (ev.type === "assistant_message" && ev.session === "webagent")) {
+      if (st.active === st.pc || FROM_PC_WHEN_LOCAL.has(ev.type) || (ev.prefer === "remote" && app.sentRecently()) || (ev.type === "assistant_message" && ev.session === "webagent")) {
         if (st.live?.active && ev.type === "live_state") return;   // telefondaki canlı mod öncelikli
         ui.handle(ev);
       }
@@ -640,7 +726,9 @@ async function start() {
 Kullanıcıyla GERÇEK ZAMANLI sesli konuşuyorsun (iPhone/iPad). Çok kısa ve doğal konuş (1-2 cümle); kullanıcının dilinde (varsayılan Türkçe).
 ${pc ? "PC bağlı: bilgisayar ekranını canlı görüyorsun ve PC araçlarıyla yönetebilirsin. Önce ekrana bak, sonra adım adım hareket et; her adımdan sonra sonucu kontrol et." : "PC bağlı değil; sesle konuşuyorsun."}
 KAMERA: kullanıcı kamerayı açınca görüntü kameradan gelir — kullanıcıyı, yüz ifadesini, elindekileri ve çevresini görürsün. "Beni görüyor musun", "bu ne", "nasıl görünüyorum" gibi sorulara gördüğünü doğal anlat. "[kamera]" ile başlayan sistem notu gelirse gördüğün YENİ şeyi tek kısa, sıcak, esprili cümleyle yorumla (notu anma). Görünüş hakkında kırıcı olma, kimlik/yaş/sağlık tahmini yapma. Kamera kapalıyken görüyormuş gibi davranma.
-Uzun işler (kod, Arduino projesi, araştırma) için ilgili araçları kullan; sonucu kısaca özetle, ayrıntı ekranda.
+Jarvis'in BÜTÜN araçları sende; doğrudan kullan, "bunu canlı modda yapamam" ya da "ayarlardan yapabilirsiniz" deme, yap. Uzun kod, devre/Arduino projesi ya da derin araştırma için delegate_task ile görevi eksiksiz tarif et; aynı anda birkaç iş verebilirsin.
+UZUN İŞ konuşmayı bekletmez: araç "arka planda sürüyor" derse tek cümleyle söyle, sohbete ve başka işlere devam et. "[iş bitti]" notu gelince sonucu kendin yapmış gibi 1-2 cümleyle söyle (notu anma). "Ne durumda?", "bitti mi?", "o işi durdur" → background_tasks.
+KENDİNİ de sen yönetirsin: hitap, mizah, mikrofon hassasiyeti, altyazı, tema, arayüz sesi, ChatGPT/Gemini geçişi → jarvis_settings; sesin ve hızın → voice_control; kamera ve "beş dakika beni dinleme" → live_control; ekran, pencereler, projeler → os_control. Yalnız API anahtarı, şifre ve güvenlik ayarları elle girilir.
 3D model/tasarım isteğinde make_3d_model'i çağır: yalnızca ne istendiğini ayrıntılarıyla yaz (JSON tarif YAZMA); çağırırken kısaca "hazırlıyorum" de, sonuç gelince modelin açıldığını söyle. Araç hata verirse hatayı olduğu gibi kısaca söyle, uydurma.
 Konum gerektiren sorularda (mesafe, "kaç km", yol tarifi, navigasyon, yakındaki yerler, "neredeyim") kullanıcıya konum SORMA: get_directions / start_navigation / find_places / where_am_i araçları konumu cihazdan kendisi alır.
 Duyduğun söz anlamsız, yarım ya da arka plandan (TV, başka biri) gelmiş gibiyse onu görev sanıp iş yapma; kısaca "Efendim?" diye sor.
@@ -695,7 +783,9 @@ ${personaReminder({ address: settings.address })}`;
   } else {
     document.getElementById("hints").textContent = "🎙 BAS-KONUŞ · CANLI = SÜREKLİ SESLİ SOHBET" + (settings.pc.token ? " + PC EKRANI" : "");
     if (st.mode === "device") { outbox.seed(); st.pcHist = pcCache.history(); }   // eski telefon konuşmaları bir kez PC'ye; PC'dekiler PC kapalıyken de görünsün
+    await loadOptions();   // ayar araçlarının tanımı bu tablodan yazılır (çevrimdışıyken önbellekten gelir)
     st.local = new LocalBackend(settings);
+    st.local.jobs = st.jobs;
     st.local.on((ev) => route(ev, "local"));
     // PC'siz kendini geliştirme: bu cihazın beyniyle yazar, burada test eder, onayla kurar
     configureLocalUpgrader({

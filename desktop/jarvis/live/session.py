@@ -26,11 +26,13 @@ import time
 from typing import TYPE_CHECKING, Any, Optional
 
 from ..agent import prompts
+from ..agent.jobs import Job, finished_text, is_slow, title_of
 from ..agent.osvoice import confirm_answer, confirm_question
 from ..llm.gemini import function_declarations
 from ..llm.types import ToolSpec
+from ..tools.registry import ToolResult
 from ..voice import engines
-from ..voice.echo import EchoGate, SpokenLog, is_echo, is_hallucination
+from ..voice.echo import SENSITIVITY, EchoGate, SpokenLog, is_echo, is_hallucination
 from ..voice.player import Speaker, rms as _rms
 from ..voice.timbre import Timbre
 from ..voice.tts import LiveVoice, failure_note, say_direct, synth
@@ -59,9 +61,14 @@ BLANK_RETRY = ("[sistem notu] Son yanıtın sese dönüşmedi (yalnızca iç bel
                "(3D model için make_3d_model, isteği düz cümleyle yaz).")
 
 
-# live3d: Canlı Mod'un sade 3D aracı (make_3d_model). Büyük JSON tarifli design_3d ses modeline verilmez
-LIVE_CATEGORIES = {"computer", "apps", "system", "web", "files", "memory", "browser", "meta",
-                   "game", "science", "live3d"}
+# Canlı Mod'da Jarvis'in bütün araçları açıktır. Yalnız şunlar ses modeline doğrudan verilmez: uzun kod ya da
+# büyük JSON tarif yazmak gerekir, ses modeli bunu iyi yapamaz. O işler make_project, make_3d_model ve
+# delegate_task ile güçlü metin modeline yaptırılır.
+LIVE_SKIP = {"load_tools", "design_3d", "arduino_project", "create_project", "run_code", "micropython_run",
+             "pi_python", "pi_write_file", "upgrade_rollback_source"}
+LIVE_MAX_TOOLS = 126     # Gemini bir istekte en çok 128 işlev kabul ediyor
+MUTE_GRACE_S = 5.0       # "beni dinleme": önce Jarvis'in kısa yanıtı bitsin
+NOTE_QUIET_S = 1.2       # biten iş, konuşma arasında söylenir: bu kadar sessizlik beklenir
 YES_SETTLE_S = 0.7   # "yap" + "ma" gibi parça parça gelen sözün devamı beklenir; "hayır" beklemez
 IDLE_NOTE = "Sessizlik oldu; “Hey Jarvis” deyince yine buradayım."
 
@@ -175,6 +182,7 @@ class LiveSession:
         self._idle_s = 0.0        # bu kadar sessizlikte kapan (0: kapanma)
         self._busy_at = 0.0       # son konuşma ya da iş
         self._hold_mic = False    # onay sorusu başka ses yolundan okunuyor: mikrofonu gönderme
+        self._mute = (0.0, 0.0)   # "beş dakika beni dinleme": bu aralıkta mikrofon yerine sessizlik gider
         self._yes_task: Optional[asyncio.Task] = None
         self._voice: Optional[LiveVoice] = None   # dış ses motoru (None: modelin kendi sesi)
         self._voice_off = False   # bu oturumda dış ses çalışmadı: modelin kendi sesi
@@ -185,6 +193,8 @@ class LiveSession:
         self._turn_no = 0
         self._ctx = None
         self._unsub = None
+        self._late_jobs: list[Job] = []   # arka planda biten, henüz söylenmemiş işler
+        self._late_now = asyncio.Event()
 
     # ---------------------------------------------------------- dış arayüz
     @property
@@ -282,6 +292,8 @@ class LiveSession:
         if self.gpt:
             await self.gpt.send_text(text, note)
             return
+        if self._mute[1] > time.time():
+            await self.mute(0)
         if self._ws is not None and text.strip():
             await self._send({"realtimeInput": {"text": (note.strip() + " " if note.strip() else "") + text}})
             self.core.memory.add_message("default", "user", text.strip())   # yazılan da sohbete/hafızaya girer
@@ -355,7 +367,64 @@ class LiveSession:
             await old.aclose()
         if self._voice is None and self._ws is not None and self._voice_name != self.core.cfg.live.voice:
             log.info("Canlı Mod: ses değişti, bağlantı yenileniyor")
-            asyncio.create_task(self._ws.close())
+            asyncio.create_task(self._renew())
+
+    async def _renew(self):
+        """Bağlantıyı söz arasında yeniler: süren yanıt ve araç sonucu yarıda kalmasın."""
+        ws, end = self._ws, time.time() + 12
+        while self._ws is ws and time.time() < end and not self._quiet():
+            await asyncio.sleep(0.2)
+        if ws is not None and self._ws is ws:
+            await ws.close()
+
+    async def options_changed(self, key: str):
+        """Sesle değişen ayar (jarvis_settings) açık oturumda da hemen geçerli olsun."""
+        cfg = self.core.cfg.live
+        if key == "gemini_voice":
+            await self.refresh_voice()
+        elif key == "mic_sensitivity" and self.gpt:
+            await self.gpt.voice_changed()
+        elif key == "mic_sensitivity" and self._gate is not None:
+            self._gate.min_speech = cfg.min_speech * SENSITIVITY.get(cfg.sensitivity, 1.0)
+        elif key == "idle_minutes" and self._idle_s > 0:
+            self._idle_s = max(0.0, cfg.idle_minutes) * 60 or 1e9
+
+    async def cannot_use(self, provider: str) -> str:
+        """Bu yapay zekâyla Canlı Mod açılabilir mi? Açılamazsa sebebi."""
+        if provider != "chatgpt":
+            return "" if self.api_key() else "Gemini Live için önce Ayarlar ekranından Gemini API anahtarını girin."
+        g = getattr(self.core, "gpt_live", None)
+        if g is None or not g.available():
+            return "ChatGPT Live için önce bilgisayara Codex kurulmalı (Ayarlar → Canlı Mod)."
+        a = await g.account()
+        # hesap bilgisi şu an okunamıyorsa bağlantı yine de denenir (CANLI düğmesiyle aynı)
+        if not a["logged_in"] and a.get("error", "login") == "login":
+            return "ChatGPT hesabıyla giriş yapılmamış; Ayarlar → Canlı Mod bölümünden giriş yapın."
+        return ""
+
+    async def switch(self):
+        """Seçili yapay zekâya geçer (Gemini ↔ ChatGPT): Jarvis sözünü bitirince konuşma orada sürer."""
+        await asyncio.sleep(1.0)
+        end = time.time() + 14
+        while self.active and time.time() < end and not (
+                self.gpt.status()["state"] == "listening" if self.gpt else self._quiet()):
+            await asyncio.sleep(0.2)
+        if self.active:
+            await self.stop()
+            await self.start()
+
+    async def mute(self, seconds: float):
+        """"Beş dakika beni dinleme": yanıt bitince mikrofon kapanır; süre dolunca ya da yazınca açılır. 0: aç."""
+        if self.gpt:
+            await self.gpt.mute(seconds)
+        else:
+            start = time.time() + MUTE_GRACE_S
+            self._mute = (start, start + seconds) if seconds > 0 else (0.0, 0.0)
+        if self.active:
+            m = f"{seconds / 60:g}".replace(".", ",")
+            await self.core.bus.emit("live_state", **self.status(), note=(
+                f"🔇 Mikrofon {m} dakika kapalı; yazarsanız ya da süre dolunca açılır" if seconds > 0
+                else "🎙 Mikrofon açık"))
 
     def _play(self, pcm: bytes):
         if self.speaker:
@@ -476,8 +545,11 @@ class LiveSession:
             except Exception as e:   # kayıt hatası kapanışı engellemesin
                 log.debug("Canlı Mod kapanış kaydı: %s", e)
             for t in self._tool_tasks.values():
-                t.cancel()
+                t.cancel()       # uzun iş kesilmez, arka planda sürer (jobs.run)
             self._tool_tasks.clear()
+            left, self._late_jobs = self._late_jobs, []
+            for job in left:     # konuşma kapanırken söylenemeyen sonuç sohbete yazılsın
+                asyncio.create_task(core.job_done(job))
             voice, self._voice = self._voice, None
             if voice is not None:
                 try:
@@ -516,12 +588,13 @@ class LiveSession:
         return self._system_prompt("remote")
 
     def _tool_specs(self) -> list[ToolSpec]:
-        specs = [s for s in self.core.registry.specs(LIVE_CATEGORIES) if s.name != "load_tools"]
+        specs = [s for s in self.core.registry.specs() if s.name not in LIVE_SKIP][:LIVE_MAX_TOOLS - 2]
         specs.append(ToolSpec(
             "delegate_task",
-            "Büyük/uzun bir işi (kod yazıp çalıştırma, Arduino/ESP32 projesi, Raspberry Pi, "
-            "derin araştırma, çok dosyalı işler) arka plandaki tam yetenekli ajana verir ve "
-            "sonucunu döndürür. Görevi ayrıntılı ve eksiksiz tarif et.",
+            "Düşünme, kod yazma ya da birçok adım isteyen işi (program yazıp çalıştırma, var olan projeyi "
+            "değiştirme, Raspberry Pi betiği, derin araştırma, çok dosyalı iş) bütün araçları kullanan güçlü "
+            "ajana verir. Konuşma beklemez: iş arka planda sürer, bitince sonuç sana gelir. Aynı anda birkaç iş "
+            "verebilirsin. Görevi kullanıcının verdiği bütün ayrıntılarla, eksiksiz tarif et.",
             {"type": "object", "properties": {"task": {"type": "string",
                                                        "description": "Görevin tam tarifi"}},
              "required": ["task"]}))
@@ -604,6 +677,7 @@ class LiveSession:
                      asyncio.create_task(self._screen_loop()),
                      asyncio.create_task(self._recv_loop(ws)),
                      asyncio.create_task(self._level_loop())]
+            tasks.append(asyncio.create_task(self._late_loop()))
             if self._idle_s > 0:
                 tasks.append(asyncio.create_task(self._idle_loop()))
             if first:
@@ -654,7 +728,7 @@ class LiveSession:
             core, now = self.core, time.time()
             if self.state != "listening" or self._tool_tasks or (self.speaker and self.speaker.playing) \
                     or (self._voice and self._voice.busy) \
-                    or core.bus.pending_confirms() or core.agent.busy \
+                    or core.bus.pending_confirms() or core.agent.busy or core.jobs.running() \
                     or (core.game and core.game.active) or (core.web and core.web.active):
                 self._busy_at = now
             if now - max(self._busy_at, self._user_at) > self._idle_s:
@@ -675,6 +749,9 @@ class LiveSession:
             pcm = await self.mic.queue.get()
             if (self.core.voice and self.core.voice.muted) or self._hold_mic:
                 continue
+            if self._mute[0] <= time.time() < self._mute[1]:
+                await self._send_audio(bytes(len(pcm)))
+                continue
             chunks = [pcm]
             speaker_mode = cfg.audio_mode == "speaker" and self.speaker
             if speaker_mode:
@@ -690,8 +767,11 @@ class LiveSession:
                 # Konuşma kapısı kapalı: ortam gürültüsü yerine sessizlik (hayali cümle duyulmasın)
                 chunks = [bytes(len(pcm))]
             for c in chunks:
-                await self._send({"realtimeInput": {"audio": {
-                    "data": base64.b64encode(c).decode(), "mimeType": f"audio/pcm;rate={IN_RATE}"}}})
+                await self._send_audio(c)
+
+    async def _send_audio(self, pcm: bytes):
+        await self._send({"realtimeInput": {"audio": {
+            "data": base64.b64encode(pcm).decode(), "mimeType": f"audio/pcm;rate={IN_RATE}"}}})
 
     async def _screen_loop(self):
         cfg = self.core.cfg.live
@@ -899,51 +979,97 @@ class LiveSession:
                                      model=self.model)
 
     # ------------------------------------------------------------- araçlar
-    async def _run_tools(self, calls: list[dict]):
+    async def _tool(self, name: str, args: dict, cid) -> ToolResult:
+        """Tek araç: ekrana başladığını/bittiğini bildirir, çalıştırır."""
         from ..agent.core import RESULT_CHARS, _preview_args
-        bus = self.core.bus
-        responses, images = [], []
-        await self._set_state("acting")
+        bus, t0 = self.core.bus, time.time()
+        await bus.emit("tool_start", id=cid, name=name, args=_preview_args(args), session="live")
+        res = ToolResult.error("Durduruldu.")
         try:
-            for c in calls:
-                name, args, cid = c.get("name", ""), c.get("args") or {}, c.get("id")
-                if isinstance(args, str):
-                    try:
-                        args = json.loads(args)
-                    except json.JSONDecodeError:
-                        args = {}
-                await bus.emit("tool_start", id=cid, name=name, args=_preview_args(args),
-                               session="live")
-                t0 = time.time()
-                ok = True
+            if name == "delegate_task":
+                res = ToolResult(text=await self.core.agent.run_task(str(args.get("task", ""))))
+            elif name == "end_live":
+                res = ToolResult(text="Canlı mod birkaç saniye içinde kapanacak. Kısaca veda et.")
+                asyncio.get_running_loop().call_later(4.0, lambda: asyncio.ensure_future(self.stop()))
+            else:
+                res = await self.core.registry.call(name, args, self._ctx)
+        except Exception as e:
+            res = ToolResult.error(f"{type(e).__name__}: {e}")
+        finally:
+            await bus.emit("tool_end", id=cid, name=name, ok=res.ok, result=res.text[:RESULT_CHARS],
+                           elapsed=round(time.time() - t0, 2), has_image=bool(res.images), session="live")
+        return res
+
+    def take(self, job: Job) -> bool:
+        """Biten işi bu konuşmada söyleyebilir miyim? (söz arasında söylenmek üzere sıraya girer)"""
+        if not self.running or self._stopping:
+            return False
+        self._late_jobs.append(job)
+        self._late_now.set()
+        return True
+
+    async def _late(self, job: Job):
+        """Arka planda biten iş: konuşma sürüyorsa söz arasında burada, kapandıysa sohbette söylenir."""
+        if not self.take(job):
+            await self.core.job_done(job)
+
+    async def _late_loop(self):
+        while True:
+            if not self._late_jobs:      # bağlantı yenilenmeden önce sırada kalan sonuç varsa beklemez
+                await self._late_now.wait()
+            self._late_now.clear()
+            while self._late_jobs:
+                while not self._quiet():
+                    await asyncio.sleep(0.2)
+                job = self._late_jobs[0]
+                for img in (job.result.images if job.result else [])[-1:]:
+                    await self._send_frame(img.data, img.mime if img.mime in ("image/jpeg", "image/png")
+                                           else "image/jpeg")
+                await self._send({"realtimeInput": {"text": finished_text(job)}})
+                self._late_jobs.pop(0)
+                await asyncio.sleep(2.0)       # sıradaki sonuç bu yanıtın üstüne binmesin
+
+    def _quiet(self) -> bool:
+        """Söz arası: kimse konuşmuyor, yanıt ya da onay beklenmiyor."""
+        return (self.state == "listening" and not self._tool_tasks
+                and not (self._gate and self._gate.is_open())
+                and not (self.speaker and self.speaker.playing) and not (self._voice and self._voice.busy)
+                and not self.core.bus.pending_confirms() and time.time() - self._user_at > NOTE_QUIET_S)
+
+    async def _run_tools(self, calls: list[dict]):
+        await self._set_state("acting")
+
+        def slow(c) -> bool:
+            tool = self.core.registry.tools.get(c.get("name", ""))
+            return is_slow(c.get("name", ""), tool.category if tool else "")
+
+        async def one(c: dict) -> ToolResult:
+            name, args = c.get("name", ""), c.get("args") or {}
+            if isinstance(args, str):
                 try:
-                    if name == "delegate_task":
-                        text = await self.core.agent.handle(str(args.get("task", "")),
-                                                            session="live-task", source="live")
-                    elif name == "end_live":
-                        text = "Canlı mod birkaç saniye içinde kapanacak. Kısaca veda et."
-                        asyncio.get_running_loop().call_later(
-                            4.0, lambda: asyncio.ensure_future(self.stop()))
-                    else:
-                        res = await self.core.registry.call(name, args, self._ctx)
-                        text, ok = res.text, res.ok
-                        images.extend(res.images)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as e:
-                    text, ok = f"{type(e).__name__}: {e}", False
-                await bus.emit("tool_end", id=cid, name=name, ok=ok, result=text[:RESULT_CHARS],
-                               elapsed=round(time.time() - t0, 2), has_image=False,
-                               session="live")
-                responses.append({"id": cid, "name": name,
-                                  "response": {"result": text[:9000]} if ok else
-                                  {"error": text[:4000]}})
+                    args = json.loads(args)
+                except json.JSONDecodeError:
+                    args = {}
+            res, _ = await self.core.jobs.run(title_of(name, args), self._tool(name, args, c.get("id")),
+                                              name=name, slow=slow(c), late=self._late)
+            return res
+        # uzun işler yan yana başlar, ekran adımları (tıkla, yaz) sırayla yapılır
+        tasks = {i: asyncio.create_task(one(c)) for i, c in enumerate(calls) if slow(c)}
+        try:
+            results = [await (tasks[i] if i in tasks else one(c)) for i, c in enumerate(calls)]
+        except asyncio.CancelledError:
+            for t in tasks.values():
+                t.cancel()       # uzun iş kesilmez, arka planda sürer (jobs.run)
+            raise
         finally:
             for c in calls:
                 self._tool_tasks.pop(c.get("id") or c.get("name", ""), None)
-        await self._send({"toolResponse": {"functionResponses": responses}})
+        await self._send({"toolResponse": {"functionResponses": [
+            {"id": c.get("id"), "name": c.get("name", ""),
+             "response": {"result": r.text[:9000]} if r.ok else {"error": r.text[:4000]}}
+            for c, r in zip(calls, results)]}})
         # Araç görüntüleri (ör. işaretli ekran görüntüsü) canlı görüntü karesi olarak gider.
-        for img in images[-1:]:
+        for img in [i for r in results for i in r.images][-1:]:
             await self._send_frame(img.data, img.mime if img.mime in ("image/jpeg", "image/png")
                                    else "image/jpeg")
         self._frame_now.set()  # eylemin sonucu hemen görülsün

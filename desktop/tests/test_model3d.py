@@ -110,7 +110,7 @@ def test_keywords_route_to_design_tools():
 async def test_make_3d_model_for_live_writes_spec_itself(ws):
     """Canlı Mod'da ses modeli büyük JSON yazamıyor ("<ctrl46>" çöpü): make_3d_model yalnızca isteği alır,
     tarifi metin modeli yazar (bozuksa hatayı söyleyip düzelttirir) ve model kaydedilir/gösterilir."""
-    from jarvis.live.session import LIVE_CATEGORIES
+    from jarvis.live.session import LIVE_SKIP
     calls = []
     answers = ["Elbette efendim: {bozuk", "```json\n" + DRONE + "\n```"]
 
@@ -126,7 +126,7 @@ async def test_make_3d_model_for_live_writes_spec_itself(ws):
     assert [t for t, _ in calls] == ["fast", "fast"] and "geçersiz" in calls[1][1]  # beklerken hızlı model
     assert hub.calls and hub.calls[0][1]["prefer"] == "remote"
     from jarvis.tools.registry import registry
-    live_specs = {s.name: s for s in registry.specs(LIVE_CATEGORIES)}
+    live_specs = {s.name: s for s in registry.specs() if s.name not in LIVE_SKIP}
     assert live_specs["make_3d_model"].parameters["required"] == ["request"]
     assert "design_3d" not in live_specs, "büyük tarifli araç ses modeline verilmez"
     bad = SimpleNamespace(agent=SimpleNamespace(media=hub, router=SimpleNamespace(chat=Router().chat)), source="ui", bus=EventBus())

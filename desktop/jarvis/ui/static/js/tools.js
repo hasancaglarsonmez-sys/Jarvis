@@ -11,6 +11,7 @@ import { localWebAgent } from "./webagent-local.js";
 import { parseSpec, specHelp, matchTemplate } from "./model3d/spec.js";
 import { fetchMolecule, describeMolecule, balance as balanceEq, molarMass, composition, formulaString, parseFormula } from "./science/chem.js";
 import { normalizePanel, KINDS as PANEL_KINDS } from "./panel-spec.js";
+import * as options from "./options.js";
 import { PRESETS as PHYS, describe as physDescribe, normalizeParams as physParams, guessKind as physKind } from "./science/physics.js";
 
 const slug3d = (s) => String(s || "model").toLocaleLowerCase("tr").replace(/ç/g, "c").replace(/ğ/g, "g").replace(/ı/g, "i").replace(/ö/g, "o").replace(/ş/g, "s").replace(/ü/g, "u")
@@ -313,7 +314,7 @@ export function buildTools() {
       ctx.emit({ type: "artifact", kind: "svg", title: a.name, svg, project: dir });
       const b = circuit.bom(a.board, comps, extra).map((i) => `- ${i.qty}× ${i.part}`).join("\n");
       return `Proje oluşturuldu: ${dir}/\nDosyalar: ${Object.keys(files).join(", ")}\nMalzemeler:\n${b}\nBağlantı şeması kullanıcıya gösterildi. PC bağlıysa pc_task ile derleyip karta yükleyebilirsin; değilse simulate_circuit(project='${dir}') ile burada kartsız simüle et.`;
-    });
+    }, { noLive: true });   // Canlı Mod'da kodu ses modeli yazmaz: make_project / delegate_task
 
   const inputItem = S({ at: P("number", "Simülasyonun kaçıncı ms'sinde"), pin: P("string", "Pin, ör. 2, A0, GPIO17"), value: P("number", "Dijital 0/1 ya da analog 0-1023"),
     distance_cm: P("number", "Mesafe sensörü (cm)"), temp: P("number", "Sıcaklık °C"), hum: P("number", "Nem %"), serial: P("string", "Seri porta gönderilecek metin"), motion: P("integer", "PIR hareket 1/0") });
@@ -338,7 +339,7 @@ export function buildTools() {
       const sum = await simulate({ kind, code, board, seconds: a.seconds || 5, inputs: Array.isArray(a.inputs) ? a.inputs : [] });
       if (a.show !== false) ctx.emit({ type: "sim_open", name, kind, code, board, diagram, file });
       return formatSummary(sum, { name, kind }) + (a.show !== false ? "\nEtkileşimli simülatör kullanıcıya açıldı." : "");
-    });
+    }, { noLive: true });   // Canlı Mod'da kodu ses modeli yazmaz: make_project / delegate_task
 
   add("design_3d", "3D TASARIM / MODEL yapar: mekanik parça, cihaz kasası, drone, robot kol, dişli kutusu, motor, araç, mimari maket, konsept tasarım… Parçalı 3D modeli JSON tarif olarak yazarsın; film atölyesindeki gibi holografik görüntüleyicide gösterilir (döndürme, patlatma, parça listesi, etiketler, STL/GLB indirme). Sonuçta 4 görünümlü önizleme resmi gelir: ona bakıp tasarımı düzelt. Gerçekçi mm ölçüler ver, parçaları birbirine oturt, önemli parçalara label koy. Telifli karakter/zırh tasarımlarını kopyalama.",
     S({ name: P("string", "Modelin adı (ör. 'Mini drone')"), spec: P("string", "Tarif JSON: {name, description, style:'holo|gold|solid|spectrum', parts:[{id, name, shape, …, pos, rot, material, color, label, parent, axis, array, mirror}], dims:[{from,to,text}]}. Birim mm, açı derece, Y yukarı. " + specHelp()),
@@ -467,13 +468,13 @@ export function buildTools() {
       ctx.emit({ type: "panel_show", panel: raw });
       const n = p.rows?.length ? `${p.rows.length} satır` : p.items?.length ? `${p.items.length} öğe` : p.edges?.length ? `${p.edges.length} bağlantı` : p.series?.length ? `${p.series.length} seri` : "";
       return `Panel ekranda açıldı: id=${p.id} · ${PANEL_KINDS[p.kind]} · "${p.title}"${n ? ` (${n})` : ""}.`;
-    });
+    }, { own: true });
   add("close_panel", "Jarvis'in açtığı bir paneli kapatır (id), ya da id=\"all\" ile hepsini. İş bittiğinde ya da kullanıcı \"kapat\", \"temizle\" dediğinde kullan.",
     S({ id: P("string", "panel kimliği ya da 'all'") }), (a, ctx) => {
       const id = !a.id || a.id === "all" ? "all" : panelId(a.id);
       ctx.emit({ type: "panel_close", id });
       return id === "all" ? "Tüm paneller kapatıldı." : `Panel kapatıldı: ${id}.`;
-    });
+    }, { own: true });
 
   add("show_media", "Ekranda RESİM ya da VİDEO paneli açar (Jarvis OS'ta pencere; 2. monitör açıksa orada, telefonda kart). Görmek anlatmaktan iyiyse KENDİLİĞİNDEN kullan: bir nesneyi, cihazı, elektronik parçayı, hayvanı, bitkiyi, yeri, yapıyı, gök cismini, bilim olayını ya da projeyi anlatırken query ile resim aç (ör. \"Arduino Uno\", \"Galata Tower\", \"mitochondria\"); bir işin nasıl olduğu (süreç, deney, montaj, hareket) için media=\"video\". Elinde bağlantı varsa urls ver (resim, mp4/webm ya da YouTube). Arama Wikimedia Commons'ta (özgür lisanslı görseller) yapılır; özel adlar ve İngilizce terimler daha iyi sonuç verir. Sesli yanıtta görseli uzun uzun tarif etme; \"ekranda gösteriyorum\" de.",
     S({ query: P("string", "aranacak şey: kısa, özel ad ya da İngilizce terim (ör. 'Raspberry Pi 5')"), media: P("string", "image (resim) ya da video", { enum: ["image", "video"] }),
@@ -507,7 +508,7 @@ export function buildTools() {
         const t = setTimeout(() => ok("Tamam."), 12000); t.unref?.();
         ctx.emit({ type: "os_control", action: a.action, target, n, mode, color, title: String(a.title || "").slice(0, 60), text: String(a.text || "").slice(0, 240), done: (text, good) => { clearTimeout(t); good === false ? no(new Error(text || "Ekranda yapılamadı.")) : ok(cap(text)); } });
       });
-    });
+    }, { own: true });
 
   add("voice_control", "Jarvis'in KENDİ SESİNİ değiştirir (konuşma sesi; cihazın ses seviyesi DEĞİL). action: status = şu anki ses; list = kullanılabilir sesler (önce kullanıcının klonladıkları; voice verilirse kitaplıkta arar); use = engine ve/veya voice adıyla sese geç (voice=\"klon\": kullanıcının klon sesi); speed = konuşma hızı (0.6-1.5, faster, slower, normal); timbre = J.A.R.V.I.S. tınısı (voice: jarvis | oda | kapalı). engine: cartesia, fish, pc (PC'deki ses), device (cihazın sesi), model (Canlı Mod'da modelin kendi sesi). where=\"live\" yalnız Canlı Mod'da konuşan sesi seçer. Değişiklik hemen geçerlidir: yanıtını yeni sesinle verirsin.",
     S({ action: P("string", "yapılacak iş", { enum: ["status", "list", "use", "speed", "timbre"] }), engine: P("string", "ses motoru (boş: seçili olan)", { enum: ["cartesia", "fish", "pc", "edge", "device", "model"] }), voice: P("string", "ses adı, 'klon' ya da arama sözü"), speed: P("string", "hız: sayı, faster, slower, normal"), where: P("string", "live: yalnız Canlı Mod sesi", { enum: ["live"] }) }, ["action"]),
@@ -515,6 +516,44 @@ export function buildTools() {
       const t = setTimeout(() => no(new Error("Ses ayarı yanıt vermedi.")), 30000); t.unref?.();
       ctx.emit({ type: "voice_control", action: String(a.action || "status"), engine: String(a.engine || ""), voice: String(a.voice || "").slice(0, 80), speed: String(a.speed || ""), where: String(a.where || ""), done: (text, good) => { clearTimeout(t); good === false ? no(new Error(text)) : ok(text); } });
     }), { own: true });
+
+  /** Ekrana iş verir, sonucunu bekler: { type, …data, done(yazı, oldu mu) }. */
+  const viaScreen = (ctx, type, data, ms = 20000) => new Promise((ok, no) => {
+    const t = setTimeout(() => no(new Error("Ekran yanıt vermedi.")), ms); t.unref?.();
+    ctx.emit({ type, ...data, done: (text, good) => { clearTimeout(t); good === false ? no(new Error(text || "Yapılamadı.")) : ok(text || "Tamam."); } });
+  });
+  const pcTool = async (ctx, name, args) => { const r = await ctx.pc.callTool(name, args); if (r.ok === false) throw new Error(r.text); return r.text; };
+  add("jarvis_settings", `Jarvis'in KENDİ AYARLARI (kullanıcı "bana patron de", "daha az şaka yap", "beni duymuyorsun", "ChatGPT Live'a geç", "temayı değiştir", "arayüz sesini kıs" deyince hemen kullan). action: list = bütün ayarlar ve şu anki değerleri; get = tek ayar; set = değiştir (key + value). Konuşma sesi ve hızı için voice_control, panel/pencere düzeni için os_control kullanılır. where boş: bu cihazın ayarı (yalnız PC'de olan ayar PC'de değişir); "pc": bilgisayardaki Jarvis'inki. API anahtarı, şifre, uzaktan erişim ve güvenlik ayarları buradan değişmez. Ayarlar: ${options.guide()}`,
+    S({ action: P("string", "yapılacak iş", { enum: ["list", "get", "set"] }), key: P("string", "ayar adı (listedeki)"), value: P("string", "yeni değer: açık/kapalı, sayı, metin ya da listedeki seçenek"), where: P("string", "hangi cihazın ayarı (boş: buradaki)", { enum: ["phone", "pc"] }) }, ["action"]),
+    async (a, ctx) => {
+      const action = ["list", "get", "set"].includes(a.action) ? a.action : "list", value = String(a.value ?? "").slice(0, 700);
+      let key = ""; if (a.key) key = options.find(a.key) || String(a.key).slice(0, 60);
+      const far = a.where === "pc" || (options.table()[key] && !options.onPhone(key));
+      if (!far) return viaScreen(ctx, "jarvis_settings", { action, key, value });
+      if (!ctx.pc) throw new Error("Bu ayar bilgisayardaki Jarvis'in; PC şu an bağlı değil.");
+      return pcTool(ctx, "jarvis_settings", { action, key, value, where: "pc" });
+    }, { own: true });
+  add("live_control", "Açık Canlı Mod'un kendisini yönetir: camera_on = kamerayı aç (kullanıcıyı ya da çevreyi görürsün), camera_off = kapat, camera_flip = ön/arka kamera değiştir, mute = mikrofonu bir süre kapat (\"beş dakika beni dinleme\"; minutes, en çok 60; süre dolunca kendiliğinden açılır), status = kamera/mikrofon/yapay zekâ durumu. Canlı Mod'u kapatmak için end_live; Gemini ↔ ChatGPT geçişi için jarvis_settings (live_provider).",
+    S({ action: P("string", "yapılacak iş", { enum: ["status", "camera_on", "camera_off", "camera_flip", "mute"] }), minutes: P("number", "mute için süre (dakika)") }, ["action"]),
+    (a, ctx) => viaScreen(ctx, "live_control", { action: String(a.action || "status"), minutes: Number(a.minutes) || 5 }), { own: true, inLive: true });
+  add("delegate_task", "Düşünme, kod yazma ya da birçok adım isteyen işi (devre/Arduino projesi, program, uzun yazı, araştırma, karşılaştırma) telefondaki bütün araçları kullanan güçlü ajana verir. Konuşma beklemez: iş arka planda sürer, bitince sonuç sana gelir. Görevi kullanıcının verdiği bütün ayrıntılarla, eksiksiz tarif et.",
+    S({ task: P("string", "Görev tanımı") }, ["task"]), (a, ctx) => {
+      if (!ctx.work) throw new Error("Bu cihazda görev verilemiyor.");
+      return ctx.work(String(a.task || ""), { signal: ctx.signal, note: ctx.note });
+    }, { liveOnly: true });
+  add("background_tasks", "Arka planda SÜREN İŞLER (proje, 3D model, araştırma, web ajanı): action=list durumlarını söyler (\"ne durumda?\", \"bitti mi?\"), cancel durdurur. which: iş numarası ya da adından bir söz; boş = hepsi.",
+    S({ action: P("string", "yapılacak iş", { enum: ["list", "cancel"] }), which: P("string", "iş no ya da adı") }), async (a, ctx) => {
+      const J = ctx.jobs, w = localWebAgent()?.status?.(), web = w?.active ? w : null, which = String(a.which || ""), low = which.toLocaleLowerCase("tr");
+      const far = ctx.pc ? await pcTool(ctx, "background_tasks", { action: a.action || "list", which }).catch(() => "") : "";
+      if (a.action === "cancel") {
+        const names = (J ? J.cancel(J.find(which)) : []).map((j) => j.title);
+        if (web && (!which || /web|ajan/.test(low))) { localWebAgent().stop("kullanıcı durdurdu"); names.push("web ajanı"); }
+        if (names.length || far) return [names.length ? "Durduruldu: " + names.join(", ") : "", far].filter(Boolean).join("\n");
+        throw new Error(which ? `“${which}” adında süren bir iş yok.` : "Durdurulacak bir iş yok.");
+      }
+      const rows = [J?.summary(), web ? `web ajanı: ${web.goal || ""} — adım ${web.step || 0}` : "", far && !/süren bir iş yok/.test(far) ? "PC: " + far : ""].filter(Boolean);
+      return rows.join("\n") || "Şu an arka planda süren bir iş yok.";
+    }, { own: true });
 
   // ------------------------------------------------------- kendini geliştirme (PC'siz)
   add("upgrade_self", "KENDİNİ GELİŞTİR: kullanıcının istediği yeni özelliği (arayüz widget'ı) yazar, bu cihazda testlerini çalıştırır, canlı önizleme gösterir ve \"Kurayım mı?\" diye sorar; ONAYSIZ ASLA kurmaz. Örnek: \"arayüze pomodoro sayacı ekle\", \"sağ üste alışkanlık takipçisi koy\". KURULU bir uzantıyı değiştirmek için upgrade_list'teki slug'ı ver: mevcut kod güncellenir, veriler korunur. Arka planda çalışır; hemen döner.",

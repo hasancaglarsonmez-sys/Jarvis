@@ -165,10 +165,10 @@ def test_os_control_second_screen_and_collage_default():
 
 
 def test_media_tool_is_registered_for_chat_and_live():
-    from jarvis.live.session import LIVE_CATEGORIES
+    from jarvis.live.session import LIVE_SKIP
     reg = load_all()
     t = reg.tools["show_media"]
-    assert t.category == "meta" and t.category in LIVE_CATEGORIES
+    assert t.category == "meta" and t.name not in LIVE_SKIP
     g = to_gemini_schema(t.parameters)
     assert g["properties"]["urls"]["items"]["type"] == "STRING"
     assert set(g["properties"]["media"]["enum"]) == {"image", "video"}

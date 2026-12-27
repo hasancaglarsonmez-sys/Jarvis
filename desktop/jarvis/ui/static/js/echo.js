@@ -25,6 +25,8 @@ export class EchoGate {
     this.floor = 150; this.coupling = coupling > 0 ? Math.min(3, Math.max(0.02, coupling)) : 0.35; this.echo = 0; this.lastPlay = -1e9;
     this.outHist = []; this.pairs = []; this.hot = 0; this.soft = 0; this.lv = []; this.openUntil = 0; this.pre = [];
   }
+  /** Mikrofon hassasiyeti (high | normal | low) konuşma sürerken değişti. */
+  setSensitivity(v) { this.minSpeech = MIN_SPEECH * (SENSITIVITY[v] || 1); }
   /** Metin filtresi kendi sesini yakaladı: kapı yankıyı kaçırmış demektir — oranı yükselt. */
   penalize() { this.coupling = Math.min(3, Math.max(this.coupling * 1.6, 0.6)); this.echo = Math.max(this.echo, this.floor * 4); }
   learn(mic) {

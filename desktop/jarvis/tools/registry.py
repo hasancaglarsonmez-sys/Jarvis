@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextvars
 import inspect
 import json
 import logging
@@ -200,7 +201,9 @@ class Registry:
             else:
                 loop = asyncio.get_running_loop()
                 executor = self._computer_executor() if tool.thread == "computer" else None
-                res = await loop.run_in_executor(executor, lambda: tool.func(**kwargs))
+                # bağlam kopyalanır: iş parçacığındaki araç da ilerlemesini (jobs.progress) bildirebilsin
+                env = contextvars.copy_context()
+                res = await loop.run_in_executor(executor, lambda: env.run(lambda: tool.func(**kwargs)))
         except Exception as e:  # araç hataları modele geri bildirilir
             log.warning("Araç hatası %s: %s", name, e)
             tb = traceback.format_exc(limit=3)
