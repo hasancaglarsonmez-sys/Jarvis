@@ -15,7 +15,8 @@ export class SimState {
     this.offsetUs = 0;
     this.stopped = false;
     this.pins = {};                    // "D13": { mode, value, pwm }
-    this.inputs = { digital: {}, analog: {}, distance: {}, dht: { temp: 24, hum: 45 }, pir: {}, serial: "" };
+    this.inputs = { digital: {}, analog: {}, distance: {}, dht: { temp: 24, hum: 45 }, pir: {}, serial: "", keys: "", http: [], accel: [0, 0, 9.81], gyro: [0, 0, 0] };
+    this.pcm = [];                     // I2S ses parçaları (gerçek zamanlı modda arayüze gider)
     this.script = [...(inputs || [])].filter((x) => x && typeof x === "object").sort((a, b) => (a.at ?? a.t ?? 0) - (b.at ?? b.t ?? 0));
     this.serialOut = "";
     this.serialAll = "";
@@ -83,10 +84,14 @@ export class SimState {
   applyScript() {
     while (this.script.length && (this.script[0].at ?? this.script[0].t ?? 0) * 1000 <= this.vt) this.setInput(this.script.shift());
   }
-  /** { pin, value } dijital/analog, { distance_cm, pin? }, { temp, hum }, { serial }, { motion, pin? } */
+  /** { pin, value } dijital/analog, { distance_cm, pin? }, { temp, hum }, { serial }, { motion, pin? }, { key }, { http }, { accel: [x,y,z] } */
   setInput(x) {
     const key = x.pin != null ? normPin(x.pin) : null;
     if (x.serial != null) this.inputs.serial += String(x.serial);
+    if (x.key != null) this.inputs.keys += String(x.key);
+    if (x.http != null) this.inputs.http.push(String(x.http));
+    if (Array.isArray(x.accel)) this.inputs.accel = x.accel.map(Number);
+    if (Array.isArray(x.gyro)) this.inputs.gyro = x.gyro.map(Number);
     if (x.distance_cm != null || x.cm != null) this.inputs.distance[key || "*"] = Number(x.distance_cm ?? x.cm);
     if (x.temp != null) this.inputs.dht.temp = Number(x.temp);
     if (x.hum != null || x.humidity != null) this.inputs.dht.hum = Number(x.hum ?? x.humidity);
@@ -137,6 +142,19 @@ export class SimState {
     if (this.fast && (kind === "servo" || kind === "tone") && this.timeline.length < 4000) this.timeline.push([Math.round(this.nowUs() / 1000), id, patch.angle ?? patch.freq ?? 0]);
     return c;
   }
+  /** I2S sesi: gerçek zamanlı modda arayüze yollanır; hızlı modda 100 ms'lik dilimlerin seviyesi ve frekansı tutulur. */
+  audio(pcm, rate, id) {
+    if (!this.fast) { this.emit({ type: "audio", rate, pcm: pcm.buffer, id }); }
+    if (this.onAudio) this.onAudio(pcm, rate);
+    const a = (this.au ??= { n: 0, e: 0, z: 0, last: 0, rate });
+    for (const v of pcm) { a.e += v * v; if ((v >= 0) !== (a.last >= 0)) a.z++; a.last = v; if (++a.n >= rate / 10) this._audioRow(a, id); }
+  }
+  _audioRow(a, id) {
+    const level = Math.round((Math.sqrt(a.e / a.n) / 32768) * 100), freq = Math.round((a.z / 2) * (a.rate / a.n)), c = this.comps[id];
+    if (c && this.fast && (c.log ??= []).length < 200) c.log.push([Math.round(this.nowUs() / 1000), level, level ? freq : 0]);
+    if (!c || c.level !== level) this.comp(id, "speaker", { level, freq: level ? freq : 0 });
+    a.n = a.e = a.z = 0;
+  }
   print(text) {
     text = String(text);
     this.serialOut += text; this.dirty.serial += text;
@@ -166,6 +184,7 @@ export class SimState {
     for (const [id, c] of Object.entries(this.comps)) {
       const out = { ...c };
       if (c.kind === "servo") out.moves = this.timeline.filter((x) => x[1] === id).slice(0, 12).map(([t, , a]) => [t, a]);
+      if (c.kind === "speaker") { const L = c.log || [], loud = L.filter((x) => x[1] > 0); out.log = undefined; out.peak = Math.max(0, ...L.map((x) => x[1])); out.from = loud[0]?.[0] ?? null; out.to = loud.at(-1)?.[0] ?? null; out.steps = loud.filter((_, i) => i % Math.max(1, Math.ceil(loud.length / 12)) === 0); }
       if (c.kind === "tone") out.events = this.timeline.filter((x) => x[1] === id).slice(0, 12).map(([t, , f]) => [t, f]);
       comps[id] = out;
     }
@@ -201,6 +220,9 @@ export function formatSummary(sum, { name = "", kind = "arduino" } = {}) {
     else if (c.kind === "oled") L.push(`- OLED ${id}: metin ${JSON.stringify((c.ops || []).filter((o) => o[0] === "text").map((o) => o[5]).join(" | ").slice(0, 200))}`);
     else if (c.kind === "pixels") L.push(`- NeoPixel ${id}: ${c.colors?.length || 0} piksel, ilk renkler ${(c.colors || []).slice(0, 8).map((x) => "#" + x.toString(16).padStart(6, "0")).join(" ")}`);
     else if (c.kind === "tone") L.push(`- Buzzer ${id}: son frekans ${c.freq} Hz${c.events?.length ? " · " + c.events.map(([t, f]) => `${t}ms→${f}Hz`).join(", ") : ""}`);
+    else if (c.kind === "speaker") L.push(c.peak ? `- Hoparlör ${id} (I2S, ${c.rate} Hz): ${c.from}–${c.to} ms arasında ses, en yüksek seviye %${c.peak} · ${c.steps.map(([t, l, f]) => `${t}ms→%${l} ${f}Hz`).join(", ")}` : `- Hoparlör ${id} (I2S): ses çıkmadı`);
+    else if (c.kind === "web") L.push(`- Web sunucusu (port ${c.port}): yollar ${(c.routes || []).join(", ")}${c.path ? ` · son istek ${c.path} → ${c.code} ${c.body.slice(0, 160)}` : ""}`);
+    else if (c.kind === "keypad") L.push(`- Tuş takımı: son tuş ${c.last || "yok"}`);
     else if (c.kind === "stepper") L.push(`- Step motor ${id}: konum ${c.position} adım`);
     else if (c.kind === "motor") L.push(`- Motor ${id}: hız ${c.speed}`);
     else if (c.kind === "rgb") L.push(`- RGB LED ${id}: ${JSON.stringify(c.color)}`);

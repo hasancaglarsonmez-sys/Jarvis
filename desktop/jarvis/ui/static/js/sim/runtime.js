@@ -24,8 +24,7 @@ function printf(fmt, ...a) {
   let i = 0;
   return String(fmt).replace(/%([-+ 0#]*)(\d*)(?:\.(\d+))?(l{0,2}|h)?([diufxXsceEgp%])/g, (m, fl, w, p, _l, c) => {
     if (c === "%") return "%";
-    const v = a[i++];
-    let s;
+    let v = a[i++], s; if (Array.isArray(v)) v = fmtNum(v);
     if (c === "d" || c === "i" || c === "u") s = String(Math.trunc(Number(v) || 0));
     else if (c === "f" || c === "e" || c === "E" || c === "g") s = (Number(v) || 0).toFixed(p ? +p : 6);
     else if (c === "x" || c === "X") { s = (Math.trunc(Number(v) || 0) >>> 0).toString(16); if (c === "X") s = s.toUpperCase(); }
@@ -56,6 +55,10 @@ function installStringProto() {
 }
 
 const CH = (x) => (typeof x === "number" ? String.fromCharCode(x) : String(x));
+/** C metni: char dizisi ([72, 105, 0]) ya da String → JS metni. */
+const TXT = (x) => (Array.isArray(x) ? fmtNum(x) : typeof x === "number" ? String.fromCharCode(x) : String(x ?? ""));
+/** Metni char dizisine yazar (snprintf, strcpy, dtostrf…). */
+const putStr = (buf, t, max = Infinity) => { if (Array.isArray(buf)) { const n = Math.min(t.length, max - 1, Math.max(buf.length - 1, 0)); for (let i = 0; i < n; i++) buf[i] = t.charCodeAt(i) & 255; if (buf.length) buf[n] = 0; } return t; };
 
 /** Kodu çevirip çalıştırır. emit: arayüze olay; fast: sanal zamanda başsız çalışma. */
 export async function runArduino({ code, board = "uno", fast = false, seconds = 5, inputs = [], emit = () => {}, onState, hooks = {} }) {
@@ -174,12 +177,56 @@ export async function runArduino({ code, board = "uno", fast = false, seconds = 
       async runToNewPosition(p) { this.target = p; while (this.run()) await st.tick(1000); }
     },
     SoftwareSerial: class { constructor() { return mkSerial("SoftwareSerial"); } },
+    // Tuş takımı: girdi { key: "5" } sırayla okunur
+    Keypad: class {
+      constructor(map, r, c, rows = 4, cols = 4) { this.id = "keypad:1"; st.comp(this.id, "keypad", { rows, cols, last: "" }); }
+      getKey() { const k = st.inputs.keys[0] || ""; if (!k) return 0; st.inputs.keys = st.inputs.keys.slice(1); st.comp(this.id, "keypad", { last: k }); return k.charCodeAt(0); }
+      async waitForKey() { while (!st.inputs.keys) await st.tick(5000); return this.getKey(); }
+      setDebounceTime() {} setHoldTime() {} addEventListener() {} getState() { return 0; } isPressed(k) { return st.inputs.keys[0] === CH(k); } begin() {}
+    },
+    Adafruit_MPU6050: class {
+      begin() { st.comp("mpu:1", "mpu", { accel: st.inputs.accel.slice(), gyro: st.inputs.gyro.slice() }); return true; }
+      getEvent(a, g, t) { const [x, y, z] = st.inputs.accel, [p, q, r] = st.inputs.gyro; if (a) a.acceleration = { x, y, z }; if (g) g.gyro = { x: p, y: q, z: r }; if (t) t.temperature = st.inputs.dht.temp; return true; }
+      setAccelerometerRange() {} setGyroRange() {} setFilterBandwidth() {} setCycleRate() {} enableSleep() {}
+    },
+    // I2S hoparlör: örnekler gerçek süresinde akar; panel çalar, başsız modda seviyesi ve frekansı ölçülür
+    I2SClass: class {
+      constructor() { this.rate = 16000; this.ch = 2; this.end_ = 0; this.id = "speaker:i2s"; }
+      setPins(bclk, lrc, dout) { this.pins = [bclk, lrc, dout]; } setTimeout() {} setPinsPdmTx() {} setPinsPdmRx() {}
+      begin(mode, rate = 16000, width, slot = 2) { this.rate = Number(rate) || 16000; this.ch = slot === 1 ? 1 : 2; st.comp(this.id, "speaker", { rate: this.rate, pins: (this.pins || []).map(key), level: 0, freq: 0 }); return true; }
+      end() { return true; } flush() {} available() { return 0; } read() { return 0; } lastError() { return 0; }
+      async write(buf, size) {
+        if (!Array.isArray(buf)) return 1;
+        const n = Math.min(buf.length, size ? Math.floor(size / 2) : buf.length), frames = Math.floor(n / this.ch), now = st.nowUs();
+        const pcm = new Int16Array(frames); for (let i = 0; i < frames; i++) pcm[i] = Math.max(-32768, Math.min(32767, buf[i * this.ch] | 0));
+        st.audio(pcm, this.rate, this.id);
+        this.end_ = Math.max(this.end_, now) + (frames / this.rate) * 1e6;
+        const ahead = this.end_ - now - (st.fast ? 60000 : 90000); if (ahead > 0) await st.sleepUs(ahead); else await st.tick(20);   // DMA tamponu doluysa bekler
+        return n * 2;
+      }
+    },
+    // Web sunucusu: girdi { http: "/ates?guc=80" } gerçek bir istek gibi işlenir
+    WebServer: class {
+      constructor(port = 80) { this.port = port; this.routes = []; this.id = "web:" + port; this.q = {}; }
+      on(path, m, fn, _up) { this.routes.push({ path: TXT(path), method: typeof m === "number" ? m : 0, fn: typeof m === "function" ? m : fn }); } onNotFound(fn) { this.nf = fn; }
+      begin() { st.comp(this.id, "web", { port: this.port, routes: this.routes.map((r) => r.path) }); } close() {} stop() {} enableCORS() {} collectHeaders() {}
+      async handleClient() {
+        const r = st.inputs.http.shift(); if (r === undefined) { return; }
+        const [path, qs = ""] = String(r).split("?"); this.path = path; this.q = Object.fromEntries(new URLSearchParams(qs)); this.sent = null;
+        const h = this.routes.find((x) => x.path === path); if (h?.fn) await h.fn(); else if (this.nf) await this.nf(); else this.sent = { code: 404, body: "" };
+        st.comp(this.id, "web", { path: String(r), code: this.sent?.code ?? 0, body: String(this.sent?.body ?? "").slice(0, 400) });
+      }
+      send(code, type, body = "") { this.sent = { code, body: TXT(body) }; } send_P(code, type, body = "") { this.send(code, type, body); } sendHeader() {} sendContent() {} setContentLength() {} streamFile() {}
+      arg(n) { return typeof n === "number" ? Object.values(this.q)[n] ?? "" : this.q[TXT(n)] ?? ""; } argName(i) { return Object.keys(this.q)[i] ?? ""; } hasArg(n) { return TXT(n) in this.q; } args() { return Object.keys(this.q).length; }
+      uri() { return this.path; } method() { return 1; } header() { return ""; } hasHeader() { return false; } authenticate() { return true; } requestAuthentication() {} client() { return LIBS.WiFiClient ? new LIBS.WiFiClient() : {}; }
+    },
     Preferences: class {
       constructor() { this.m = {}; } begin() { return true; } end() {} clear() { this.m = {}; }
       getInt(k, d = 0) { return this.m[k] ?? d; } putInt(k, v) { this.m[k] = v; } getString(k, d = "") { return this.m[k] ?? d; } putString(k, v) { this.m[k] = v; }
       getFloat(k, d = 0) { return this.m[k] ?? d; } putFloat(k, v) { this.m[k] = v; } getBool(k, d = false) { return this.m[k] ?? d; } putBool(k, v) { this.m[k] = v; }
     },
   };
+  LIBS.ESP8266WebServer = LIBS.WebServer;
   // LCD 16x2 / 20x4
   class LCD {
     constructor(...a) {
@@ -288,8 +335,10 @@ export async function runArduino({ code, board = "uno", fast = false, seconds = 
     analogRead(p) { const k = key(typeof p === "number" && p < B.a0 && !B.gpio && p < 16 ? B.a0 + p : p); st.comp("analog:" + k, "analog", { pin: k }); return st.readAnalog(k, B.adc); },
     analogWrite(p, v) { v = Math.max(0, Math.min(255, Math.round(Number(v) || 0))); st.write(key(p), v > 0 ? 1 : 0, v); },
     analogReadResolution() {}, analogWriteResolution() {}, analogReference() {},
-    ledcSetup() {}, ledcAttachPin(p, ch) { (api._ledc ??= {})[ch] = key(p); }, ledcWrite(ch, v) { const k = api._ledc?.[ch] ?? key(ch); st.write(k, v > 0 ? 1 : 0, Math.min(255, v)); },
-    ledcAttach(p) { api._ledcp = key(p); }, 
+    ledcSetup(ch, f, bits = 8) { (api._bits ??= {})["c" + ch] = bits; return f; }, ledcAttachPin(p, ch) { (api._ledc ??= {})[ch] = key(p); },
+    ledcAttach(p, f, bits = 8) { (api._bits ??= {})[key(p)] = bits; st.setMode(key(p), "PWM"); return true; }, ledcAttachChannel(p, f, bits) { return api.ledcAttach(p, f, bits); }, ledcDetach() { return true; },
+    ledcWrite(ch, v) { const k = api._ledc?.[ch] ?? key(ch), bits = api._bits?.[api._ledc?.[ch] ? "c" + ch : k] ?? 8; st.write(k, v > 0 ? 1 : 0, Math.max(0, Math.min(255, Math.round((Number(v) * 255) / (2 ** bits - 1))))); return true; },
+    ledcWriteTone(ch, f) { api.tone(api._ledc?.[ch] ? Number(String(api._ledc[ch]).replace(/\D/g, "")) : ch, f); return f; },
     millis: () => st.millis(), micros: () => Math.floor(st.nowUs()),
     async delay(ms) { await runIsrs(); await st.sleepUs((Number(ms) || 0) * 1000); await runIsrs(); },
     async delayMicroseconds(us) { await st.sleepUs(Number(us) || 0); },
@@ -319,24 +368,36 @@ export async function runArduino({ code, board = "uno", fast = false, seconds = 
     constrain: (x, a, b) => Math.min(b, Math.max(a, x)), min: Math.min, max: Math.max, abs: Math.abs, sq: (x) => x * x,
     sqrt: Math.sqrt, pow: Math.pow, sin: Math.sin, cos: Math.cos, tan: Math.tan, atan2: Math.atan2, atan: Math.atan, exp: Math.exp, log: Math.log, log10: Math.log10,
     floor: Math.floor, ceil: Math.ceil, round: Math.round, fabs: Math.abs, fmod: (a, b) => a % b, isnan: Number.isNaN, isinf: (x) => !Number.isFinite(x),
+    sinf: Math.sin, cosf: Math.cos, tanf: Math.tan, asin: Math.asin, acos: Math.acos, asinf: Math.asin, acosf: Math.acos, atanf: Math.atan, atan2f: Math.atan2, expf: Math.exp, logf: Math.log, log2: Math.log2, log10f: Math.log10, powf: Math.pow, sqrtf: Math.sqrt, cbrt: Math.cbrt, hypot: Math.hypot,
+    fabsf: Math.abs, floorf: Math.floor, ceilf: Math.ceil, roundf: Math.round, lround: Math.round, lroundf: Math.round, trunc: Math.trunc, truncf: Math.trunc, fmodf: (a, b) => a % b, fmin: Math.min, fmax: Math.max, fminf: Math.min, fmaxf: Math.max, labs: Math.abs, sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh, tanhf: Math.tanh,
     radians: (d) => (d * Math.PI) / 180, degrees: (r) => (r * 180) / Math.PI,
-    random(a, b) { if (b === undefined) { b = a; a = 0; } return a + Math.floor(Math.random() * Math.max(0, b - a)); }, randomSeed() {},
+    random(a, b) { if (b === undefined) { b = a; a = 0; } return Math.trunc(a) + Math.floor(Math.random() * Math.max(0, Math.trunc(b) - Math.trunc(a))); }, randomSeed() {}, esp_random: () => Math.floor(Math.random() * 4294967296), rand: () => Math.floor(Math.random() * 32768), srand() {},
+    esp_timer_get_time: () => Math.floor(st.nowUs()), esp_restart() { throw new StopSim("esp_restart()"); }, esp_deep_sleep_start() { throw new StopSim("derin uyku"); }, esp_sleep_enable_timer_wakeup() {}, esp_sleep_enable_ext0_wakeup() {}, esp_sleep_get_wakeup_cause: () => 0,
+    portTICK_PERIOD_MS: 1, portMAX_DELAY: 0xffffffff, async vTaskDelay(t) { await st.sleepUs((Number(t) || 0) * 1000); }, pdMS_TO_TICKS: (x) => x, xTaskCreatePinnedToCore() { st.warn("FreeRTOS görevleri simülasyonda çalıştırılmaz; yalnız setup() ve loop() çalışır."); return 1; }, xTaskCreate() { return api.xTaskCreatePinnedToCore(); }, xPortGetCoreID: () => 1,
     bitRead: (x, n) => (x >> n) & 1, bitSet: (x, n) => x | (1 << n), bitClear: (x, n) => x & ~(1 << n), bitWrite: (x, n, b) => (b ? x | (1 << n) : x & ~(1 << n)), bit: (n) => 1 << n,
     highByte: (x) => (x >> 8) & 255, lowByte: (x) => x & 255, word: (h, l) => ((h & 255) << 8) | (l & 255),
     shiftOut(dp, cp, order, val) { st.comp("shift:" + key(dp), "shift", { pin: key(dp), value: val & 255 }); }, shiftIn: () => 0,
     isDigit: (c) => c >= 48 && c <= 57, isAlpha: (c) => /[a-z]/i.test(CH(c)), isAlphaNumeric: (c) => /[a-z0-9]/i.test(CH(c)), isSpace: (c) => /\s/.test(CH(c)), isUpperCase: (c) => /[A-Z]/.test(CH(c)), isLowerCase: (c) => /[a-z]/.test(CH(c)),
     toupper: (c) => CH(c).toUpperCase().charCodeAt(0), tolower: (c) => CH(c).toLowerCase().charCodeAt(0),
-    atoi: (s) => parseInt(s, 10) || 0, atof: (s) => parseFloat(s) || 0, atol: (s) => parseInt(s, 10) || 0, strlen: (s) => String(s).length, strcmp: (a, b) => (a < b ? -1 : a > b ? 1 : 0),
-    sprintf: () => 0, snprintf: () => 0, dtostrf: (v, w, p) => Number(v).toFixed(p).padStart(w), itoa: (v, buf, b = 10) => Number(v).toString(b),
+    atoi: (s) => parseInt(TXT(s), 10) || 0, atof: (s) => parseFloat(TXT(s)) || 0, atol: (s) => parseInt(TXT(s), 10) || 0, strlen: (s) => TXT(s).length, strcmp: (a, b) => { a = TXT(a); b = TXT(b); return a < b ? -1 : a > b ? 1 : 0; },
+    strncmp: (a, b, n) => { a = TXT(a).slice(0, n); b = TXT(b).slice(0, n); return a < b ? -1 : a > b ? 1 : 0; }, strcasecmp: (a, b) => (TXT(a).toLowerCase() === TXT(b).toLowerCase() ? 0 : 1), strstr: (a, b) => (TXT(a).includes(TXT(b)) ? TXT(a).slice(TXT(a).indexOf(TXT(b))) : null), strchr: (a, c) => { const i = TXT(a).indexOf(CH(c)); return i < 0 ? null : TXT(a).slice(i); },
+    sprintf: (buf, f, ...a) => putStr(buf, printf(TXT(f), ...a)).length, snprintf: (buf, n, f, ...a) => putStr(buf, printf(TXT(f), ...a), Array.isArray(buf) ? buf.length : n).length, snprintf_P: (buf, n, f, ...a) => api.snprintf(buf, n, f, ...a), sprintf_P: (buf, f, ...a) => api.sprintf(buf, f, ...a),
+    strcpy: (d, a) => putStr(d, TXT(a)), strncpy: (d, a, n) => putStr(d, TXT(a), n + 1), strcat: (d, a) => putStr(d, TXT(d) + TXT(a)), strcpy_P: (d, a) => putStr(d, TXT(a)), memset(b, v, n) { if (Array.isArray(b)) for (let i = 0; i < Math.min(b.length, n); i++) b[i] = v; return b; }, memcpy(d, a, n) { if (Array.isArray(d) && Array.isArray(a)) for (let i = 0; i < Math.min(d.length, a.length, n); i++) d[i] = a[i]; return d; },
+    dtostrf: (v, w, p, buf) => putStr(buf, Number(v).toFixed(p).padStart(Math.abs(w))), itoa: (v, buf, b = 10) => putStr(buf, Math.trunc(Number(v)).toString(b)), ltoa: (v, buf, b = 10) => putStr(buf, Math.trunc(Number(v)).toString(b)), utoa: (v, buf, b = 10) => putStr(buf, Math.trunc(Number(v)).toString(b)),
+    pgm_read_byte: (x) => x, pgm_read_word: (x) => x, pgm_read_dword: (x) => x, pgm_read_float: (x) => x, pgm_read_ptr: (x) => x, pgm_read_byte_near: (x) => x, pgm_read_word_near: (x) => x,
+    makeKeymap: (x) => x, HTTP_GET: 1, HTTP_POST: 2, HTTP_ANY: 0, WIFI_AP_STA: 3, WIFI_OFF: 0, WIFI_PS_NONE: 0, WL_IDLE_STATUS: 0, WL_NO_SSID_AVAIL: 1, WL_CONNECT_FAILED: 4,
+    I2S_MODE_STD: 0, I2S_DATA_BIT_WIDTH_16BIT: 16, I2S_DATA_BIT_WIDTH_32BIT: 32, I2S_SLOT_MODE_MONO: 1, I2S_SLOT_MODE_STEREO: 2, I2S_STD_SLOT_BOTH: 3, I2S_STD_SLOT_LEFT: 1, I2S_STD_SLOT_RIGHT: 2,
+    MPU6050_RANGE_2_G: 0, MPU6050_RANGE_4_G: 1, MPU6050_RANGE_8_G: 2, MPU6050_RANGE_16_G: 3, MPU6050_RANGE_250_DEG: 0, MPU6050_RANGE_500_DEG: 1, MPU6050_RANGE_1000_DEG: 2, MPU6050_RANGE_2000_DEG: 3, MPU6050_BAND_260_HZ: 0, MPU6050_BAND_21_HZ: 4, MPU6050_BAND_44_HZ: 3,
+    MDNS: { begin: () => true, addService() {}, update() {} }, ArduinoOTA: { begin() {}, handle() {}, setHostname() {}, onStart() { return this; }, onEnd() { return this; }, onProgress() { return this; }, onError() { return this; } },
     Wire: { begin() {}, beginTransmission() {}, write() { return 1; }, endTransmission() { return 0; }, requestFrom() { return 0; }, available() { return 0; }, read() { return 0; }, setClock() {} },
     SPI: { begin() {}, transfer: () => 0, beginTransaction() {}, endTransaction() {}, setClockDivider() {} },
     EEPROM: (() => { const m = new Array(4096).fill(255); return { read: (a) => m[a] ?? 255, write: (a, v) => { m[a] = v & 255; }, update: (a, v) => { m[a] = v & 255; }, get: (a, x) => x, put: (a, x) => x, begin() { return true; }, commit() { return true; }, length: () => 1024 }; })(),
-    WiFi: { _t: 0, begin() { this._t = st.nowUs(); st.warn("WiFi taklit ediliyor (gerçek ağ yok)."); }, status() { return this._t && st.nowUs() - this._t > 1.5e6 ? 3 : 6; }, mode() {}, localIP: () => "192.168.1.50", softAP() { return true; }, softAPIP: () => "192.168.4.1", disconnect() {}, RSSI: () => -55, macAddress: () => "24:6F:28:00:00:01", setHostname() {} },
+    WiFi: { _t: 0, begin() { this._t = st.nowUs() || 1; st.warn("WiFi taklit ediliyor (gerçek ağ yok)."); }, status() { return this._t && st.nowUs() - this._t > 1.5e6 ? 3 : 6; }, mode() {}, localIP: () => "192.168.1.50", isConnected() { return this.status() === 3; }, SSID: () => "Ev Ağı", setSleep() {}, persistent() {}, setAutoReconnect() {}, reconnect() {}, hostname() {}, waitForConnectResult() { return 3; }, softAP() { return true; }, softAPIP: () => "192.168.4.1", disconnect() {}, RSSI: () => -55, macAddress: () => "24:6F:28:00:00:01", setHostname() {} },
     ESP: { restart() { throw new StopSim("ESP.restart()"); }, getFreeHeap: () => 210000, getChipModel: () => "ESP32-SIM" },
     FastLED, CRGB: Object.assign(CRGB, { Red: 0xff0000, Green: 0x00ff00, Blue: 0x0000ff, Black: 0, White: 0xffffff, Yellow: 0xffff00, Orange: 0xffa500, Purple: 0x800080, Cyan: 0x00ffff, Magenta: 0xff00ff, Pink: 0xffc0cb }),
     CHSV, fill_solid, fill_rainbow, fadeToBlackBy, Color: rgb, ColorHSV: hsv, gamma32: (c) => c,
     Red: 0xff0000, Green: 0x00ff00, Blue: 0x0000ff, Black: 0, White: 0xffffff, Yellow: 0xffff00, Purple: 0x800080, Orange: 0xffa500, Cyan: 0x00ffff, Magenta: 0xff00ff,
-    __new, __arr: arr, __i: (x) => Math.trunc(Number(x) || 0), __u8: (x) => (Math.trunc(Number(x) || 0) & 255), __chr8: (x) => (Math.trunc(Number(x) || 0) & 255),
+    __new, __arr: arr, __i: (x) => Math.trunc(Number(x) || 0), __u8: (x) => (Math.trunc(Number(x) || 0) & 255), __u32: (x) => x >>> 0, __mul: (a, b) => Math.imul(a, b), __chr8: (x) => (Math.trunc(Number(x) || 0) & 255),
     __chr: (x) => (typeof x === "number" ? String.fromCharCode(x) : x), __sizeof: (x) => (Array.isArray(x) ? x.length * 2 : typeof x === "string" ? x.length + 1 : 4),
     __y: async () => { await st.tick(10); if (pendingIsr.length) await runIsrs(); checkTones(); },
   };

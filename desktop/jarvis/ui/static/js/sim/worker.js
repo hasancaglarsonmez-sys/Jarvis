@@ -7,7 +7,7 @@ self.onmessage = async (e) => {
   if (m.type === "start") {
     const opts = {
       code: m.code, board: m.board, fast: !!m.fast, seconds: m.seconds ?? 5, inputs: m.inputs || [],
-      emit: (ev) => self.postMessage(ev),
+      emit: (ev) => self.postMessage(ev, ev.type === "audio" ? [ev.pcm] : []),
       onState: (s) => { state = s; for (const x of m.initial || []) s.setInput(x); },
     };
     try {

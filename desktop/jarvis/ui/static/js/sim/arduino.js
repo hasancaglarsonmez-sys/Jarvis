@@ -11,9 +11,11 @@ const QUALS = ["const", "static", "volatile", "unsigned", "signed", "PROGMEM", "
 export const KNOWN_CLASSES = ["Servo", "LiquidCrystal", "LiquidCrystal_I2C", "hd44780_I2Cexp", "Adafruit_SSD1306", "Adafruit_SH1106G",
   "DHT", "DHTesp", "NewPing", "Adafruit_NeoPixel", "Stepper", "AccelStepper", "CRGB", "Keypad", "IRrecv", "RTC_DS1307", "RTC_DS3231",
   "Adafruit_MPU6050", "MPU6050", "HX711", "SoftwareSerial", "WebServer", "WiFiServer", "WiFiClient", "HTTPClient", "Encoder",
-  "TM1637Display", "LedControl", "OneWire", "DallasTemperature", "Bounce", "Ticker", "Preferences"];
-const BLOCKING = ["delay", "delayMicroseconds", "pulseIn", "pulseInLong", "yield"];
-const BLOCKING_METHODS = ["readString", "readStringUntil", "parseInt", "parseFloat", "readBytes", "readBytesUntil", "step", "runToNewPosition", "requestTemperatures"];
+  "TM1637Display", "LedControl", "OneWire", "DallasTemperature", "Bounce", "Ticker", "Preferences", "I2SClass"];
+const BLOCKING = ["delay", "delayMicroseconds", "pulseIn", "pulseInLong", "yield", "vTaskDelay"];
+const BLOCKING_METHODS = ["readString", "readStringUntil", "parseInt", "parseFloat", "readBytes", "readBytesUntil", "step", "runToNewPosition", "requestTemperatures", "handleClient"];
+// Kütüphanelerden gelen, kodda tanımı görünmeyen yapılar
+const LIB_STRUCTS = { sensors_event_t: "class sensors_event_t { constructor() { this.acceleration = { x: 0, y: 0, z: 9.81 }; this.gyro = { x: 0, y: 0, z: 0 }; this.temperature = 25; } }" };
 
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -27,6 +29,10 @@ function mask(src) {
     if (c === "/" && n === "*") {
       const j = src.indexOf("*/", i + 2), end = j < 0 ? src.length : j + 2;
       out += src.slice(i, end).replace(/[^\n]/g, " "); i = end; continue;
+    }
+    if (c === "R" && n === '"' && !/\w/.test(src[i - 1] || "")) {
+      const m = /^R"([^()\\\s]{0,16})\(/.exec(src.slice(i, i + 24)), j = m ? src.indexOf(")" + m[1] + '"', i) : -1;
+      if (j > 0) { lits.push(JSON.stringify(src.slice(i + m[0].length, j))); out += "\u0001" + (lits.length - 1) + "\u0003"; i = j + m[1].length + 2; continue; }
     }
     if (c === '"' || c === "'") {
       let j = i + 1;
@@ -82,6 +88,43 @@ function braceDepth(s, pos) {
   return d;
 }
 
+// Karta göre önceden tanımlı makrolar
+const MACROS = {
+  avr: { __AVR__: 1, ARDUINO_ARCH_AVR: 1, F_CPU: 16000000 }, uno: { ARDUINO_AVR_UNO: 1, __AVR_ATmega328P__: 1 }, nano: { ARDUINO_AVR_NANO: 1, __AVR_ATmega328P__: 1 },
+  mega: { ARDUINO_AVR_MEGA2560: 1, __AVR_ATmega2560__: 1 }, leonardo: { ARDUINO_AVR_LEONARDO: 1, __AVR_ATmega32U4__: 1 },
+  esp32: { ESP32: 1, ARDUINO_ARCH_ESP32: 1, ESP_ARDUINO_VERSION_MAJOR: 3, ESP_ARDUINO_VERSION: 0x30000, ESP_IDF_VERSION_MAJOR: 5, CONFIG_IDF_TARGET_ESP32: 1 },
+  esp32s3: { ESP32: 1, ARDUINO_ARCH_ESP32: 1, ESP_ARDUINO_VERSION_MAJOR: 3, ESP_ARDUINO_VERSION: 0x30000, ESP_IDF_VERSION_MAJOR: 5, CONFIG_IDF_TARGET_ESP32S3: 1 },
+  esp8266: { ESP8266: 1, ARDUINO_ARCH_ESP8266: 1 }, pico: { ARDUINO_ARCH_RP2040: 1, PICO_SDK_VERSION_MAJOR: 2 },
+};
+/** #if / #ifdef / #elif / #else / #endif: yalnız geçerli dalı bırakır (satır sayısı korunur). */
+export function preprocess(text, board = "uno", lits = []) {
+  if (!/^[ \t]*#[ \t]*if/m.test(text)) return text;
+  const k = String(board).toLowerCase(), defs = { ARDUINO: 10819, ...(/^(uno|nano|mega|leonardo)$/.test(k) ? MACROS.avr : {}), ...(MACROS[k] || {}) }, stack = [];
+  const val = (e) => {
+    e = e.replace(/\bdefined\s*\(?\s*(\w+)\s*\)?/g, (_, n) => (n in defs ? "1" : "0"))
+      .replace(/__has_include\s*\(\s*([^)]*)\)/g, (_, h) => { h = h.replace(/\u0001(\d+)\u0003/, (m, n) => lits[+n] || ""); return /ESP_I2S|WiFi|WebServer|ESPmDNS|Preferences/.test(h) ? (/^esp32/.test(k) ? "1" : "0") : /driver\/|esp_/.test(h) ? "0" : "1"; })
+      .replace(/ESP_ARDUINO_VERSION_VAL\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/g, (_, a, b, c) => String((+a << 16) | (+b << 8) | +c))
+      .replace(/\b[A-Za-z_]\w*\b/g, (n) => (n in defs ? String(Number(defs[n]) || (defs[n] === "" ? 1 : 0)) : "0")).replace(/\b(\d+)[uUlL]+\b/g, "$1");
+    if (!/^[\d\s()+\-*/%<>=!&|^~?:.xXa-fA-F]*$/.test(e)) return false;
+    try { return !!Function(`"use strict";return (${e || 0})`)(); } catch { return false; }
+  };
+  const on = () => stack.every((x) => x.on);
+  return text.split("\n").map((line) => {
+    const m = /^[ \t]*#[ \t]*(\w+)(.*)$/.exec(line);
+    if (!m) return on() ? line : "";
+    const [, d, rest] = m, arg = rest.trim();
+    if (d === "if" || d === "ifdef" || d === "ifndef") { const v = !on() ? false : d === "if" ? val(arg) : (arg.split(/\s/)[0] in defs) === (d === "ifdef"); stack.push({ on: v, done: v || !on() }); return ""; }
+    const top = stack.at(-1);
+    if (d === "elif" && top) { const v = !top.done && stack.slice(0, -1).every((x) => x.on) && val(arg); top.on = v; top.done ||= v; return ""; }
+    if (d === "else" && top) { top.on = !top.done; top.done = true; return ""; }
+    if (d === "endif") { stack.pop(); return ""; }
+    if (!on()) return "";
+    if (d === "define") { const x = /^(\w+)(\()?\s*(.*)$/.exec(arg); if (x && !x[2]) defs[x[1]] = x[3].trim(); }
+    if (d === "undef") delete defs[arg];
+    return line;
+  }).join("\n");
+}
+
 /**
  * Arduino kaynağını çevirir.
  * @returns {{ code: string, functions: string[], libs: string[], warnings: string[], classes: string[] }}
@@ -89,10 +132,13 @@ function braceDepth(s, pos) {
 export function transpile(source, { board = "uno" } = {}) {
   const warnings = [], libs = [];
   const warn = (w) => { if (!warnings.includes(w)) warnings.push(w); };
-  let { text: s, lits } = mask(String(source || "").replace(/\r\n?/g, "\n"));
+  let { text: s, lits } = mask(String(source || "").replace(/\r\n?/g, "\n").replace(/\\\n/g, " "));
+  s = preprocess(s, board, lits);
+  s = s.replace(/\u0001\d+\u0003(?:\s*\u0001\d+\u0003)+/g, (m) => "(" + m.match(/\u0001\d+\u0003/g).join(" + ") + ")"); // "a" "b" → "ab"
   const typeNames = new Set(TYPE_WORDS), structs = new Map(), enums = new Set();
-  const intVars = new Set(), charVars = new Set();
-  let prelude = "";
+  const intVars = new Set(), charVars = new Set(), strVars = new Set(), u32Vars = new Set();
+  let prelude = "", statics = 0;
+  for (const [n, js] of Object.entries(LIB_STRUCTS)) if (new RegExp(`\\b${n}\\b`).test(s)) { structs.set(n, []); typeNames.add(n); prelude += js + "\n"; }
 
   // --- önişlemci
   const defined = new Set();
@@ -119,8 +165,11 @@ export function transpile(source, { board = "uno" } = {}) {
     .replace(/(\d)\.(?=[fF]\b)[fF]/g, "$1.0")
     .replace(/\bF\s*\(/g, "(").replace(/\bPSTR\s*\(/g, "(")
     .replace(/\bPROGMEM\b/g, "").replace(/\bnullptr\b|\bNULL\b/g, "null")
+    .replace(/\bstd::/g, "").replace(/\b(?:static|reinterpret|const|dynamic)_cast\s*<\s*([^<>]+?)\s*>\s*\(/g, (_, t) => (/\*/.test(t) ? "(" : `(${t})(`))
+    // lambda:  server.on("/", []() { … })
+    .replace(/\[[&=\w\s,]*\]\s*(?:\(([^()]*)\))?\s*(?:->\s*[\w:]+\s*)?\{/g, (all, p, at, str) => (/[\w\])]\s*$/.test(str.slice(Math.max(0, at - 3), at)) || /=\s*$/.test(all) ? all : p === undefined && !/^\[[&=\s]*\]/.test(all) ? all : `async (${(p || "").split(",").map((x) => (/(\w+)\s*$/.exec(x) || [])[1]).filter((x) => x && x !== "void").join(", ")}) => {`))
     .replace(/->/g, ".")
-    .replace(/\.length\s*\(\s*\)/g, ".length")
+    .replace(/\.length\s*\(\s*\)/g, ".length").replace(/\.charAt\s*\(/g, ".charCodeAt(")
     .replace(/\b(\w+)\.(trim|toUpperCase|toLowerCase)\s*\(\s*\)\s*;/g, "$1 = $1.$2();")
     .replace(/\bsizeof\s*\(\s*(\w+)\s*\)\s*\/\s*sizeof\s*\(\s*(?:\1\s*\[\s*0\s*\]|[\w\s*]+)\)/g, "$1.length")
     .replace(/\bsizeof\s*\(\s*(?:unsigned\s+)?(char|byte|bool|boolean|uint8_t|int8_t|int|short|uint16_t|int16_t|long|float|double|uint32_t|int32_t|unsigned)\s*\)/g,
@@ -214,6 +263,7 @@ export function transpile(source, { board = "uno" } = {}) {
     return `${pre}${ind}let ${name} = ${make};`;
   });
 
+  s = s.replace(new RegExp(`\\(\\s*(?:const\\s+)?(?:unsigned\\s+)?(?:${typeAlt}|void)\\s*\\*+\\s*\\)\\s*(?=[\\w(])`, "g"), "");
   // --- tip dönüşümleri:  (int)x  (float)(a/b)
   s = s.replace(new RegExp(`\\(\\s*(?:const\\s+)?(?:unsigned\\s+)?(${typeAlt})(?:\\s+(?:long|int))?\\s*\\*?\\s*\\)\\s*(?=[\\w(\\-])`, "g"), (all, t) => {
     if (t === "float" || t === "double") return "+";
@@ -242,11 +292,12 @@ export function transpile(source, { board = "uno" } = {}) {
     const isChar = base === "char" && !words.includes("unsigned");
     const isStr = base === "String" || /\*/.test(typeStr) && base === "char";
     const isBool = base === "bool" || base === "boolean";
-    const struct = structs.has(base) ? base : null;
+    const struct = structs.has(base) ? base : null, isU32 = base === "uint32_t" || (base === "long" && words.includes("unsigned"));
     const decls = splitTop(list).map((d) => {
       const dm = /^\s*[*&]*\s*(\w+)\s*((?:\[[^\]]*\]\s*)*)(?:=\s*([\s\S]*))?$/.exec(d);
       if (!dm) return d;
       const [, name, dimStr, init] = dm;
+      if (isU32) u32Vars.add(name);
       const dims = [...dimStr.matchAll(/\[([^\]]*)\]/g)].map((x) => x[1].trim());
       let val;
       if (dims.length) {
@@ -260,18 +311,24 @@ export function transpile(source, { board = "uno" } = {}) {
         val = isInt && /\//.test(t) ? `__i(${t})` : t;
         if (isInt) intVars.add(name);
         if (isChar) charVars.add(name);
+        if (base === "String") strVars.add(name);
       } else {
         val = struct ? `new ${struct}()` : isStr ? '""' : isBool ? "false" : "0";
         if (isInt) intVars.add(name);
         if (isChar) charVars.add(name);
+        if (base === "String") strVars.add(name);
       }
       return `${name} = ${val}`;
     });
     let rep = `let ${decls.join(", ")}`;
     if (isStatic && !isFor && braceDepth(s, start) > 0) {
       // statik yerel değişken: işlev çağrıları arasında korunsun diye en üste taşınır
-      prelude += rep + ";\n";
-      s = s.slice(0, start) + s.slice(end + 1);
+      let o = start, d = 0; for (let k = start - 1; k >= 0; k--) { if (s[k] === "}") d++; else if (s[k] === "{") { if (d) d--; else o = k; } }
+      const close = Math.max(end, matchClose(s, o)), names = decls.map((x) => /^\w+/.exec(x)?.[0]).filter(Boolean), n = ++statics;
+      const own = (t) => t.replace(new RegExp(`(?<![\\w.])(${names.join("|")})(?!\\w)`, "g"), `$1__s${n}`);
+      prelude += own(rep) + ";\n";
+      for (const v of names) for (const set of [intVars, charVars, strVars, u32Vars]) if (set.has(v)) set.add(`${v}__s${n}`);
+      s = s.slice(0, start) + own(s.slice(end + 1, close)) + s.slice(close);
       declRe.lastIndex = m.index;  // ayırıcı karakterden ({ ; satır sonu) yeniden ara: aynı satırdaki sonraki bildirim de çevrilsin
       continue;
     }
@@ -279,6 +336,8 @@ export function transpile(source, { board = "uno" } = {}) {
     declRe.lastIndex = start + m[2].length + rep.length;
   }
 
+  // --- 32 bit taşma: x = x * 1664525 + 1013904223 (sözde rastgele sayı, karma)
+  for (const v of u32Vars) s = s.replace(new RegExp(`(?<![\\w.])${reEsc(v)}\\s*=\\s*${reEsc(v)}\\s*\\*\\s*([\\w.]+)\\s*(?:([-+^])\\s*([\\w.\\[\\]]+)\\s*)?;`, "g"), (_, a, op, b) => `${v} = __u32(__mul(${v}, ${a})${op ? ` ${op} ${b}` : ""});`);
   // --- tam sayı atamaları (C'de 7/2 = 3)
   if (intVars.size) {
     const alt = [...intVars].map(reEsc).join("|");
@@ -296,8 +355,24 @@ export function transpile(source, { board = "uno" } = {}) {
     s = s.replace(new RegExp(`\\.(print|println|write)\\s*\\(\\s*(${alt})\\s*\\)`, "g"), ".$1(__chr($2))");
   }
 
+  s = s.replace(/\.(print|println|write)\s*\(\s*([\w.]+\.charCodeAt\([^()]*\))\s*\)/g, ".$1(__chr($2))").replace(/(\+=?\s*)([\w.]+\.charCodeAt\([^()]*\))/g, "$1__chr($2)");
+  if (strVars.size) {
+    const str = [...strVars].map(reEsc).join("|"), chr = [...charVars].map(reEsc).join("|");
+    s = s.replace(new RegExp(`\\b(${str})\\[([^\\[\\]]+)\\](?!\\s*=[^=])`, "g"), "$1.charCodeAt($2)")
+      .replace(new RegExp(`\\b(${str})(\\s*\\+=\\s*)__(?:chr8|u8)\\(`, "g"), "$1$2__chr(").replace(new RegExp(`\\b(${str})(\\s*\\+=\\s*)\\u0002(\\d+)\\u0003`, "g"), (_, v, op, n) => v + op + JSON.stringify(String.fromCharCode(charCode(lits[+n]))));
+    if (chr) s = s.replace(new RegExp(`\\b((?:${str})\\s*(?:\\+=|=\\s*(?:${str})\\s*\\+)\\s*)(${chr})\\b(?!\\s*[\\[(.])`, "g"), "$1__chr($2)");
+  }
+
   // --- bekleyen çağrılar: kullanıcı işlevleri ve engelleyen yerleşikler
-  const awaitNames = [...new Set([...functions, ...BLOCKING])].map(reEsc).join("|");
+  for (const [, n] of s.matchAll(/let (\w+) = __new\("I2SClass"/g)) s = s.replace(new RegExp(`(?<![\\w.])${n}\\.write\\s*\\(`, "g"), `await ${n}.write(`);
+  // beklemesi ve döngüsü olmayan işlevler eşzamanlı kalır (ses üretimi gibi saniyede on binlerce çağrı hızlı olsun)
+  const wait = new Set(functions), body = new Map();
+  for (const f of functions) { const h = new RegExp(`async function ${f}\\([^\\n]*?\\) \\{`).exec(s); if (h) { const o = h.index + h[0].length - 1; body.set(f, s.slice(o, matchClose(s, o) + 1)); } }
+  const slow = new RegExp(`\\b(?:await|for|while|do|${BLOCKING.join("|")})\\b|\\.(?:${BLOCKING_METHODS.join("|")})\\s*\\(`);
+  for (const [f, b] of body) if (!["setup", "loop"].includes(f) && !slow.test(b)) wait.delete(f);
+  for (let again = true; again;) { again = false; for (const [f, b] of body) if (!wait.has(f)) for (const g of wait) if (new RegExp(`(?<![\\w.])${reEsc(g)}\\s*\\(`).test(b)) { wait.add(f); again = true; break; } }
+  for (const f of functions) if (!wait.has(f)) s = s.replace(`async function ${f}(`, `function ${f}(`);
+  const awaitNames = [...new Set([...wait, ...BLOCKING])].map(reEsc).join("|");
   s = s.replace(new RegExp(`(?<![\\w.]|function\\s{1,4}|await\\s{1,4})(${awaitNames})\\s*\\(`, "g"), "await $1(");
   s = s.replace(new RegExp(`(?<!await\\s{1,4})(\\b[\\w\\]\\[.]+\\.(?:${BLOCKING_METHODS.join("|")}))\\s*\\(`, "g"), "await $1(");
 
@@ -360,5 +435,6 @@ export function scanPins(source) {
   for (const [, p] of src.matchAll(/analogWrite\s*\(\s*(\w+)/g)) add(p, "pwm");
   for (const [, p] of src.matchAll(/\.attach\s*\(\s*(\w+)/g)) add(p, "servo");
   for (const [, p] of src.matchAll(/\btone\s*\(\s*(\w+)/g)) add(p, "tone");
+  if (/\bI2SClass\b|\bi2s_write\b/.test(src)) add("I2S", "speaker");
   return hints;
 }
