@@ -477,6 +477,19 @@ def move_rel_smooth(dx: int, dy: int, duration: float = 0.15, rate: int = 125):
             _sleep_until(t0 + duration * i / steps)
 
 
+def idle_seconds() -> Optional[float]:
+    """Son klavye/fare hareketinden beri geçen süre (Jarvis'in kendi girdileri de sayılır). Windows değilse None."""
+    if not IS_WINDOWS:
+        return None
+
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+    info = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO), 0)
+    if not user32.GetLastInputInfo(ctypes.byref(info)):
+        return None
+    return ((kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0      # sayaç 49 günde bir başa döner
+
+
 def cursor_pos() -> tuple[int, int]:
     _require()
     pt = wintypes.POINT()

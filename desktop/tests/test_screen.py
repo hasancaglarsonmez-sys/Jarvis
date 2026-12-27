@@ -29,7 +29,7 @@ def cases(name):
 # ------------------------------------------------------------- cümleler
 def test_voice_commands_match_the_ui():
     has = {"part": lambda p: "servo" in p, "project": lambda p: "radar" in p, "stage": lambda _: True,
-           "focus": lambda _: True, **{k: lambda _: True for k in screen.CAN}}
+           "focus": lambda _: True, "resume": lambda _: True, **{k: lambda _: True for k in screen.CAN}}
     for text, want in cases("voice_cases.json"):
         got = osvoice.parse(text, has)
         if got:

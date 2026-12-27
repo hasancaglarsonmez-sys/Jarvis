@@ -223,22 +223,6 @@ def open_settings(page: str) -> str:
     return f"Ayarlar açıldı: {uri}"
 
 
-@tool("Belirli bir süre sonra hatırlatma yapar (sesli + bildirim). minutes veya seconds ver.",
-      category="system", thread="loop")
-async def set_reminder(message: str, minutes: float = 0, seconds: float = 0, ctx=None) -> str:
-    delay = minutes * 60 + seconds
-    if delay <= 0:
-        return "Süre belirtilmedi."
-    due = dt.datetime.now() + dt.timedelta(seconds=delay)
-
-    async def fire():
-        await asyncio.sleep(delay)
-        await ctx.bus.emit("reminder", text=message)
-
-    asyncio.get_running_loop().create_task(fire())
-    return f"Hatırlatıcı kuruldu: {due:%H:%M:%S} — {message}"
-
-
 @tool("Şu anki tarih ve saati verir.", category="system", thread="loop")
 def current_time() -> str:
     now = dt.datetime.now()

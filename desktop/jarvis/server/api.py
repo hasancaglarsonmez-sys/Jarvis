@@ -692,6 +692,31 @@ def create_app(core: "JarvisCore") -> FastAPI:
     async def stats():
         return await asyncio.to_thread(system_stats, core)
 
+    # ------------------------------------------- hatırlatmalar ve kendiliğinden sözler
+    @app.get("/api/agenda", dependencies=[Depends(auth)])
+    async def agenda():
+        """PC penceresi: hatırlatmalar, kaçanlar ve karşılama/brifing için kullanıcının hitabı, mizah dozu, ev konumu"""
+        a = core.cfg.agent
+        return {**core.agenda.state(), "user": {"address": core.address(), "wit": a.wit, "home": a.home_location}}
+
+    @app.post("/api/agenda", dependencies=[Depends(auth)])
+    async def agenda_action(body: dict[str, Any]):
+        """seen: kaçan hatırlatmalar kullanıcıya söylendi · sync: telefonda kurulan ve silinenler ortak listeye işlenir"""
+        action = body.get("action")
+        if action == "seen":
+            core.agenda.take_missed()
+        elif action == "sync":
+            return core.agenda.sync(body.get("items"), body.get("gone"))
+        else:
+            raise HTTPException(400, "Bilinmeyen işlem")
+        return core.agenda.state()
+
+    @app.post("/api/say", dependencies=[Depends(auth)])
+    async def say(body: dict[str, Any]):
+        """Karşılama, brifing, uyarı: metni ekran gerçek verilerden kurar, Jarvis söyler (Canlı Mod açıksa orada)."""
+        ok = await core.announce(str(body.get("text") or ""), str(body.get("key") or "")[:40], body.get("aloud") is not False)
+        return {"ok": ok}
+
     # ------------------------------------------- uzak araçlar (telefon Canlı Mod)
     @app.get("/api/tools/specs", dependencies=[Depends(auth)])
     async def tool_specs():
@@ -928,6 +953,8 @@ class NoCacheStatic(StaticFiles):
 
 def system_stats(core) -> dict:
     import psutil
+    from ..tools.computer import win32
+    idle = win32.idle_seconds()
     vm = psutil.virtual_memory()
     try:
         disk = psutil.disk_usage(str(core.cfg.workspace_dir.anchor or "/")).percent
@@ -940,7 +967,7 @@ def system_stats(core) -> dict:
         "battery": None if bat is None else {"percent": round(bat.percent),
                                              "plugged": bool(bat.power_plugged)},
         "uptime": int(time.time() - core.started), "host": socket.gethostname(),
-        "live": core.live.status(), "busy": core.agent.busy,
+        "idle_s": None if idle is None else round(idle), "live": core.live.status(), "busy": core.agent.busy,
     }
 
 

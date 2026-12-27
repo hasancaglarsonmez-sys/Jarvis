@@ -1,5 +1,5 @@
 {
-  "_": "Sesli ekran komutları: arayüz (js/os-voice.js) ve PC (jarvis/agent/osvoice.py) aynı dosyayı okur. norm: sırayla uygulanan düzeltmeler; vars: {AD} kısaltmaları; windows: söylenen pencere adı → kimlik; rules: tam eşleşen cümle → eylem. need: part/project → ekrandaki projede öyle bir parça/kayıtlı proje varsa; stage → sahnede çizimi olan bir proje varsa; focus → Jarvis penceresi öndeyse; deck → telefon sahnesi açıksa; fire → ateşleme efekti olan bir proje varsa; face → projenin hem devresi hem 3D gövdesi varsa; steps → montaj adımları varsa; guide → montaj anlatımı sürüyorsa. voice: Jarvis'in konuşma sesi (mode: iş[:motor], target: ses adı ya da hız, n 1: yalnız Canlı Mod). answer: onay sorusuna yanıt.",
+  "_": "Sesli ekran komutları: arayüz (js/os-voice.js) ve PC (jarvis/agent/osvoice.py) aynı dosyayı okur. norm: sırayla uygulanan düzeltmeler; vars: {AD} kısaltmaları; windows: söylenen pencere adı → kimlik; rules: tam eşleşen cümle → eylem. need: part/project → ekrandaki projede öyle bir parça/kayıtlı proje varsa; stage → sahnede çizimi olan bir proje varsa; focus → Jarvis penceresi öndeyse; deck → telefon sahnesi açıksa; fire → ateşleme efekti olan bir proje varsa; face → projenin hem devresi hem 3D gövdesi varsa; steps → montaj adımları varsa; guide → montaj anlatımı sürüyorsa. resume → yarım kalmış bir montaj saklıysa. voice: Jarvis'in konuşma sesi (mode: iş[:motor], target: ses adı ya da hız, n 1: yalnız Canlı Mod). answer: onay sorusuna yanıt.",
   "norm": [
     ["[’'`´\"“”]", ""],
     ["(\\d)\\.(?=\\D|$)", "$1#"],
@@ -140,6 +140,18 @@
     { "re": "(?:jarvis(?:i)? )?tam ekran(?: yap| ol| aç|a geç|dan çık)?", "do": { "action": "fullscreen" }, "say": "Tam ekran.", "need": "focus" },
     { "re": "(?:eller serbest|kesintisiz konuşma|serbest konuşma)(?: modu| modunu| moda| moduna| konuşma| konuşmayı|yı)?(?: aç| geç| başlat| etkinleştir)|(?:hep|sürekli|devamlı) beni dinle", "do": { "action": "hands_free", "mode": "on" } },
     { "re": "(?:eller serbest|kesintisiz konuşma|serbest konuşma)(?: modu| modunu| moddan| modundan| konuşma| konuşmayı|yı)?(?: kapat| çık| durdur| bırak)", "do": { "action": "hands_free", "mode": "off" } },
+    { "re": "(?:(?:bana )?(?:bir )?(?:(?:günün|günlük|sabah|genel|kısa) )?(?:durum raporu|brifing|rapor|özet)(?:i|u|imi|umu|ini|unu)?) (?:ver|geç|sun|oku|hazırla|istiyorum)|(?:(?:günün|günlük|sabah|genel) )?(?:durum raporu|brifing)(?:i|u)?|günümü (?:özetle|anlat|planla)|günün özeti(?:ni)?(?: ver| göster| oku)?|bugün (?:ne(?:ler)? var|neyim var|neler(?:im)? var|beni ne(?:ler)? bekliyor)|(?:bugünkü )?programım(?:da)?(?: ne(?:ler)?| ne var| nedir)|ne(?:ler)? kaçırdım", "do": { "action": "brief" } },
+    { "re": "günaydın(?:lar)?", "do": { "action": "brief", "mode": "morning" } },
+    { "re": "(?:sana )?iyi (?:geceler|uykular)|(?:ben )?(?:artık )?(?:yatıyorum|uyuyorum|uyumaya gidiyorum|yatmaya gidiyorum)", "do": { "action": "brief", "mode": "night" } },
+    { "re": "ben (?:dışarı )?çıkıyorum|(?:evden|dışarı) çıkıyorum|(?:ben )?(?:işe|okula) (?:gidiyorum|çıkıyorum)", "do": { "action": "brief", "mode": "leave" } },
+    { "re": "(?:ben )?(?:eve )?(?:geldim|döndüm)|(?:ben )?evdeyim", "do": { "action": "brief", "mode": "back" } },
+    { "re": "(?:beni )?(\\d{1,3}) (?:dakika|dk)(?: boyunca)? (?:beni )?(?:rahatsız etme(?:yin)?|kendiliğinden konuşma|sessiz (?:kal|ol|dur))", "do": { "action": "quiet", "n": "$1" } },
+    { "re": "(?:beni )?yarım saat(?: boyunca)? (?:beni )?(?:rahatsız etme(?:yin)?|kendiliğinden konuşma|sessiz (?:kal|ol|dur))", "do": { "action": "quiet", "n": "30" } },
+    { "re": "(?:beni )?(?:bir|1) saat(?: boyunca)? (?:beni )?(?:rahatsız etme(?:yin)?|kendiliğinden konuşma|sessiz (?:kal|ol|dur))|(?:beni )?(?:rahatsız etme(?:yin)?|kendiliğinden konuşma|sessiz (?:kal|ol|dur))|rahatsız etme modu(?:nu)?(?: aç)?", "do": { "action": "quiet", "n": "60" } },
+    { "re": "(?:beni )?(?:iki|2) saat(?: boyunca)? (?:beni )?(?:rahatsız etme(?:yin)?|kendiliğinden konuşma|sessiz (?:kal|ol|dur))", "do": { "action": "quiet", "n": "120" } },
+    { "re": "(?:beni )?(?:üç|3) saat(?: boyunca)? (?:beni )?(?:rahatsız etme(?:yin)?|kendiliğinden konuşma|sessiz (?:kal|ol|dur))", "do": { "action": "quiet", "n": "180" } },
+    { "re": "(?:yeniden |tekrar )?(?:konuşabilirsin|rahatsız edebilirsin)|rahatsız etme modu(?:nu)? kapat", "do": { "action": "quiet", "mode": "off" } },
+    { "re": "(?:(?:montaja|montajı|kuruluma|yapıma) (?:devam(?: et| edelim| ediyoruz)?|sürdür)|(?:montajda )?kaldığı(?:mız|m) yerden devam(?: et| edelim| ediyoruz)?)", "do": { "action": "project_steps", "target": "resume" }, "need": "resume" },
     { "re": "bildirimler(?:i|imi)? (?:göster|aç)", "do": { "action": "notes" }, "say": "Bildirimler ekranda." },
     { "re": "(?:sesli|ekran) komutlar(?:ı|ını)?(?: göster| listele| neler)?|ne(?:ler)? (?:diyebilirim|söyleyebilirim)|komut listesi(?:ni)?(?: göster| aç)?", "do": { "action": "voice_help" }, "say": "Söyleyebileceklerinizi ekrana getirdim." }
   ],
@@ -165,6 +177,7 @@
     ["Paneller", ["Paneli büyüt", "Paneli sağa al", "Panel kalsın", "Paneli kapat", "Ekranı temizle", "Otomatik panelleri kapat"]],
     ["Pencereler", ["Haritayı aç", "Yakın planı aç", "Sonraki pencere", "Dünyayı göster", "Sohbeti büyüt", "2. masaüstüne geç", "Pencereleri düzenle", "İkinci monitörü aç", "Tam ekran"]],
     ["Jarvis'in sesi", ["Klon sesimi kullan", "Cartesia'ya geç", "Fish Audio'ya geç", "Daha yavaş konuş", "Hangi seslerin var?", "Normal sesine dön"]],
+    ["Günüm", ["Durum raporu", "Bugün ne var?", "Yarın 9'da dişçiyi hatırlat", "Montaja devam et", "Bir saat beni rahatsız etme", "Ben çıkıyorum", "İyi geceler"]],
     ["Konuşma", ["Canlı moda geç", "Eller serbest modu aç", "Dur", "Evet / hayır (onay)", "Hava nasıl?"]]
   ]
 }

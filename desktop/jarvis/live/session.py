@@ -26,7 +26,7 @@ import time
 from typing import TYPE_CHECKING, Any, Optional
 
 from ..agent import prompts
-from ..agent.jobs import Job, finished_text, is_slow, title_of
+from ..agent.jobs import Job, care_text, finished_text, is_slow, title_of
 from ..agent.osvoice import confirm_answer, confirm_question
 from ..llm.gemini import function_declarations
 from ..llm.types import ToolSpec
@@ -193,7 +193,7 @@ class LiveSession:
         self._turn_no = 0
         self._ctx = None
         self._unsub = None
-        self._late_jobs: list[Job] = []   # arka planda biten, henüz söylenmemiş işler
+        self._late_jobs: list[Job | str] = []   # henüz söylenmemiş: arka planda biten işler ve kendiliğinden sözler
         self._late_now = asyncio.Event()
 
     # ---------------------------------------------------------- dış arayüz
@@ -549,7 +549,7 @@ class LiveSession:
             self._tool_tasks.clear()
             left, self._late_jobs = self._late_jobs, []
             for job in left:     # konuşma kapanırken söylenemeyen sonuç sohbete yazılsın
-                asyncio.create_task(core.job_done(job))
+                asyncio.create_task(core.announce(job) if isinstance(job, str) else core.job_done(job))
             voice, self._voice = self._voice, None
             if voice is not None:
                 try:
@@ -1000,13 +1000,17 @@ class LiveSession:
                            elapsed=round(time.time() - t0, 2), has_image=bool(res.images), session="live")
         return res
 
-    def take(self, job: Job) -> bool:
+    def take(self, job: Job | str) -> bool:
         """Biten işi bu konuşmada söyleyebilir miyim? (söz arasında söylenmek üzere sıraya girer)"""
         if not self.running or self._stopping:
             return False
         self._late_jobs.append(job)
         self._late_now.set()
         return True
+
+    def tell(self, text: str) -> bool:
+        """Hatırlatma, brifing, uyarı: konuşma sürüyorsa söz arasında burada söylenir."""
+        return self.take(text)
 
     async def _late(self, job: Job):
         """Arka planda biten iş: konuşma sürüyorsa söz arasında burada, kapandıysa sohbette söylenir."""
@@ -1022,10 +1026,11 @@ class LiveSession:
                 while not self._quiet():
                     await asyncio.sleep(0.2)
                 job = self._late_jobs[0]
-                for img in (job.result.images if job.result else [])[-1:]:
+                note = care_text(job) if isinstance(job, str) else finished_text(job)
+                for img in (job.result.images if not isinstance(job, str) and job.result else [])[-1:]:
                     await self._send_frame(img.data, img.mime if img.mime in ("image/jpeg", "image/png")
                                            else "image/jpeg")
-                await self._send({"realtimeInput": {"text": finished_text(job)}})
+                await self._send({"realtimeInput": {"text": note}})
                 self._late_jobs.pop(0)
                 await asyncio.sleep(2.0)       # sıradaki sonuç bu yanıtın üstüne binmesin
 

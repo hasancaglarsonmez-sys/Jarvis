@@ -113,6 +113,13 @@ const QUICK = [
   ["🧪 Kimya", "#chem"], ["⚛ Fizik", "#phys"],
 ];
 
+/** Sistem bildirimi. Telefonda (ana ekrana eklenmiş uygulama) bildirimi servis çalışanı gösterir; sayfa kendisi gösteremez. */
+async function sysNotify(body) {
+  if (!globalThis.Notification || Notification.permission !== "granted") return; const o = { body, icon: "icons/icon-192.png", tag: "jarvis-hatirlatma" };
+  try { const r = await navigator.serviceWorker?.getRegistration?.(); if (r?.showNotification) { await r.showNotification("Jarvis", o); return; } } catch { /* aşağıdaki yol */ }
+  try { new Notification("Jarvis", o); } catch { /* bildirim yok: ses ve ekran yeter */ }
+}
+
 export function initUI(app) {
   const messages = $("#messages"), activity = $("#activity"), input = $("#input");
   setFilmTheme(filmTheme());
@@ -376,7 +383,7 @@ export function initUI(app) {
     close: (id) => panels.close(id),
     max: () => (ws?.on ? (innerWidth >= 1500 ? 4 : 2) : 2),
     ctx: () => ({
-      phone: !ws?.on, busy: working(), bench, planShown: !!ws?.on && ws.visible("comms"), tele: ws?.tele, procs: ws?.procs,
+      phone: !ws?.on, busy: working(), bench, reminders: app.care?.rows(), planShown: !!ws?.on && ws.visible("comms"), tele: ws?.tele, procs: ws?.procs,
       idleOk: !document.hidden && !input.value && !S.confirm && (ws?.on ? ws.vd === 1 && !ws.desk?.querySelector(".ws-app:not(.hidden)") : !!deck?.idleOk()),
     }),
   });
@@ -384,7 +391,7 @@ export function initUI(app) {
   panels.onClosed = (id) => director.closed(id);
   // dikte bandı 2. monitörde de aynı anda akar
   if (ws) { const own = { ...band }; for (const k of Object.keys(own)) band[k] = (...a) => { own[k](...a); ws.s2Send({ t: "say", k, a }); }; }
-  const screen = screenControl({ ws, bench, panels, director, deck, files: () => openProjects(), tab: (t) => { if (document.body.dataset.tab !== t) setTab(t); }, handsFree: (on) => app.handsFree(on), voice: (o) => app.voiceRun(o), onGuide: () => screenChanged(),
+  const screen = screenControl({ ws, bench, panels, director, deck, files: () => openProjects(), tab: (t) => { if (document.body.dataset.tab !== t) setTab(t); }, handsFree: (on) => app.handsFree(on), voice: (o) => app.voiceRun(o), care: () => app.care, onGuide: () => screenChanged(),
     // projenin kendi girdileriyle (düğme, algılayıcı) simülatör
     simulate: (p) => { const c = p.code?.find((x) => /\.ino$/i.test(x.name)) || p.code?.[0]; if (!c) throw new Error("Bu projede çalıştırılacak kod yok, efendim."); const raw = (f) => (p.src?.files || []).find((x) => x.name === f), net = p.circuit || p.net;
       const go = (d) => simOpen({ name: p.name, kind: /\.py$/i.test(c.name) ? "pi" : "arduino", board: net?.board || p.board || p.src?.board || "uno", code: c.text, file: c.name, diagram: d, inputs: p.sim?.inputs || [], components: net?.comps, connections: net?.conns });
@@ -676,12 +683,10 @@ export function initUI(app) {
       case "confirm_request": showConfirm(ev); break;
       case "confirm_timeout": case "confirm_done": if (S.confirm?.id === ev.id) hideConfirm(); break;   // done: sesle ya da başka ekrandan yanıtlandı
       case "error": addMsg("error", "⚠ " + ev.message); blip(200, .15, .04, "square"); ws?.notify({ title: "HATA", text: ev.message, kind: "error", quiet: true }); break;
-      case "reminder":
-        addMsg("assistant", "⏰ **Hatırlatma:** " + ev.text);
-        blip(880, .2, .06); setTimeout(() => blip(1100, .25, .06), 260);
-        app.say?.("Hatırlatma: " + ev.text);
+      case "reminder":      // sözünü care.js / PC söyler; burada ses, pencere ve bildirim
+        blip(880, .2, .06); setTimeout(() => blip(1100, .25, .06), 260); navigator.vibrate?.([120, 80, 120]);
         ws?.notify({ title: "HATIRLATMA", text: ev.text, kind: "remind", quiet: true, ttl: 15000 });
-        if (window.Notification && Notification.permission === "granted") new Notification("Jarvis", { body: ev.text });
+        sysNotify(ev.text);
         break;
       case "artifact":
         if (ev.kind === "svg" && ev.svg) {
@@ -1287,11 +1292,14 @@ export function initUI(app) {
       ${fld("Hitap", txt(pre.address, v.address || "efendim", "text", "efendim, patron, Hasan Bey…"), "Jarvis size böyle seslenir.")}
       ${fld("Mizah", sel(pre.wit, v.wit || "orta", WIT_OPTS))}
       ${fld("Kişilik notu", txt(pre.note, v.note || "", "text", "ör. daha resmi ol, sabahları kısa konuş"))}
+      ${fld("Kendiliğinden konuşma", `<select id="care-level">${[["normal", "Gerektiğinde (mola, pil, yağmur, randevu)"], ["az", "Yalnız önemli durumlarda"], ["off", "Hiç (yalnız kurduğum hatırlatmalar)"]].map(([k, t]) => `<option value="${k}" ${app.care?.steward.level === k ? "selected" : ""}>${t}</option>`).join("")}</select>`, "“Bir saat beni rahatsız etme” de diyebilirsiniz.")}
+      ${fld("Açılışta karşılama", `<input type="checkbox" id="care-greet" ${app.care?.steward.brief ? "checked" : ""}>`, "Günün ilk açılışında saat, hava, hatırlatmalar ve yarım kalan iş; istediğiniz an “durum raporu” deyin.")}
       ${HOME_FIELDS.map(([k, label, ph]) => fld(label, area(pre.home + "." + k, v.home?.[k] || "", ph, k === "notes" ? 2 : 3))).join("")}
       <div class="prov-actions"><button type="button" id="persona-interview">🎙 Jarvis'e evimi tanıtayım</button></div>
     </fieldset>`;
   const INTERVIEW = "Sana evimi tanıtmak istiyorum. Bana sırayla, her seferinde TEK kısa soru sor: evim ve odalar, evde yaşayanlar (evcil hayvanlar dahil), cihazlar ve akıllı ev, günlük rutinlerim, tercihlerim. Her cevabımı home_profile ile ilgili bölüme düzgün bir satır olarak kaydet. Bitince kısa bir özet yap.";
   function bindInterview(root, save) {
+    const lv = $("#care-level", root), gr = $("#care-greet", root); if (lv) lv.onchange = () => { app.care.steward.level = lv.value; }; if (gr) gr.onchange = () => { app.care.steward.brief = gr.checked; };
     const btn = $("#persona-interview", root);
     if (btn) btn.onclick = async () => { await save(); $("#settings").classList.add("hidden"); setTab("chat"); submit(INTERVIEW); };
   }

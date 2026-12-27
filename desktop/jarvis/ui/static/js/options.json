@@ -30,6 +30,8 @@
     "board": { "label": "Varsayılan kartınız", "type": "choice", "values": { "arduino:avr:uno": "Arduino Uno", "arduino:avr:nano": "Arduino Nano", "arduino:avr:mega": "Arduino Mega", "arduino:renesas_uno:unor4wifi": "Arduino Uno R4 WiFi", "esp32:esp32:esp32": "ESP32", "esp32:esp32:esp32s3": "ESP32-S3", "esp32:esp32:esp32c3": "ESP32-C3", "esp8266:esp8266:nodemcuv2": "ESP8266 NodeMCU", "rp2040:rp2040:rpipico": "Raspberry Pi Pico", "rp2040:rp2040:rpipicow": "Raspberry Pi Pico W" }, "pc": "arduino.default_fqbn" },
     "start_fullscreen": { "label": "Tam ekran atölye arayüzüyle açılma", "type": "bool", "pc": "server.workshop" },
     "work_mode": { "label": "Telefonun çalışma şekli", "type": "choice", "values": { "auto": "otomatik (PC varsa PC)", "pc": "her zaman PC", "local": "her zaman bu cihaz" }, "phone": "mode" },
+    "care": { "label": "Kendiliğinden konuşmam (mola, pil, yağmur, randevu)", "type": "choice", "values": { "normal": "gerektiğinde", "az": "yalnız önemli durumlarda", "off": "hiç" }, "ui": true },
+    "greeting": { "label": "Açılışta karşılama ve günün özeti", "type": "bool", "ui": true },
     "ui_sounds": { "label": "Arayüz sesleri", "type": "bool", "ui": true },
     "ui_volume": { "label": "Arayüz ses seviyesi", "type": "number", "min": 0, "max": 100, "unit": "%", "ui": true },
     "quality": { "label": "Görüntü kalitesi", "type": "choice", "values": { "auto": "otomatik", "high": "yüksek", "mid": "dengeli", "low": "düşük (pil tasarrufu)" }, "ui": true },

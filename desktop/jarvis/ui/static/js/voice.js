@@ -19,6 +19,8 @@ export class DeviceVoice {
     if (this.ttsAvailable) speechSynthesis.onvoiceschanged = () => (this._voice = null);
   }
 
+  /** iPhone cihaz sesini ancak bir dokunuşta açar: ilk dokunuşta duyulmayan bir söz söylenir, sonra Jarvis kendiliğinden de konuşabilir. */
+  prime() { if (this.primed) return; this.primed = true; audio()?.resume?.()?.catch?.(() => {}); if (!this.ttsAvailable || speechSynthesis.speaking) return; const u = new SpeechSynthesisUtterance(" "); u.volume = 0; u.lang = this.lang; speechSynthesis.speak(u); }
   /** auto: Jarvis yanıtını bitirince kendiliğinden dinleme (izin yoksa sessizce vazgeçer). */
   listen({ auto = false } = {}) {
     if (!this.SR) { if (!auto) this.onState("unsupported"); return false; }

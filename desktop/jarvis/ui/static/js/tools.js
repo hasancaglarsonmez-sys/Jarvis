@@ -13,6 +13,8 @@ import { fetchMolecule, describeMolecule, balance as balanceEq, molarMass, compo
 import { normalizePanel, KINDS as PANEL_KINDS } from "./panel-spec.js";
 import { findProject } from "./os-projects.js";
 import * as options from "./options.js";
+import { WMO } from "./weather.js";
+import { Agenda, runTool as agendaTool } from "./agenda.js";
 import { PRESETS as PHYS, describe as physDescribe, normalizeParams as physParams, guessKind as physKind } from "./science/physics.js";
 
 const slug3d = (s) => String(s || "model").toLocaleLowerCase("tr").replace(/ç/g, "c").replace(/ğ/g, "g").replace(/ı/g, "i").replace(/ö/g, "o").replace(/ş/g, "s").replace(/ü/g, "u")
@@ -30,9 +32,6 @@ export function model3dSummary(name, dir, r) {
 const S = (props, required = []) => ({ type: "object", properties: props, ...(required.length ? { required } : {}) });
 const P = (type, description, extra = {}) => ({ type, description, ...extra });
 
-const WMO = { 0: "açık", 1: "çoğunlukla açık", 2: "parçalı bulutlu", 3: "kapalı", 45: "sisli", 48: "kırağılı sis", 51: "hafif çisenti", 53: "çisenti", 55: "yoğun çisenti",
-  61: "hafif yağmurlu", 63: "yağmurlu", 65: "şiddetli yağmur", 66: "dondurucu yağmur", 71: "hafif kar", 73: "karlı", 75: "yoğun kar", 77: "kar taneleri",
-  80: "sağanak", 81: "kuvvetli sağanak", 82: "şiddetli sağanak", 85: "kar sağanağı", 86: "yoğun kar sağanağı", 95: "gök gürültülü fırtına", 96: "dolu ile fırtına", 99: "şiddetli dolu" };
 
 async function piFetch(ctx, path, { method = "GET", body, binary = false, timeout = 130000 } = {}) {
   let base = (ctx.settings.pi.url || "").trim();
@@ -174,8 +173,8 @@ export async function templateSpec(request) {
 }
 
 // Ekran komutları (jarvis/tools/panels.py ile aynı listeler)
-export const OS_ACTIONS = ["open_app", "close_window", "minimize_window", "restore_window", "focus_window", "maximize_window", "snap_window", "minimize_all", "arrange", "switch_desktop", "move_to_desktop", "notify", "notes", "fullscreen", "reset_layout", "second_screen", "glass", "projects", "project_open", "project_view", "project_run", "project_steps", "project_part", "project_paint", "clear_screen", "keep_panels", "auto_panels", "voice_help", "hands_free"];
-const VIEW_MODES = ["explode", "assemble", "render", "lines", "spin", "stop", "zoom_in", "zoom_out", "top", "front", "side", "iso", "reset", "body", "circuit"], ARRANGE_MODES = ["collage", "tile", "focus", "reset"];
+export const OS_ACTIONS = ["open_app", "close_window", "minimize_window", "restore_window", "focus_window", "maximize_window", "snap_window", "minimize_all", "arrange", "switch_desktop", "move_to_desktop", "notify", "notes", "fullscreen", "reset_layout", "second_screen", "glass", "projects", "project_open", "project_view", "project_run", "project_steps", "project_part", "project_paint", "clear_screen", "keep_panels", "auto_panels", "voice_help", "hands_free", "brief", "quiet"];
+const VIEW_MODES = ["explode", "assemble", "render", "lines", "spin", "stop", "zoom_in", "zoom_out", "top", "front", "side", "iso", "reset", "body", "circuit"], ARRANGE_MODES = ["collage", "tile", "focus", "reset"], DAY_MODES = ["morning", "night", "leave", "back"];
 
 export function buildTools() {
   const T = [];
@@ -496,9 +495,9 @@ export function buildTools() {
       return `Medya paneli açıldı: id=${raw.id} · ${raw.media === "video" ? "video" : "resim"} · ${urls.length ? urls.length + " bağlantı" : `"${q}" aranıyor (Wikimedia Commons)`}. Kullanıcıya kısaca "ekranda gösteriyorum" de; sonuç bulunamazsa panel bunu yazar.`;
     });
 
-  add("os_control", "Ekranı YÖNETİR; dönen yanıt ekranın gerçek sonucudur, olmadıysa öyle söyle. PROJELER (yapılan projelerin büyük teknik çizimi): projects = hepsini göster; project_open target=\"proje adı\" ya da next|prev|latest; project_view mode=explode (parçalarına ayır)|assemble|render|lines|spin|stop|zoom_in|zoom_out|top|front|side|iso|reset|body (3D gövde)|circuit (devresi); project_run = projeyi çalıştırır (\"ateşle\", \"çalıştır\": efekti varsa ekranda ateşler, yoksa simülatörde çalışır; mode=sim: simülatör; target boşsa ekrandaki proje); project_steps target=start|next|prev|repeat|stop|adım no = montajı adım adım anlatır, dönen adımı kullanıcıya oku; project_part target=\"servo\" = parçayı işaretler, bağlantısını söyler; project_paint color=\"altın\" (ya da \"altın kırmızı\" ana + ikinci renk, \"+kırmızı\" ikinci rengi ekler, \"gerçek\" kendi rengine döner; target=\"gövde\" yalnız o parça) = renderın rengini değiştirir, yalnız ekrandaki önizlemedir. PANELLER: close_window target=\"panel\", clear_screen (hepsini topla), keep_panels (açık kalsın), auto_panels mode=on|task|off, voice_help, hands_free mode=on|off (kesintisiz sesli konuşma). UYGULAMA: open_app target (harita, navigasyon, 3d, kimya, fizik, simülatör, web ajanı, projeler, ayarlar), notify (title, text), fullscreen. GENİŞ EKRANDA PENCERELER: close_window, minimize_window, restore_window, focus_window, maximize_window, snap_window (mode: sağa|sola|yukarı|aşağı|ortaya), arrange (mode: collage film gibi dağınık, tile ızgara, focus, reset), minimize_all, switch_desktop n=1-4 (1 ana, 2 proje atölyesi, 3 projeler, 4 veri), move_to_desktop, second_screen (2. monitör), glass (saydamlık: more|less|off), reset_layout, notes. Örnek: \"haritayı aç\" → open_app target=harita; \"bunu parçala\" → project_view mode=explode; \"pencereleri düzenle\" → arrange.",
-    S({ action: P("string", "yapılacak iş", { enum: OS_ACTIONS }), target: P("string", "uygulama, pencere, proje ya da parça adı; pencere işlerinde boşsa odaktaki pencere"), n: P("integer", "masaüstü numarası (1-4)"),
-      mode: P("string", "arrange, snap_window, project_view, glass ve auto_panels için biçim", { enum: [...new Set([...ARRANGE_MODES, ...VIEW_MODES, "sağa", "sola", "yukarı", "aşağı", "ortaya", "more", "less", "on", "task", "off", "fire", "sim"])] }), title: P("string", "bildirim başlığı"), text: P("string", "bildirim metni"), color: P("string", "project_paint için renk: altın, çelik, kırmızı, siyah…") }, ["action"]),
+  add("os_control", "Ekranı YÖNETİR; dönen yanıt ekranın gerçek sonucudur, olmadıysa öyle söyle. PROJELER (yapılan projelerin büyük teknik çizimi): projects = hepsini göster; project_open target=\"proje adı\" ya da next|prev|latest; project_view mode=explode (parçalarına ayır)|assemble|render|lines|spin|stop|zoom_in|zoom_out|top|front|side|iso|reset|body (3D gövde)|circuit (devresi); project_run = projeyi çalıştırır (\"ateşle\", \"çalıştır\": efekti varsa ekranda ateşler, yoksa simülatörde çalışır; mode=sim: simülatör; target boşsa ekrandaki proje); project_steps target=start|next|prev|repeat|stop|adım no = montajı adım adım anlatır, dönen adımı kullanıcıya oku; project_part target=\"servo\" = parçayı işaretler, bağlantısını söyler; project_paint color=\"altın\" (ya da \"altın kırmızı\" ana + ikinci renk, \"+kırmızı\" ikinci rengi ekler, \"gerçek\" kendi rengine döner; target=\"gövde\" yalnız o parça) = renderın rengini değiştirir, yalnız ekrandaki önizlemedir. PANELLER: close_window target=\"panel\", clear_screen (hepsini topla), keep_panels (açık kalsın), auto_panels mode=on|task|off, voice_help, hands_free mode=on|off (kesintisiz sesli konuşma). GÜN: brief = günün özeti (hava, hatırlatmalar, yarım kalan iş, sistem) ekranda açılır, dönen metni kullanıcıya söyle; mode=morning (\"günaydın\")|night (\"iyi geceler\")|leave (\"ben çıkıyorum\")|back (\"ben geldim\"); quiet = kendiliğinden konuşmayı susturur (\"beni rahatsız etme\"; n: dakika, boşsa 60; mode=off yeniden açar). UYGULAMA: open_app target (harita, navigasyon, 3d, kimya, fizik, simülatör, web ajanı, projeler, ayarlar), notify (title, text), fullscreen. GENİŞ EKRANDA PENCERELER: close_window, minimize_window, restore_window, focus_window, maximize_window, snap_window (mode: sağa|sola|yukarı|aşağı|ortaya), arrange (mode: collage film gibi dağınık, tile ızgara, focus, reset), minimize_all, switch_desktop n=1-4 (1 ana, 2 proje atölyesi, 3 projeler, 4 veri), move_to_desktop, second_screen (2. monitör), glass (saydamlık: more|less|off), reset_layout, notes. Örnek: \"haritayı aç\" → open_app target=harita; \"bunu parçala\" → project_view mode=explode; \"pencereleri düzenle\" → arrange.",
+    S({ action: P("string", "yapılacak iş", { enum: OS_ACTIONS }), target: P("string", "uygulama, pencere, proje ya da parça adı; pencere işlerinde boşsa odaktaki pencere"), n: P("integer", "masaüstü numarası (1-4); quiet için dakika"),
+      mode: P("string", "arrange, snap_window, project_view, glass, auto_panels ve brief için biçim", { enum: [...new Set([...ARRANGE_MODES, ...VIEW_MODES, ...DAY_MODES, "sağa", "sola", "yukarı", "aşağı", "ortaya", "more", "less", "on", "task", "off", "fire", "sim"])] }), title: P("string", "bildirim başlığı"), text: P("string", "bildirim metni"), color: P("string", "project_paint için renk: altın, çelik, kırmızı, siyah…") }, ["action"]),
     (a, ctx) => {
       if (!OS_ACTIONS.includes(a.action)) throw new Error("Bilinmeyen eylem: " + a.action);
       const n = Math.round(+a.n || 0), target = String(a.target || "").trim().slice(0, 80); let mode = String(a.mode || "").trim().slice(0, 20);
@@ -643,12 +642,15 @@ export function buildTools() {
     return `Adım ${a.index}: ${st.status}.`;
   });
 
-  add("set_reminder", "Uygulama açıkken belirtilen dakika sonra sesli + bildirimli hatırlatma kurar.", S({ text: P("string", "Hatırlatma"), minutes: P("number", "Kaç dakika sonra") }, ["text", "minutes"]), async (a, ctx) => {
-    if (window.Notification && Notification.permission === "default") { try { await Notification.requestPermission(); } catch { /* */ } }
-    const ms = Math.max(5, Number(a.minutes) * 60) * 1000;
-    setTimeout(() => ctx.emit({ type: "reminder", text: a.text }), ms);
-    return `Hatırlatma kuruldu: ${Math.round(ms / 60000)} dk sonra. (Not: iPhone'da uygulama tamamen kapanırsa çalmaz; PC bağlıysa PC'ye kurdurmak daha güvenilir.)`;
-  });
+  // Kalıcı ajanda (agenda.js): uygulama kapanınca kaybolmaz, PC bağlıysa PC'deki listeyle ortaktır.
+  const agendaOf = (ctx) => ctx.agenda || (ctx.agenda = new Agenda({ fire: (x) => ctx.emit({ type: "reminder", text: x.text }) }).start());
+  add("set_reminder", "Hatırlatma ya da alarm kurar; zamanı gelince Jarvis sesle ve bildirimle söyler, uygulama kapansa da kaybolmaz (kapalıyken geçen, açılınca söylenir). Zamanı when ile ver: \"2026-12-28 09:00\", \"yarın 9\", \"18:30\", \"20 dakika sonra\", \"cuma 14:00\". Kısa süreler için minutes ya da seconds da olur. repeat: daily (her gün), weekdays (hafta içi), weekly, monthly. kind=\"brief\": o saatte hatırlatma yerine günlük brifing verilir (\"her sabah 8'de brifing ver\"). Kullanıcı bir randevu, sınav, son tarih ya da \"unutmayayım\" dediği bir şey anlatırsa kurmayı kendin öner. message kısa olsun (\"Diş hekimi\", \"Çayı kapatın\").",
+    S({ message: P("string", "ne hatırlatılacak"), when: P("string", "ne zaman (tarih-saat ya da söz)"), minutes: P("number", "kaç dakika sonra"), seconds: P("number", "kaç saniye sonra"), repeat: P("string", "tekrar", { enum: ["daily", "weekdays", "weekly", "monthly"] }), kind: P("string", "brief: günlük brifing", { enum: ["brief"] }) }, ["message"]), async (a, ctx) => {
+      if (globalThis.Notification && Notification.permission === "default") { try { Notification.requestPermission(); } catch { /* */ } }
+      return agendaTool(agendaOf(ctx), "set_reminder", a);
+    });
+  add("reminders", "Kurulu hatırlatmalar: action=\"list\" sıradakileri zamanlarıyla verir (\"hatırlatmalarım neler\"), action=\"cancel\" siler (which: adı, sıra numarası ya da \"hepsi\").",
+    S({ action: P("string", "yapılacak iş", { enum: ["list", "cancel"] }), which: P("string", "silinecek hatırlatma: ad, numara ya da hepsi") }), (a, ctx) => agendaTool(agendaOf(ctx), "reminders", a));
 
   // ---------------------------------------------------------- Raspberry Pi
   add("pi_status", "Raspberry Pi durumu (model, sıcaklık, bellek, IP).", S({}), async (_, ctx) => JSON.stringify(await piFetch(ctx, "/info", { timeout: 15000 })));

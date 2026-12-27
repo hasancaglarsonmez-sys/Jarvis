@@ -16,6 +16,8 @@ from typing import Optional
 
 from . import __version__
 from .agent.core import Agent, register_meta_tools
+from .agent import screen
+from .agent.agenda import BRIEF, Agenda, due_text, list_text
 from .agent.events import EventBus
 from .agent import options
 from .agent.intents import FastIntents
@@ -72,6 +74,9 @@ class JarvisCore:
         self.jobs = JobBoard(self.bus)      # uzun işler konuşmayı bekletmeden arka planda sürer
         self.jobs.deliver = self.job_done
         self.agent.jobs = self.jobs
+        self.agenda = Agenda(data_dir() / "agenda.json", self.bus, self.reminder)      # kalıcı hatırlatmalar
+        self.agent.agenda = self.agenda
+        self._said: dict[str, float] = {}      # kendiliğinden söylenenler: aynı söz birkaç pencereden iki kez gelmesin
         from .media import MediaHub
         self.media = MediaHub(self.bus)
         self.agent.media = self.media
@@ -111,6 +116,7 @@ class JarvisCore:
 
         threading.Thread(target=run, daemon=True, name="jarvis-loop").start()
         ready.wait()
+        self.loop.call_soon_threadsafe(self.agenda.start)
         return self.loop
 
     def submit(self, text: str, *, source: str = "ui", session: str = "default",
@@ -144,6 +150,37 @@ class JarvisCore:
             first = " ".join(text.split("\n")[0].split())[:220]
             self.voice.say(first if job.name == "delegate_task" and first
                            else f"{job.title} {'tamamlandı' if job.state == 'done' else 'yapılamadı'} efendim.")
+
+    async def reminder(self, item: dict):
+        """Saati gelen hatırlatma. Günlük brifingi ekran hazırlar (hava, sistem, sıradakiler); ekran yoksa kısası söylenir."""
+        if item.get("kind") == BRIEF:
+            done = await screen.control(self.bus, self.media, action="brief", mode="auto")
+            if done and done[0]:
+                await self.announce(done[1])
+                return
+            await self.announce(f"Brifing saatiniz geldi. {list_text(self.agenda.items, self.address())}")
+            return
+        await self.announce(due_text(item, self.address()))
+
+    def address(self) -> str:
+        return (self.cfg.agent.address or "").strip() or "efendim"
+
+    async def announce(self, text: str, key: str = "", aloud: bool = True) -> bool:
+        """Jarvis'in kendiliğinden söylediği (karşılama, brifing, uyarı, hatırlatma). Canlı Mod açıksa konuşmanın
+        arasında orada, değilse sohbette ve normal sesle. key: aynı uyarı 10 dakika içinde bir kez söylenir."""
+        text, now = str(text or "").strip()[:2000], time.time()
+        if not text or (key and now - self._said.get(key, 0) < 600):
+            return False
+        if key:
+            self._said[key] = now
+        if self.live.tell(text) or self.gpt_live.tell(text):
+            return True
+        self.memory.add_message("default", "assistant", text)
+        await self.bus.emit("assistant_message", text=text, session="care", final=True)
+        v = self.cfg.voice
+        if aloud and self.voice and not self.voice.muted and v.speak_mode != "never" and v.tts_engine != "none":
+            self.voice.say(text)
+        return True
 
     def talking(self) -> bool:
         """Jarvis şu an sesli konuşuyor mu? (normal ses, Canlı Mod)"""

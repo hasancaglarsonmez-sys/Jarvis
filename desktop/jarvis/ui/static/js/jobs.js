@@ -16,6 +16,9 @@ export function finishedText(j, limit = 6000) {
   return `${good ? "[iş bitti]" : "[iş yapılamadı]"} Az önce başlattığın iş (no ${j.id}: ${j.title}, ${Math.round(((j.ended || Date.now()) - j.t0) / 1000)} sn) sonucu:\n${String(j.result?.text || "").slice(0, limit)}\n${good ? "Kullanıcıya sonucu bir-iki kısa cümleyle söyle." : "Kullanıcıya neyin olmadığını dürüstçe, kısaca söyle; istersen başka bir yol öner."}`;
 }
 
+/** Kendiliğinden söylenecek söz (hatırlatma, brifing, uyarı): konuşan modele bildirim (agent/jobs.py care_text). */
+export const careText = (text) => `[bilgi] ${text}\nBunu şimdi kullanıcıya sen söylüyormuş gibi, kısaca ve kendi üslubunla ilet; sayıları ve saatleri değiştirme, bu nottan söz etme.`;
+
 export class Jobs {
   /** emit(ev): ekrana "job" olayı · deliver(job): bitince (yanıtı beklenmeyen iş) nereye söylensin */
   constructor({ emit, deliver } = {}) { this.items = []; this.n = 0; this.out = emit || (() => {}); this.deliver = deliver || null; }

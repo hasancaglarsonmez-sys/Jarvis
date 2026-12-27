@@ -1056,6 +1056,14 @@ class ChatGptLive:
         self._spawn(s, self._turn(s, items))
         return True
 
+    def tell(self, text: str) -> bool:
+        """Hatırlatma, brifing, uyarı: konuşma sürüyorsa Jarvis'in sesiyle orada söylenir."""
+        s = self.session
+        if s is None or s.closing or not s.began:
+            return False
+        self._spawn(s, self.speak(s, text))
+        return True
+
     async def _device_call(self, s: Session, cid: str, name: str, args: dict) -> tuple[str, bool, list]:
         fut = s.calls[cid] = asyncio.get_running_loop().create_future()
         try:

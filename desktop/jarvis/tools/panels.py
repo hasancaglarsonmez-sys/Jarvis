@@ -275,7 +275,7 @@ OS_ACTIONS = ["open_app", "close_window", "minimize_window", "restore_window", "
               "snap_window", "minimize_all", "arrange", "switch_desktop", "move_to_desktop", "notify", "notes",
               "fullscreen", "reset_layout", "second_screen", "glass", "projects", "project_open", "project_view",
               "project_run", "project_steps", "project_part", "project_paint", "clear_screen", "keep_panels",
-              "auto_panels", "voice_help", "hands_free"]
+              "auto_panels", "voice_help", "hands_free", "brief", "quiet"]
 ARRANGE_MODES = ("collage", "tile", "focus", "reset")
 VIEW_MODES = ("explode", "assemble", "render", "lines", "spin", "stop", "zoom_in", "zoom_out", "top", "front",
               "side", "iso", "reset", "body", "circuit")
@@ -296,6 +296,7 @@ _OS_DONE = {
     "clear_screen": "Paneller toplandı.",
     "keep_panels": "Panel açık kalacak.", "auto_panels": "Otomatik panel ayarı değişti.",
     "voice_help": "Sesli komutlar ekranda.", "hands_free": "Eller serbest ayarı değişti.",
+    "brief": "Günün özeti ekranda.", "quiet": "Kendiliğinden konuşma ayarı değişti.",
 }
 
 
@@ -316,6 +317,9 @@ değiştirir: yalnız ekrandaki önizlemedir, projenin dosyası değişmez.
 PANELLER: close_window target="panel", clear_screen (hepsini topla), keep_panels (açık kalsın),
 auto_panels mode=on|task|off, voice_help (söylenebilecekler), hands_free mode=on|off ("Hey Jarvis" deyince
 tek komut yerine kesintisiz konuşma: Canlı Mod).
+GÜN: brief = günün özeti (hava, hatırlatmalar, yarım kalan iş, sistem) ekranda açılır, dönen metni kullanıcıya söyle;
+mode=morning ("günaydın")|night ("iyi geceler")|leave ("ben çıkıyorum")|back ("ben geldim"). quiet = kendiliğinden
+konuşmayı susturur ("beni rahatsız etme"; n: dakika, boşsa 60; mode=off yeniden açar).
 Örnek: "haritayı aç" → open_app target="harita"; "bunu parçala" → project_view mode="explode"; "sohbeti
 büyüt" → maximize_window target="sohbet"; "2. monitörü aç" → second_screen. Uygulamalar: sohbet, canlı
 mod, harita, navigasyon, 3d, kimya, fizik, simülatör, web ajanı, projeler, ekran, eşleştir, ayarlar.
@@ -326,8 +330,8 @@ aracı DEĞİL, PC kontrol araçlarını kullan.""",
       params={
           "action": "yapılacak iş",
           "target": "uygulama, pencere, proje ya da parça adı; pencere işlerinde boşsa odaktaki pencere",
-          "n": "masaüstü numarası (1-4)",
-          "mode": "biçim: arrange, snap_window, project_view, glass ve auto_panels için (yukarıya bak)",
+          "n": "masaüstü numarası (1-4); quiet için dakika",
+          "mode": "biçim: arrange, snap_window, project_view, glass, auto_panels ve brief için (yukarıya bak)",
           "title": "bildirim başlığı",
           "text": "bildirim metni",
           "color": "project_paint için renk: altın, çelik, kırmızı, siyah… (yukarıya bak)",
@@ -338,12 +342,13 @@ async def os_control(action: Literal["open_app", "close_window", "minimize_windo
                                      "fullscreen", "reset_layout", "second_screen", "glass", "projects",
                                      "project_open", "project_view", "project_run", "project_steps",
                                      "project_part", "project_paint",
-                                     "clear_screen", "keep_panels", "auto_panels", "voice_help", "hands_free"],
+                                     "clear_screen", "keep_panels", "auto_panels", "voice_help", "hands_free",
+                                     "brief", "quiet"],
                      target: str = "", n: int = 0,
                      mode: Literal["collage", "tile", "focus", "reset", "explode", "assemble", "render", "lines",
                                    "spin", "stop", "zoom_in", "zoom_out", "top", "front", "side", "iso",
                                    "body", "circuit", "fire", "sim", "sağa", "sola", "yukarı", "aşağı", "ortaya", "more", "less", "on", "task",
-                                   "off"] = "",
+                                   "off", "morning", "night", "leave", "back"] = "",
                      title: str = "", text: str = "", color: str = "", ctx=None) -> ToolResult:
     if action not in OS_ACTIONS:
         return ToolResult.error("Bilinmeyen eylem: " + str(action))

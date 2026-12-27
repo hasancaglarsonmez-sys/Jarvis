@@ -75,7 +75,7 @@ function write(d, key, value) {
  * d: { s: cihaz ayarları | null (PC penceresi: yalnız ekran ayarları), ui: {anahtar: {get,set}}, check(key, value), changed(key, value) }
  */
 export async function run(d, action, key = "", value = "") {
-  const mine = (k) => (d.s ? onPhone(k) : !!table()[k].ui);
+  const mine = (k) => (table()[k].ui ? !!d.ui?.[k] : !!d.s && onPhone(k));
   try {
     if (action === "list") return { ok: true, text: Object.keys(table()).filter(mine).map((k) => `${table()[k].label}: ${show(k, read(d, k))}`).join("\n") };
     const k = find(key); if (!k) return { ok: false, text: `“${key}” diye bir ayar yok. Ayarlar: ${Object.entries(table()).filter(([i]) => mine(i)).map(([i, o]) => `${i} (${o.label})`).join(", ")}` };

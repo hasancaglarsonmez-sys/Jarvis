@@ -231,7 +231,7 @@ class VoiceAssistant:
             self._follow_len = self.cfg.follow_up_seconds
             self._turn_active = True
         elif t == "reminder":
-            self.tts.say(f"Hatırlatma: {ev.get('text', '')}")
+            pass      # app.reminder → announce: Canlı Mod açıksa orada, değilse normal sesle söylenir
 
     # ---------------------------------------------------------------- audio
     def _callback(self, indata, frames, time_info, status):

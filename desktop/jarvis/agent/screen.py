@@ -16,8 +16,8 @@ from .osvoice import lower_tr
 HOST, REMOTE = "host", "remote"   # PC penceresi / bağlı telefon-tablet
 WAIT_S = 10.0                     # arayüzün yanıtı için en uzun bekleme (proje çizimi yüklenebilir)
 # Pencere küçültülmüş/gizliyken de anlamlı olan sözler: önce Jarvis penceresi öne getirilir
-OPENS = {"projects", "project_open", "project_run", "project_steps", "open_app", "voice_help", "switch_desktop", "notes"}
-QUIET = {"clear_screen", "auto_panels", "keep_panels", "second_screen", "hands_free"}
+OPENS = {"projects", "project_open", "project_run", "project_steps", "open_app", "voice_help", "switch_desktop", "notes", "brief"}
+QUIET = {"clear_screen", "auto_panels", "keep_panels", "second_screen", "hands_free", "quiet"}
 
 _FOLD = str.maketrans("ışğüöç", "isguoc")
 _SKIP = {"proje", "projesi", "projeyi", "projem", "projesini"}
@@ -74,12 +74,21 @@ def _clean(s: Any) -> dict:
                     "parts": many(p.get("parts"), 24, 40), "step": t(s.get("step"), 80),
                     "can": [x for x in many(s.get("can"), 8, 8) if x in CAN]} if t(p.get("name"), 60) else None,
         "projects": many(s.get("projects"), 30, 60), "panels": many(s.get("panels"), 8, 60),
+        "care": many(s.get("care"), 7, 220), "resume": "resume" in many(s.get("can"), 8, 8),
     }
 
 
 DECK = ("Telefon sahnesi açık: os_control open_app ile yakın plan, parçalar, görünüşler, kod, bağlantı, işlemler, terminal, "
         "dizin, telemetri, dünya ya da yetenekler penceresi öne gelir; fullscreen sahneyi büyütür, switch_desktop n=3 "
         "projeler, n=4 veri ekranı")
+
+
+def care_block(lines: list[str]) -> list[str]:
+    """Kullanıcının o anki durumu (arayüz gerçek ölçümlerden yazar). Telefon eşi: js/persona.js careBlock"""
+    return ["", "## Kullanıcının durumu", *("- " + x for x in lines), CARE_NOTE] if lines else []
+
+
+CARE_NOTE = "- Bunları sıralamadan, yalnız yeri geldiğinde kullan: yanıtını ve önerini saate, havaya ve yorgunluğa göre ayarla."
 
 
 class Screens:
@@ -112,6 +121,7 @@ class Screens:
             "stage": lambda _q: bool(parts),   # sahnede parçaları olan (boyanabilir, çizilmiş) bir proje var
             "focus": lambda _q: s.get("focus", True),
             "deck": lambda _q: bool(s.get("deck")),   # telefon sahnesi: "terminali aç" oradaki penceredir
+            "resume": lambda _q: bool(s.get("resume")),   # yarım kalmış montaj var: "kaldığımız yerden devam edelim"
             **{k: (lambda _q, k=k: k in can) for k in CAN},   # "ateşle", "devreyi göster", "montajı anlat", "sonraki adım"
         }
 
@@ -137,7 +147,7 @@ class Screens:
                    "açık: arama, hava, plan, kod, devre ve ölçüm sonuçları ekranda kendiliğinden panel olur; aynı "
                    "veriyi show_panel ile ikinci kez açma."))
         out.append("- Kullanıcı \"bunu\", \"şunu\", \"ekrandaki\" derse bunları kasteder; os_control ile yönet.")
-        return "\n".join(out)
+        return "\n".join(out + care_block(s["care"]))
 
 
 async def control(bus, media, *, action: str, target: str = "", n: int = 0, mode: str = "", title: str = "",
@@ -157,7 +167,7 @@ async def control(bus, media, *, action: str, target: str = "", n: int = 0, mode
     except RuntimeError as e:
         return False, str(e)
     res = res if isinstance(res, dict) else {}
-    return res.get("ok") is not False, " ".join(str(res.get("text") or "").split())[:600]
+    return res.get("ok") is not False, " ".join(str(res.get("text") or "").split())[:1600]
 
 
 def sentence(s: str) -> str:

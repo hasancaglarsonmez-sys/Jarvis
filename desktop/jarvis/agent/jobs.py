@@ -104,6 +104,12 @@ def finished_text(job: Job, limit: int = 6000) -> str:
     return f"{head} Az önce başlattığın iş (no {job.id}: {job.title}, {round(job.elapsed)} sn) sonucu:\n{text}\n{how}"
 
 
+def care_text(text: str) -> str:
+    """Kendiliğinden söylenecek söz (hatırlatma, brifing, uyarı): konuşan modele bildirim."""
+    return (f"[bilgi] {text}\nBunu şimdi kullanıcıya sen söylüyormuş gibi, kısaca ve kendi üslubunla ilet; sayıları ve "
+            "saatleri değiştirme, bu nottan söz etme.")
+
+
 class JobBoard:
     def __init__(self, bus):
         self.bus = bus

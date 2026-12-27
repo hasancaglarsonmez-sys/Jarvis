@@ -308,8 +308,12 @@ class Agent:
                 if handled is not None:
                     await self._finish(session, text, handled, started, fast=True)
                     return handled
-            if not images:   # kitaplıktaki projeyi düz isteyen söz: yapay zekâyı beklemez
-                from ..tools import maker
+            if not images:   # hatırlatma ve kitaplıktaki projeyi düz isteyen söz: yapay zekâyı beklemez
+                from ..tools import agenda, maker
+                noted = await agenda.direct(self, text, self._ctx(session, source))
+                if noted is not None:
+                    await self._finish(session, text, noted, started, fast=True)
+                    return noted
                 made = await maker.direct(self, text, self._ctx(session, source))
                 if made is not None:
                     await self._finish(session, text, made, started, fast=True)

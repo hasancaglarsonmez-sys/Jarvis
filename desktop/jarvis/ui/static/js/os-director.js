@@ -194,7 +194,7 @@ export function idlePanels(ctx = {}) {
   if (p?.code?.length > 2) o.push(P("bosta-satir", "chart", "KOD SATIRLARI · " + nm, { chart: "bar", labels: p.code.slice(0, 10).map((c) => base(c.name)), series: [{ name: "Satır", values: p.code.slice(0, 10).map((c) => c.text.split("\n").length) }] }));
   const T = ctx.tele; if (T?.cpu?.length > 12) { const n = Math.min(48, T.cpu.length), cut = (v) => v.slice(-n).map((x) => Math.round(x)); o.push(P("bosta-pc", "chart", "İŞLEMCİ · BELLEK", { chart: "area", unit: "%", labels: Array.from({ length: n }, (_, i) => String(i - n + 1)), series: [{ name: "İşlemci", values: cut(T.cpu) }, { name: "Bellek", values: cut(T.ram) }] })); }
   const done = (ctx.procs || []).filter((q) => q.t1).slice(-8); if (done.length > 2) { const t0 = done[0].t0; o.push(P("bosta-is", "timeline", "SON İŞLER", { unit: " sn", items: done.map((q) => ({ label: toolLabel(q.name), start: Math.round((q.t0 - t0) / 100) / 10, end: Math.round((q.t1 - t0) / 100) / 10, status: q.ok === false ? "fail" : "done" })) })); }
-  if (ctx.reminders?.length) o.push(P("hatirlatma", "list", "HATIRLATICILAR", { items: ctx.reminders.slice(-10) }));
+  if (ctx.reminders?.length) o.push(P("hatirlatma", "list", "SIRADAKİLER", { items: ctx.reminders.slice(0, 10) }));
   if (b?.list?.length > 1) o.push(P("bosta-proje", "list", "PROJELER", { items: b.list.slice(0, 10).map((q, i) => ({ label: q.name, value: (q.files || []).length + " dosya", note: clip(q.description, 80), status: i === b.i ? "active" : "done" })), note: `“${b.list[0].name} projesini göster” diyebilirsiniz` }));
   return o;
 }
@@ -224,7 +224,7 @@ export class Director {
         this.lastAct = t; this.ended = -1e9; this.calls.set(ev.id || ev.name, ev); if (this.calls.size > 24) this.calls.delete(this.calls.keys().next().value);
         this.push(startPanels(ev.name, ev.args, { phone }), ev.name); break;
       case "tool_end": {
-        const c = this.calls.get(ev.id) || this.calls.get(ev.name); this.lastAct = this.ended = t; if (ev.name === "set_reminder" && ev.ok !== false) this.remind(ev, c?.args);
+        const c = this.calls.get(ev.id) || this.calls.get(ev.name); this.lastAct = this.ended = t; if ((ev.name === "set_reminder" || ev.name === "reminders") && ev.ok !== false) this.remind(ev);
         this.push(endPanels(ev.name, c?.args || ev.args, ev, { phone }), ev.name); break;
       }
       case "plan": { this.lastAct = t; const p = this.ctx().planShown ? null : planPanel(ev); if (p) this.push([p], "plan"); break; }
@@ -235,10 +235,12 @@ export class Director {
   }
   /** Yeni istek: önceki görevin panelleri yer açar. */
   fresh() { const t = this.now(); this.until = 0; this.lastAct = this.freshAt = t; this.own = false; this.turn++; for (const w of this.live.values()) w.old = true; this.queue = this.queue.filter((q) => !q.idle); }
-  remind(ev, args = {}) {
-    const m = /(\d\d:\d\d)(?::\d\d)?\s*—\s*(.+)/.exec(ev.result || ""), mins = /(\d+)\s*dk sonra/.exec(ev.result || ""), label = m?.[2] || args.message || args.text; if (!label) return;
-    const at = m?.[1] || (mins ? new Date(Date.now() + mins[1] * 60000).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : ""); this.reminders.push({ label: clip(label, 110), value: at, status: "pending" }); if (this.reminders.length > 12) this.reminders.shift();
-    this.push([P("hatirlatma", "list", "HATIRLATICILAR", { items: this.reminders.slice() })], "set_reminder");
+  /** "Hatırlatma kuruldu: yarın 09:00 — Diş hekimi" ve reminders listesi → SIRADAKİLER paneli (tools/agenda.py, agenda.js aynı biçimi yazar). */
+  remind(ev) {
+    const r = String(ev.result || ""), rows = [...r.matchAll(/^(?:Hatırlatma kuruldu: |\d+\. )(.+?) — (.+)$/gmu)].map((m) => ({ label: clip(m[2], 110), value: m[1], status: "pending" })), gone = /^Silindi: (.+)$/m.exec(r)?.[1].split(", ");
+    if (gone) { this.reminders = this.reminders.filter((x) => !gone.includes(x.label)); return; } if (!rows.length) return;
+    this.reminders = ev.name === "reminders" ? rows : [...this.reminders.filter((x) => !rows.some((y) => y.label === x.label && y.value === x.value)), ...rows].slice(-12);
+    this.push([P("hatirlatma", "list", "SIRADAKİLER", { items: this.reminders.slice(), dup: ev.name === "reminders" })], ev.name);
   }
   push(list, from = "", idle = false) { for (const p of list || []) this.queue.push({ p: { ...p, id: "oto-" + p.id, auto: true, idle }, from, idle }); if (this.queue.length > 8) this.queue.splice(0, this.queue.length - 8); }
   drop(id) { this.live.delete(id); this.close(id); }
@@ -279,7 +281,7 @@ export class Director {
     // toplama: görev bitince 45 sn, boştakiler 24 sn sonra
     for (const [id, w] of this.live) { if (w.keep) continue; if (w.idle ? t - w.t > 24000 || (w.old && t - this.freshAt > 9000) : !c.busy && (w.old ? t - this.lastAct > 9000 : t - Math.max(w.t, this.ended) > 45000)) { this.drop(id); break; } }
     if (mode === "all" && !this.queue.length && !c.busy && c.idleOk !== false && t - this.lastAct > 20000 && t > this.idleAt && ![...this.live.values()].some((w) => !w.idle && !w.keep)) {
-      const all = idlePanels({ ...c, reminders: this.reminders, turn: this.idleN }); this.idleAt = t + (all.length > 2 ? 13000 : 70000);
+      const all = idlePanels({ ...c, reminders: c.reminders || this.reminders, turn: this.idleN }); this.idleAt = t + (all.length > 2 ? 13000 : 70000);
       if (all.length) { let q = all[this.idleN++ % all.length]; if (this.live.has("oto-" + q.id)) q = all[this.idleN++ % all.length]; if (!this.live.has("oto-" + q.id)) this.push([q], "boşta", true); }
     }
   }
