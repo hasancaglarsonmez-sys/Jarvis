@@ -1,7 +1,9 @@
 // Jarvis kişiliği ve ev bilgileri (telefon tarafı).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PERSONA, personaBlock, personaReminder, homeBlock, updateHome, HOME_KEYS } from "../../jarvis/ui/static/js/persona.js";
+import { readFileSync } from "node:fs";
+import { PERSONA, denies, personaBlock, personaReminder, homeBlock, updateHome, HOME_KEYS } from "../../jarvis/ui/static/js/persona.js";
+import { historyFor } from "../../jarvis/ui/static/js/store.js";
 
 test("kişilik bloğu: hitap ve mizah dozu", () => {
   const p = personaBlock({ address: "patron", wit: "çok", note: "sabahları kısa konuş" });
@@ -36,4 +38,12 @@ test("son hatırlatma: istemin sonuna, hitapla", () => {
   assert.match(r, /^## Son hatırlatma/);
   assert.match(r, /HER yanıtta en az bir kez "patron"/);
   assert.match(personaReminder({}), /"efendim"/);
+});
+
+test("\"Jarvis değilim, ChatGPT'yim\": yakalanır ve modele örnek olarak verilmez (Python ile ortak liste)", () => {
+  const rows = JSON.parse(readFileSync(new URL("../fixtures/identity.json", import.meta.url), "utf8"));
+  assert.deepEqual(rows.wrong.filter((s) => !denies(s)), []);
+  assert.deepEqual(rows.fine.filter((s) => denies(s)), []);
+  assert.deepEqual(historyFor([{ role: "user", text: "Selam" }, { role: "assistant", text: rows.wrong[0] }, { role: "assistant", text: "Buyurun, efendim." }]),
+    [{ role: "user", text: "Selam" }, { role: "assistant", text: "Buyurun, efendim." }]);
 });

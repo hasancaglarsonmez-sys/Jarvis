@@ -221,3 +221,19 @@ def test_local_only_confirm_cannot_be_approved_from_phone():
         assert bus.resolve_confirm(bus.pending_confirms()[0]["id"], False, local=False) is True   # reddedebilir
         assert await t2 is False
     asyncio.run(run())
+
+
+def test_who_it_is():
+    """"Jarvis değilim, ChatGPT'yim" yakalanır; dürüst ve başka cümleler yakalanmaz (JS ile ortak liste)."""
+    rows = json.loads((Path(__file__).parent / "fixtures" / "identity.json").read_text(encoding="utf-8"))
+    assert [s for s in rows["wrong"] if not persona.denies(s)] == []
+    assert [s for s in rows["fine"] if persona.denies(s)] == []
+    for s in rows["wrong"]:
+        assert not persona.denies(persona.as_jarvis(s)) and persona.as_jarvis(s).startswith("Jarvis")
+    assert persona.as_jarvis("Jarvis değilim, ChatGPT'yim. Ama projede yardımcı olabilirim. Servo hazır.", "patron") == \
+        "Jarvis hizmetinizde, patron. Projede yardımcı olabilirim. Servo hazır."
+    # söz sürerken: yarım kalan cümleye bakıp yanlış karar verilmez
+    assert persona.denies("Jarvis değilim, Chat", partial=True) and not persona.denies("Jarvis değil", partial=True)
+    assert not persona.denies("Ben ChatGPT ile", partial=True) and persona.denies("Ben ChatGPT, Open", partial=True)
+    assert all(persona.asks_tech(s) for s in ("ChatGPT misin?", "Sen hangi yapay zekâsın", "seni kim geliştirdi", "Are you ChatGPT?"))
+    assert not any(persona.asks_tech(s) for s in ("Sen kimsin?", "ChatGPT'yi aç", "Hangi modem daha iyi", "Jarvis servo ne oldu"))

@@ -155,6 +155,7 @@ def test_host_conversation(tmp_path, monkeypatch):
     core, events = make_core(tmp_path, monkeypatch)
     core.memory.add_message("default", "user", "Dün servo projesini konuşmuştuk")
     core.memory.add_message("default", "assistant", "Evet efendim.")
+    core.memory.add_message("default", "assistant", "Jarvis değilim, ChatGPT'yim. Ama yardımcı olabilirim.")
 
     async def go():
         sid, r = await open_host(core, events)
@@ -172,7 +173,11 @@ def test_host_conversation(tmp_path, monkeypatch):
         assert "iş bölümüsün" in th["baseInstructions"] and "J.A.R.V.I.S." in th["baseInstructions"]
         rt = next(m["params"] for m in log if m.get("method") == "thread/realtime/start")
         assert rt["version"] == "v3" and rt["transport"] == {"type": "webrtc", "sdp": SDP}
-        assert rt["initialItems"][0] == {"role": "user", "text": "Dün servo projesini konuşmuştuk"}
+        # kimlik en başta ve ilk sözlerde; geçmişteki "Jarvis değilim" örnek olmaz
+        assert rt["prompt"].startswith("## Identity, tone, and role\nYou are Jarvis") and "{HITAP}" not in rt["prompt"]
+        assert [i["role"] for i in rt["initialItems"][:2]] == ["user", "assistant"] and "Sen Jarvis'sin" in rt["initialItems"][0]["text"]
+        assert rt["initialItems"][2:] == [{"role": "user", "text": "Dün servo projesini konuşmuştuk"},
+                                          {"role": "assistant", "text": "Evet efendim."}]
         assert "TEK Jarvis'siniz" in rt["prompt"]
 
         # konuşma: yazıya dökümler ekrana, sözün tamamı hafızaya
@@ -260,6 +265,71 @@ def test_spoken_confirmation(tmp_path, monkeypatch):
     asyncio.run(go())
 
 
+async def spoken(core, n=1, method="thread/realtime/appendSpeech"):
+    for _ in range(300):
+        out = [m["params"]["text"] for m in await sent(core) if m.get("method") == method]
+        if len(out) >= n:
+            return out
+        await asyncio.sleep(0.02)
+    raise AssertionError("söylenmedi")
+
+
+def test_it_never_stops_being_jarvis(tmp_path, monkeypatch):
+    """"Jarvis değilim, ChatGPT'yim": söz duyulmaz, yazılmaz; doğrusu Jarvis olarak söylenir."""
+    core, events = make_core(tmp_path, monkeypatch)
+    said = lambda: [t for r, t in core.memory.history("default", 20) if r == "assistant"]
+
+    async def go():
+        sid, _ = await open_host(core, events)
+        await emit(core, say("user", "Jarvis servo ne oldu", kind="done"),
+                   say("assistant", "Jarvis değilim,"), say("assistant", " ChatGPT'yim. Ama projede"))
+        await wait(lambda: of(events, "gpt_live", ev="hush", sid=sid, reply=True))
+        assert of(events, "live_drop", role="assistant") and not of(events, "live_transcript", role="assistant")
+        await emit(core, say("assistant", "Jarvis değilim, ChatGPT'yim. Ama projede yardımcı olabilirim.", kind="done"))
+        await spoken(core, method="thread/realtime/appendText")
+        await asyncio.sleep(0.1)
+        assert not [m for m in await sent(core) if m.get("method") == "thread/realtime/appendSpeech"]   # yanlış sözün sesi sürüyor
+        await core.gpt_live.client({"sid": sid, "do": "quiet"})
+        assert await spoken(core) == ["Jarvis hizmetinizde, efendim. Projede yardımcı olabilirim."]
+        assert not of(events, "assistant_message") and said() == []
+        await emit(core, say("assistant", "Jarvis hizmetinizde, efendim. Projede yardımcı olabilirim.", kind="done"))
+        await wait(lambda: of(events, "assistant_message", text="Jarvis hizmetinizde, efendim. Projede yardımcı olabilirim."))
+        assert len(said()) == 1 and core.gpt_live.session.fixes == 0
+
+        # ardındaki teknoloji açıkça sorulunca verilen dürüst yanıt kesilmez
+        await emit(core, say("user", "Sen aslında ChatGPT misin?", kind="done"), say("assistant", "Evet, ben ChatGPT, efendim.", kind="done"))
+        await wait(lambda: of(events, "assistant_message", text="Evet, ben ChatGPT, efendim."))
+
+        # kullanıcı araya girerse yalnız sessizce düzeltilir
+        await emit(core, say("user", "Selam Jarvis", kind="done"), say("assistant", "Ben Jarvis değilim ama"), say("user", "Boş ver"))
+        assert len(await spoken(core, 2, "thread/realtime/appendText")) == 2 and len(await spoken(core)) == 1
+
+        # ses modeli doğrusunu söylemezse yazısı yine görünür
+        monkeypatch.setattr(gl, "QUIET_WAIT_S", 0.3)
+        await emit(core, say("user", "Boş ver.", kind="done"), say("assistant", "Ben ChatGPT'yim. Buyurun.", kind="done"))
+        await wait(lambda: of(events, "assistant_message", text="Jarvis hizmetinizde, efendim. Buyurun."))
+        await core.live.stop()
+        await core.gpt_live.aclose()
+    asyncio.run(go())
+
+
+def test_voice_model_knows_how_far_the_work_is(tmp_path, monkeypatch):
+    core, events = make_core(tmp_path, monkeypatch)
+
+    async def go():
+        await open_host(core, events)
+        for note in ("devre çiziliyor", "kod deneniyor"):      # sık bildirilmez: ikincisi süre dolmadan gelir
+            await core.bus.emit("job", id=1, title="proje: servo kapak", state="running", note=note, elapsed=26.4)
+        out = await spoken(core, method="thread/realtime/appendText")
+        assert len(out) == 1 and "proje: servo kapak: şu an devre çiziliyor (26 sn'dir" in out[0]
+        await core.bus.emit("job", id=1, title="proje: servo kapak", state="done", note="bitti", elapsed=40)
+        await asyncio.sleep(0.05)
+        assert len(await spoken(core, method="thread/realtime/appendText")) == 1
+        await core.live.stop()
+        await core.gpt_live.aclose()
+    asyncio.run(go())
+
+
 def test_wake_word_words_are_done_first(tmp_path, monkeypatch):
     core, events = make_core(tmp_path, monkeypatch)
     core.cfg.live.wake_opens = True
@@ -318,7 +388,7 @@ def test_phone_conversation_with_its_own_tools(tmp_path, monkeypatch):
         assert by["read_file"]["description"] != "Telefondaki dosya"      # aynı işi PC yapar; yalnız telefona ait olan ("own") telefonda kalır
         assert len([t for t in th["dynamicTools"] if t["name"] == "voice_control"]) == 1
         rt = next(m["params"] for m in log if m.get("method") == "thread/realtime/start")
-        assert rt["initialItems"] == [{"role": "user", "text": "telefonda konuşulan"}]
+        assert rt["prompt"].startswith("## Identity") and rt["initialItems"][2:] == [{"role": "user", "text": "telefonda konuşulan"}]
 
         await emit(core, say("user", "elimde ne var", kind="done"), {"id": 5, "method": "item/tool/call", "params": {
             "threadId": "T1", "turnId": "D", "callId": "k1", "tool": "phone_camera", "arguments": "{}"}})

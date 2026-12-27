@@ -121,6 +121,23 @@ test("dış sesle konuşur: yazıyı seçilen sesle söyler, modelin sesi duyulm
   await live.stop();
 });
 
+test("geri alınan söz (\"Jarvis değilim\") duyulmaz; bitince PC'ye bildirilir, doğrusu duyulur", async () => {
+  browser(); const v = new Voice(), { live, pc, events } = make({ speech: () => v });
+  const say = (ev, o) => live.on({ type: "gpt_live", sid: live.sid, ev, ...o });
+  await live.start();
+  // dış ses: yalnız doğrusu söylenir
+  say("live_transcript", { role: "assistant", text: "Şey, " }); say("hush", { reply: true }); say("live_drop", { role: "assistant", text: "Şey, Jarvis değilim," });
+  assert.equal(events.at(-1).type, "live_drop");
+  say("live_transcript", { role: "assistant", text: "Jarvis hizmetinizde, efendim. " });
+  await until(() => v.said.length === 1); assert.deepEqual(v.said, ["Jarvis hizmetinizde, efendim."]);
+  // modelin kendi sesi: yazı sesten önce gelir; ses başlamadan da kısılır, susunca açılır
+  live.speech = () => null; live.refreshVoice(); await until(() => pc.did("quiet").length === 1); assert.equal(live.ownGain.gain.value, 1);
+  say("hush", { reply: true }); assert.equal(live.ownGain.gain.value, 0);
+  await wait(150); assert.equal(live.ownGain.gain.value, 0); ownLevel = 0.1; await wait(1700); assert.equal(live.ownGain.gain.value, 0);
+  assert.equal(pc.did("quiet").length, 1); ownLevel = 0; await until(() => pc.did("quiet").length === 2); assert.equal(live.ownGain.gain.value, 1);
+  await live.stop();
+});
+
 test("bağlantı koparsa sessizce yenilenir; PC yoksa kapanır", async () => {
   browser(); const { live, pc, events } = make();
   await live.start(); const first = live.sid;

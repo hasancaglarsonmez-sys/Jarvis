@@ -5,7 +5,7 @@ import { filmBoot } from "./os-boot.js";
 import { PROBES } from "./os-code.js";
 import { filmTheme } from "./film.js";
 import { loadSettings, saveSettings, memory, fs, profileOf, applyProfile, profileEmpty, mergeHistory, outbox, flushOutbox, pcCache } from "./store.js";
-import { careBlock, personaBlock, personaReminder, homeBlock } from "./persona.js";
+import { careBlock, denies, personaBlock, personaReminder, homeBlock } from "./persona.js";
 import { PCBackend } from "./backend-pc.js";
 import { LocalBackend } from "./backend-local.js";
 import { DeviceVoice } from "./voice.js";
@@ -45,7 +45,7 @@ async function probeSameOrigin() {
   } catch { return null; }
 }
 
-export const UI_VERSION = "1.10.1";
+export const UI_VERSION = "1.10.2";
 
 async function start() {
   backgroundFx(document.getElementById("fx"));
@@ -567,7 +567,7 @@ async function start() {
       if (ev.type === "online" || ev.type === "offline" || ev.type === "unauthorized") return onPcConn(ev);
       if (ev.type === "live_state" && st.mode === "host") { st.pcLive = ev.active; onLiveState(ev); if (!ev.active && st.hostCam) hostCam(false); }
       if (ev.type === "live_transcript" && ev.role === "user" && st.hostCam) st.hostCam.lastUser = performance.now();
-      if (st.mode === "host" && st.gpt?.active && /^(live_transcript|assistant_message)$/.test(ev.type) && (ev.type === "live_transcript" || ev.provider === "chatgpt-live")) st.gpt.heard(ev.type, ev);
+      if (st.mode === "host" && st.gpt?.active && /^(live_transcript|live_drop|assistant_message)$/.test(ev.type) && (ev.type !== "assistant_message" || ev.provider === "chatgpt-live")) st.gpt.heard(ev.type, ev);
       if (ev.type === "voice_state" && st.mode === "host") { st.pcMuted = !!ev.muted; ui.setSpeakBtn(); }
       if (ev.type === "profile_changed" && st.mode === "device") { applyProfile(settings, ev.profile); saveSettings(settings); st.local?.reload(settings); }
       if (st.active === st.pc || FROM_PC_WHEN_LOCAL.has(ev.type) || (ev.prefer === "remote" && app.sentRecently()) || (ev.type === "assistant_message" && ev.session === "webagent")) {
@@ -744,7 +744,7 @@ async function start() {
     const seen = new Set(), facts = [];
     for (const f of [...ctx.facts.map((x) => x.text), ...memory.facts().map((x) => x.text)]) if (f && !seen.has(f)) { seen.add(f); facts.push(f); }
     const factText = facts.slice(-40).map((f) => "- " + f).join("\n");
-    const recent = mergeHistory(memory.history(), ctx.history || []).slice(-30)
+    const recent = mergeHistory(memory.history(), ctx.history || []).slice(-30).filter((m) => m.role === "user" || !denies(m.text))
       .map((m) => `- ${m.role === "user" ? "Kullanıcı" : "Jarvis"}: ${String(m.text).replace(/\s+/g, " ").slice(0, 360)}`).join("\n");
     const home = homeBlock(settings.home);
     return `${personaBlock({ address: settings.address, wit: settings.wit, note: settings.personaNote })}

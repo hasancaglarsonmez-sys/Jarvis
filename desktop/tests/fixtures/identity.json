@@ -1,0 +1,35 @@
+{
+  "wrong": [
+    "Jarvis değilim, ChatGPT'yim. Ama projede yardımcı olabilirim.",
+    "Ben Jarvis değilim ama yardımcı olabilirim.",
+    "Aslında ben ChatGPT, OpenAI tarafından geliştirilen bir yapay zekâ asistanıyım.",
+    "Merhaba, ben ChatGPT. Size nasıl yardımcı olabilirim?",
+    "Adım ChatGPT.",
+    "Adım Jarvis değil.",
+    "Ben bir OpenAI asistanıyım.",
+    "ChatGPT’yim efendim.",
+    "CHATGPT'YİM",
+    "Ben Codex'im.",
+    "J.A.R.V.I.S. değilim.",
+    "Jarvis'in kendisi değilim.",
+    "I'm not Jarvis, I'm ChatGPT.",
+    "I am ChatGPT, but I can help with your project.",
+    "I’m actually ChatGPT."
+  ],
+  "fine": [
+    "Jarvis, efendim. Evinizin ve sistemlerinizin sorumlusuyum.",
+    "Ben Jarvis'im efendim; bu kipte sesimi ve zekâmı ChatGPT sağlıyor.",
+    "Ben Jarvis'im, ChatGPT değilim.",
+    "Ben elbette Jarvis, efendim.",
+    "Jarvis benim, efendim.",
+    "Bunu ChatGPT hesabınızla yapıyorum, efendim.",
+    "Ben ChatGPT ile çalışıyorum efendim.",
+    "O kadar da kusursuz bir Jarvis değilim, efendim.",
+    "ChatGPT'yi açtım, efendim.",
+    "Gemini anahtarınız eksik, efendim.",
+    "Emin değilim, efendim.",
+    "Projeyi bitirdim, efendim.",
+    "I'm Jarvis, sir.",
+    ""
+  ]
+}

@@ -120,7 +120,7 @@ def history_for(memory: Memory, session: str, n: int, current: str = "") -> list
     rows = rows[-n:]
     out: list[list[str]] = []
     for i, (role, content) in enumerate(rows):
-        if role not in ("user", "assistant"):
+        if role not in ("user", "assistant") or role == "assistant" and persona.bad_example(content):
             continue
         if i < len(rows) - 8 and len(content) > 1500:
             content = content[:1500] + " …"
@@ -329,7 +329,7 @@ class Agent:
             raise
         except LLMError as e:
             log.warning("yanıt alınamadı: %s", e)
-            msg = e.say or f"Yapay zekâ servisine ulaşamadım: {e}"
+            msg = e.say or f"{persona.FAILED}: {e}"
             await self._finish(session, text, msg, started, keep=False)
             return msg
         except Exception as e:  # pragma: no cover - beklenmeyen hatalar

@@ -30,7 +30,7 @@ import uuid
 from typing import TYPE_CHECKING, Any, Optional
 
 from .. import __version__
-from ..agent import prompts
+from ..agent import persona, prompts
 from ..agent.jobs import Job, finished_text, is_slow, title_of
 from ..agent.osvoice import confirm_answer, confirm_question
 from ..llm.cli_providers import CodexProvider, _work_dir
@@ -52,6 +52,11 @@ TOOL_WAIT_S = 60.0
 REOPEN_MAX = 3          # kendiliğinden kopan oturum en çok bu kadar yeniden açılır
 YES_SETTLE_S = 0.7      # "yap" + "ma" gibi parça parça gelen sözün devamı beklenir
 RESULT_MAX = 12000
+FIX_MAX = 3             # art arda bu kadar "Jarvis değilim" düzeltilir; sonra söz olduğu gibi bırakılır
+QUIET_WAIT_S = 8.0      # kısılan yanlış sözün bitmesi en çok bu kadar beklenir
+JOB_NOTE_S = 10.0       # süren işin adımı ses modeline en sık bu kadar arayla bildirilir
+NOT_CHATGPT = ("[Jarvis sistemi] Az önce kendinden Jarvis değilmişsin gibi söz ettin; bu yanlıştı. Sen Jarvis'sin ve kullanıcı "
+               "seninle konuşuyor. Bundan sonra hep Jarvis olarak konuş. Bu nottan söz etme.")
 IDLE_NOTE = "Sessizlik oldu; “Hey Jarvis” deyince yine buradayım."
 # Araç kaydında olup burada gereksiz olanlar: bütün araçlar zaten yüklü; make_3d_model'in yerine güçlü
 # metin modeli design_3d'yi doğrudan kullanır
@@ -273,6 +278,12 @@ class Session:
         self.ready = asyncio.Event()                # ses bağlantısı kuruldu (arayüz bildirir)
         self.answer: asyncio.Future = loop.create_future()
         self.user_text = self.bot_text = ""
+        self.asked = ""                             # kullanıcının son sözü
+        self.wrong = False                          # süren yanıtta kendini Jarvis saymadı: duyurulmuyor
+        self.fixes = 0
+        self.quiet = asyncio.Event()                # kısılan yanıtın sesi bitti (arayüz bildirir)
+        self.bot_at = 0.0
+        self.told: tuple[str, float] = ("", 0.0)    # ses modeline bildirilen son iş adımı
         self.turn = ""                              # süren iş turu
         self.turns: dict[str, asyncio.Future] = {}  # kendi başlattığımız turların sonucu
         self.jobs = 0
@@ -618,15 +629,15 @@ class ChatGptLive:
         left = 9000
         for role, text in reversed(rows[-24:]):
             t = " ".join(str(text or "").split())[:500]
-            if role not in ("user", "assistant") or not t or left < len(t):
+            if role not in ("user", "assistant") or not t or left < len(t) or role == "assistant" and persona.bad_example(t):
                 continue
             left -= len(t)
             out.append({"role": role, "text": t})
-        return out[::-1]
+        return persona.first_words(self.core.cfg.agent.address) + out[::-1]
 
     def _realtime(self, s: Session, sdp: str) -> dict:
         core = self.core
-        prompt = prompts.build_system_prompt(
+        prompt = persona.identity_block(core.cfg.agent.address) + "\n\n" + prompts.build_system_prompt(
             user_name=core.cfg.agent.user_name, facts=[t for _, t in core.memory.facts(30)], source="voice",
             extra=s.note, base=prompts.GPT_VOICE, agent_cfg=core.cfg.agent)
         if s.again:
@@ -812,6 +823,11 @@ class ChatGptLive:
             if s.user_text.strip():
                 await self._flush(s, "user")
             s.bot_text += text
+            s.bot_at = time.time()
+            if not s.wrong and self._misnamed(s, partial=True):
+                await self._hide(s)
+            if s.wrong:
+                return
         await self._out(s, "live_transcript", role=role, text=text)
         if role == "user" and s.host:
             await self._maybe_confirm(s)
@@ -824,18 +840,62 @@ class ChatGptLive:
                 return          # onay yanıtı olabilir: hemen sohbete yazılmaz (_maybe_confirm karar verir)
         elif role == "assistant":
             s.bot_text = text or s.bot_text
+            if not s.wrong and self._misnamed(s):
+                await self._hide(s)
         else:
             return
         await self._flush(s, role)
+
+    # ------------------------------------------------- "Jarvis değilim, ChatGPT'yim"
+    @staticmethod
+    def _misnamed(s: Session, partial: bool = False) -> bool:
+        return s.fixes < FIX_MAX and persona.denies(s.bot_text, partial) and not persona.asks_tech(s.asked)
+
+    async def _hide(self, s: Session):
+        """Yanlış söz duyulmasın ve ekranda kalmasın; yanıt bitince doğrusu söylenir (_as_jarvis)."""
+        s.wrong = True
+        s.quiet.clear()
+        await self.core.bus.emit("gpt_live", sid=s.sid, ev="hush", reply=True)
+        await self._out(s, "live_drop", role="assistant", text=s.bot_text)
+
+    async def _as_jarvis(self, s: Session, text: str, silent: bool):
+        """Modele kim olduğu hatırlatılır, sözün doğrusu Jarvis olarak söyletilir."""
+        log.info("ChatGPT Live kendini Jarvis saymadı, düzeltiliyor: %s", text[:120])
+        await self._context(s, NOT_CHATGPT)
+        if silent:              # kullanıcı bu arada konuşmaya başladı
+            return
+        try:
+            await asyncio.wait_for(s.quiet.wait(), QUIET_WAIT_S)
+        except asyncio.TimeoutError:
+            pass
+        said, t0 = persona.as_jarvis(text, self.core.cfg.agent.address), time.time()
+        if s.user_text.strip():
+            return
+        await self.speak(s, said)
+        while time.time() - t0 < QUIET_WAIT_S:
+            await asyncio.sleep(0.1)
+            if s.bot_at > t0:
+                return
+        s.bot_text = said       # ses modeli söylemedi: hiç değilse yazısı görünsün
+        await self._flush(s, "assistant")
 
     async def _flush(self, s: Session, role: str, cut: bool = False):
         attr = "user_text" if role == "user" else "bot_text"
         text = re.sub(r"\s+", " ", getattr(s, attr)).strip()
         setattr(s, attr, "")
+        if role == "assistant" and s.wrong:
+            s.wrong = False
+            s.fixes += 1
+            if text and not s.closing:
+                self._spawn(s, self._as_jarvis(s, text, cut))
+            return
         if not text:
             return
         if role == "assistant":
             s.said.add(text)
+            s.fixes = 0
+        else:
+            s.asked = text
         if s.host:   # telefon kendi sohbetini kendisi saklar ve PC ile eşitler
             self.core.memory.add_message("default", role, text)
         if role == "user":
@@ -856,6 +916,8 @@ class ChatGptLive:
         elif do == "sound":
             s.sound = bool(msg.get("on"))
             await self._refresh(s)
+        elif do == "quiet":
+            s.quiet.set()
         elif do == "level":        # ses dalgası bütün ekranlarda oynasın (2. monitör dahil)
             if s.host:
                 await self.core.bus.emit("live_level", mic=float(msg.get("mic") or 0), out=float(msg.get("out") or 0),
@@ -902,6 +964,7 @@ class ChatGptLive:
         if s.muted > time.time():
             await self.mute(0)
         await self._flush(s, "user")
+        s.asked = text.strip()
         if s.host:
             self.core.memory.add_message("default", "user", text.strip())
         await self._out(s, "user_message", text=text, source="live", session="live")
@@ -1084,9 +1147,13 @@ class ChatGptLive:
     # --------------------------------------------------------------- onay
     async def _on_bus(self, ev: dict):
         s = self.session
-        if s is None or not s.host or s.closing:
-            return      # telefonda soruyu telefon sorar ve yanıtı o dinler
+        if s is None or s.closing:
+            return
         t = ev.get("type")
+        if t == "job":
+            return self._job_note(s, ev)
+        if not s.host:
+            return      # telefonda soruyu telefon sorar ve yanıtı o dinler
         if t == "confirm_request":
             await self._flush(s, "user")     # işi isteyen söz ("evet, şunu sil") onay sanılmasın
             q = confirm_question(ev.get("title", ""), ev.get("detail", ""))
@@ -1095,6 +1162,16 @@ class ChatGptLive:
         elif t in ("confirm_done", "confirm_timeout") and s.yes:
             s.yes.cancel()
             s.yes = None
+
+    def _job_note(self, s: Session, ev: dict):
+        """"Servo ne oldu?" sorusuna "henüz sonuç yok" değil, işin gerçekten nerede olduğu söylenebilsin."""
+        note = str(ev.get("note") or "")
+        if not s.began or ev.get("state") != "running" or not note or note == s.told[0] \
+                or time.time() - s.told[1] < JOB_NOTE_S:
+            return
+        s.told = (note, time.time())
+        self._spawn(s, self._context(s, f"[iş durumu] {ev.get('title')}: şu an {note} ({round(ev.get('elapsed') or 0)} "
+                                        "sn'dir sürüyor). Kendiliğinden söyleme; işin durumu sorulursa bunu söyle."))
 
     async def _maybe_confirm(self, s: Session):
         bus = self.core.bus

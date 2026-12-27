@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ..agent import prompts
 from ..agent.jobs import Job, care_text, finished_text, is_slow, title_of
 from ..agent.osvoice import confirm_answer, confirm_question
+from ..agent.persona import bad_example
 from ..llm.gemini import function_declarations, learn_refused
 from ..llm.types import ToolSpec
 from ..tools.registry import ToolResult
@@ -667,7 +668,8 @@ class LiveSession:
         recent = core.memory.history("default", 30)
         extra = ""
         if recent:
-            lines = [("Kullanıcı" if r == "user" else "Jarvis", " ".join(t.split())[:360]) for r, t in recent]
+            lines = [("Kullanıcı" if r == "user" else "Jarvis", " ".join(t.split())[:360]) for r, t in recent
+                     if r == "user" or not bad_example(t)]
             extra = ("## Son konuşma (yazılı sohbet ve önceki Canlı Mod oturumları; daha eskisi için "
                      "conversation_search)\n" + "\n".join(f"- {who}: {t}" for who, t in lines))
         seen = core.agent.screens.prompt(screen)

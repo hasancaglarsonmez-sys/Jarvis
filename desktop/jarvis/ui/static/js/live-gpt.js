@@ -11,6 +11,7 @@ const TICK_MS = 100;
 const OPEN_MS = 20000;    // ses bağlantısı bu sürede kurulmazsa vazgeçilir
 const GONE_MS = 5000;     // bağlantı bu kadar kopuk kalırsa yenilenir
 const GATHER_MS = 600;
+const REPLY_MS = 1500;    // kısılan yanıtın sesi en geç bu kadar sonra başlar
 // Aynı işi PC'nin araçları daha iyi yapıyor (dosyalar, projeler, web); telefonunki sunulmaz
 const PC_BETTER = new Set(["pc_task", "web_search", "read_url", "simulate_circuit", "save_file", "list_files"]);
 
@@ -39,7 +40,7 @@ export class GptLive extends WebLive {
     super(o);
     this.where = o.where || "device"; this.sid = o.sid || newId(); this.info = {}; this.model = "ChatGPT Live"; this.tools = o.tools || [];
     this.peer = this.mic = null; this.ownAt = -1e9; this.sounding = this.hushed = this.direct = this.writing = this.skip = false;
-    this.micLevel = 0; this.statLevel = 0; this.energy = null; this.dumb = 0; this.beat = 0; this.holdUntil = 0; this.turnOver = true;
+    this.quietAt = 0; this.micLevel = 0; this.statLevel = 0; this.energy = null; this.dumb = 0; this.beat = 0; this.holdUntil = 0; this.turnOver = true;
     const { speech, timbre } = o;
     this.lookOnly = true;      // ses modeli görüntüyü sürekli almaz: sorulunca bakılır, kendiliğinden yorum yapılmaz
     this.speech = () => speech?.(this.info) || null; this.timbre = () => timbre?.(this.info) || "jarvis";
@@ -197,7 +198,7 @@ export class GptLive extends WebLive {
     const now = performance.now();
     if (this.ownLevel() > LOUD) this.ownAt = now;
     const own = now - this.ownAt < QUIET_MS;
-    if (this.hushed && !own) { this.hushed = false; this.applyGain(); }
+    if (this.hushed && !own && now > this.quietAt) { this.hushed = false; this.applyGain(); this.tell("quiet"); }
     const on = this.line ? !!(this.sources.length || this.line.busy) : own && !this.hushed;
     if (on !== this.sounding) { this.sounding = on; this.tell("sound", { on }); }
     const out = this.direct ? (on ? this.statLevel : 0) : this.outNow() / 32767;
@@ -222,6 +223,8 @@ export class GptLive extends WebLive {
     super.hush(); if (this.writing) this.skip = true;
     if (this.peer && performance.now() - this.ownAt < QUIET_MS) { this.hushed = true; this.applyGain(); }
   }
+  /** Süren yanıt hiç duyulmasın: yazısı sesinden önce gelebilir, o yüzden ses henüz çıkmasa da kısılır. Bitince PC'ye bildirilir. */
+  hushReply() { this.hush(); this.hushed = true; this.quietAt = performance.now() + REPLY_MS; this.applyGain(); }
   lineFailed(e) { super.lineFailed(e); this.applyGain(); }
   refreshVoice() {
     this.tone?.setMode(this.timbre()); if (!this.active) return;
@@ -238,12 +241,12 @@ export class GptLive extends WebLive {
       this.writing = true; if (!this.skip) this.line?.push(ev.text);
     } else if (type === "assistant_message") {
       this.botLog.add(ev.text); if (!this.skip) this.line?.end(); this.writing = this.skip = false;
-    }
+    } else if (type === "live_drop" && ev.role === "assistant") this.writing = this.skip = false;   // söz geri alındı: doğrusu ayrıca söylenir
   }
   /** PC'den bu oturuma gelen olay. */
   on({ type: _t, sid: _s, ev, ...data }) {
     if (ev === "closed") return this.closed(data);
-    if (ev === "hush") return this.hush();
+    if (ev === "hush") return data.reply ? this.hushReply() : this.hush();
     if (ev === "mute") return this.mute(data.ms || 0);
     if (ev === "voice") { Object.assign(this.info, data); if (data.sensitivity) this.gate.setSensitivity(data.sensitivity); return this.refreshVoice(); }
     if (ev === "tool") return this.deviceTool(data);

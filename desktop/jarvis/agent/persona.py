@@ -3,6 +3,7 @@ Arayüz eşi: ui/static/js/persona.js (PERSONA metni birebir aynı tutulur; test
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 PERSONA = """## Kimliğin: J.A.R.V.I.S.
@@ -105,6 +106,85 @@ def persona_reminder(address: str = "efendim") -> str:
             f"HER yanıtta en az bir kez \"{address}\" diye hitap et. Önce asıl ihtiyacını düşün, sonucu başta söyle, "
             "işi yarım bırakma. Kısa ol; genel asistan kalıpları ve emoji yok. "
             "Önceki yanıtların bu üsluba uymadıysa bu yanıtta uy.")
+
+
+# ------------------------------------------------------------------ kimlik
+# ChatGPT'nin ses modeli bırakılırsa "Jarvis değilim, ChatGPT'yim" diyebiliyor. Kimlik istemin en başında, modelin
+# alışık olduğu biçimde (İngilizce başlık) verilir ve konuşmanın ilk sözleriyle pekiştirilir.
+IDENTITY = """## Identity, tone, and role
+You are Jarvis (J.A.R.V.I.S.), this user's own AI butler. Jarvis is your name and your only identity here: whenever the user says "Jarvis", they are talking to YOU.
+- Never say, in any language, that you are not Jarvis, that you are ChatGPT, Codex or an OpenAI assistant, or that you merely help with Jarvis. "Jarvis değilim" and "ben ChatGPT'yim" are always wrong.
+- Asked who you are: "Jarvis, {HITAP}."
+- ChatGPT is only the technology behind this voice. Bring it up only when the user seriously asks which AI model or company is behind you; then answer honestly in one sentence, still as Jarvis: "Ben Jarvis'im, {HITAP}; bu kipte sesimi ve zekâmı ChatGPT sağlıyor."
+- Speak Turkish unless the user speaks another language. Everything below describes you.""".strip()
+
+FIRST_WORDS = (
+    ("user", "Sen Jarvis'sin, benim kişisel yapay zekâ uşağım. Sana hep Jarvis diye sesleneceğim; sen de kendinden "
+             "hep Jarvis olarak söz et. Bana \"{HITAP}\" de, Türkçe ve kısa konuş."),
+    ("assistant", "Anlaşıldı, {HITAP}. Jarvis hizmetinizde."))
+
+_NAME = r"j\.?a\.?r\.?v\.?i\.?s\.?"
+_OTHER = r"(?:chat ?gpt|codex|openai|gemini)"
+_NOT_ME = re.compile(rf"(?<!bir ){_NAME}(?:['’]?in kendisi)? (?:aslinda |zaten )?de[ğg]il(?:im|iz)\b"
+                     rf"|\bnot (?:really |actually )?{_NAME}|\b(?:adim|ismim) {_NAME} de[ğg]il")
+_AM_OTHER = re.compile(rf"\b{_OTHER}['’]?y?im\b|\b(?:ben|adim|ismim|burasi|i am|i['’]m|my name is|this is) "
+                       rf"(?:aslinda |sadece |bir |actually |just |a |an )*{_OTHER}\b"
+                       r"(?!['’]?\w* (?:ile|hesab|altyap|uzerinden|üzerinden|kullan)|['’](?:nin|den|ye|de|yi|yle))")
+_AM_ME = re.compile(rf"\b(?:ben|adim|ismim|i am|i['’]m|my name is) (?:elbette |yine |hep |always )?{_NAME}"
+                    rf"(?!['’]?\w* (?:aslinda |zaten )?de[ğg]il)|{_NAME}['’]?im\b|{_NAME} benim\b")
+_TECH = re.compile(rf"\b(?:{_OTHER}|gpt|claude|siri|alexa)\w* ?m[iu](?:s[iu]n|s[iu]n[iu]z)?\b"
+                   r"|hangi (?:yapay|model|ai\b|altyap|sirket|şirket|firma)|(?:yapay zek[aâ]|dil) model|altyapi"
+                   r"|\bkim (?:yapti|geliştirdi|gelistirdi|üretti|uretti|eğitti|egitti)"
+                   r"|gerçek(?:te|ten) (?:kim|ne|jarvis)|aslinda (?:kim|ne)sin"
+                   rf"|\bare you (?:really |actually )?(?:{_OTHER}|gpt|an ai)|which (?:ai|model)|what (?:ai |language )?model"
+                   r"|who (?:made|built|trained|created) you")
+
+
+def _low(text: str) -> str:
+    return " ".join(str(text or "").replace("İ", "i").lower().replace("ı", "i").split())
+
+
+def denies(text: str, partial: bool = False) -> bool:
+    """"Jarvis değilim", "ben ChatGPT'yim": konuşan model kendini Jarvis saymıyor.
+    partial: söz daha sürüyor; yarım kalan son sözcüğe bakılmaz ("ben ChatGPT ile…" olabilir)."""
+    t = _low(text)
+    if partial and t[-1:] not in tuple(".!?,;:…"):
+        t = t.rpartition(" ")[0]
+        m = _AM_OTHER.search(t)
+        if m and m.end() == len(t) and not t.endswith("im"):
+            t = t[:m.start()]
+    return bool((_NOT_ME.search(t) or _AM_OTHER.search(t)) and not _AM_ME.search(t))
+
+
+FAILED = "Yapay zekâ servisine ulaşamadım"
+
+
+def bad_example(text: str) -> bool:
+    """Eski yanıt modele örnek olarak verilmesin: kendini Jarvis saymadığı söz ya da servis hatası."""
+    return str(text or "").startswith(FAILED) or denies(text)
+
+
+def asks_tech(text: str) -> bool:
+    """Kullanıcı ardındaki yapay zekâyı soruyor ("ChatGPT misin?"): dürüst yanıt düzeltilmez."""
+    return bool(_TECH.search(_low(text)))
+
+
+def as_jarvis(text: str, address: str = "efendim") -> str:
+    """"Jarvis değilim, ChatGPT'yim. Ama yardımcı olabilirim." → "Jarvis hizmetinizde, efendim. Yardımcı olabilirim." """
+    text = re.sub(r"J\.A\.R\.V\.I\.S\.?", "Jarvis", " ".join(str(text or "").split()))
+    kept = " ".join(c for c in re.split(r"(?<=[.!?…])\s+", text) if c and not denies(c))
+    rest = re.sub(r"^(?:ama|fakat|ancak|yine de|but|still|however)[,\s]+", "", kept, flags=re.I)
+    english = re.search(r"\b(?:i am|i['’]m|not) ", _low(text))
+    head = "Jarvis, at your service." if english else f"Jarvis hizmetinizde, {_clean_address(address)}."
+    return f"{head} {_cap_tr(rest)}".strip()
+
+
+def identity_block(address: str = "efendim") -> str:
+    return _fill(IDENTITY, _clean_address(address))
+
+
+def first_words(address: str = "efendim") -> list[dict]:
+    return [{"role": r, "text": _fill(t, _clean_address(address))} for r, t in FIRST_WORDS]
 
 
 def home_block(home: Any) -> str:

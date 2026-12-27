@@ -103,6 +103,16 @@ export function personaReminder({ address = "efendim" } = {}) {
 Sen J.A.R.V.I.S.'sin: sakin, kibar, kuru esprili bir uşak gibi konuş. Kullanıcıya "siz" de ve HER yanıtta en az bir kez "${address}" diye hitap et. Önce asıl ihtiyacını düşün, sonucu başta söyle, işi yarım bırakma. Kısa ol; genel asistan kalıpları ve emoji yok. Önceki yanıtların bu üsluba uymadıysa bu yanıtta uy.`;
 }
 
+// Python eşi: agent/persona.py denies(). ChatGPT Live'ın "Jarvis değilim, ChatGPT'yim" dediği eski sözler modele örnek olmasın.
+const NAME = String.raw`j\.?a\.?r\.?v\.?i\.?s\.?`, OTHER = "(?:chat ?gpt|codex|openai|gemini)", END = "(?![a-zçğöşü])", START = "(?:^|[^a-zçğöşü])";
+const NOT_ME = new RegExp(String.raw`(?<!bir )${NAME}(?:['’]?in kendisi)? (?:aslinda |zaten )?de[ğg]il(?:im|iz)${END}|${START}not (?:really |actually )?${NAME}|${START}(?:adim|ismim) ${NAME} de[ğg]il`);
+const AM_OTHER = new RegExp(String.raw`${START}${OTHER}['’]?y?im${END}|${START}(?:ben|adim|ismim|burasi|i am|i['’]m|my name is|this is) (?:aslinda |sadece |bir |actually |just |a |an )*${OTHER}${END}(?!['’]?[a-zçğöşü]* (?:ile|hesab|altyap|uzerinden|üzerinden|kullan)|['’](?:nin|den|ye|de|yi|yle))`);
+const AM_ME = new RegExp(String.raw`${START}(?:ben|adim|ismim|i am|i['’]m|my name is) (?:elbette |yine |hep |always )?${NAME}(?!['’]?[a-zçğöşü]* (?:aslinda |zaten )?de[ğg]il)|${NAME}['’]?im${END}|${NAME} benim${END}`);
+export function denies(text) {
+  const t = String(text || "").replaceAll("İ", "i").toLowerCase().replaceAll("ı", "i").replace(/\s+/g, " ").trim();
+  return (NOT_ME.test(t) || AM_OTHER.test(t)) && !AM_ME.test(t);
+}
+
 export function homeBlock(home = {}) {
   const rows = HOME_FIELDS.map(([k, label]) => [label, String(home?.[k] || "").trim().slice(0, HOME_LIMIT)]).filter(([, v]) => v);
   if (!rows.length) return "";

@@ -1,4 +1,5 @@
 // Cihaz ayarları (localStorage) + sanal dosya sistemi (IndexedDB) + yerel hafıza.
+import { denies } from "./persona.js";
 const KEY = "jarvis.settings.v1";
 
 export const DEFAULT_PROVIDERS = [
@@ -75,7 +76,7 @@ export function historyFor(hist, n = 30, current = "") {
   rows.forEach((m, i) => {
     const role = m.role === "user" ? "user" : "assistant";
     let text = String(m.text || "");
-    if (!text) return;
+    if (!text || (role === "assistant" && denies(text))) return;
     if (i < rows.length - 8 && text.length > 1500) text = text.slice(0, 1500) + " …";
     if (out.length && out.at(-1).role === role) out.at(-1).text += "\n\n" + text;
     else out.push({ role, text });
