@@ -11,7 +11,8 @@ import { FireFx } from "./os-fire.js";
 import { MATERIALS } from "./model3d/spec.js";
 import { layoutGraph } from "./panel-spec.js";
 import { PAINTS, parsePaint, mixCoat, paintNames } from "./os-paint.js";
-import { TAU, COND, MONO, INK, clamp, lerp, eyeMark, ruler, segBar, plate } from "./os-draw.js";
+import { golds, guides } from "./os-vitrin.js";
+import { TAU, COND, MONO, INK, clamp, lerp, cutTo, eyeMark, ruler, segBar, plate, settings } from "./os-draw.js";
 
 const up = (s) => String(s ?? "").toLocaleUpperCase("tr");
 const ease = (t) => t * t * (3 - 2 * t);
@@ -315,6 +316,37 @@ export class Bench {
     if (room) this.gauge(g, rx, top + 2 * dpr, H - foot - 8 * dpr, W, H, dpr, cam, ex, X1);
     under();
   }
+  // ------------------------------------------- filmin ana karesindeki iki uzun pencere
+  /** Ayar şeridine yazılan gerçek bilgiler: [üst şerit, alt şerit] (null: boş satır). */
+  facts2() {
+    const p = this.prj, v = this.v, w = this.work, sc = this.sc, c = p.code?.[0], when = (m) => { const d = m ? new Date(m < 1e12 ? m * 1000 : m) : null, t = (n) => String(n).padStart(2, "0"); return d ? `${t(d.getDate())}.${t(d.getMonth() + 1)}.${d.getFullYear()} ${t(d.getHours())}.${t(d.getMinutes())}` : "-"; }, q = this.list[this.i];
+    const look = v.real > 0.5 ? "Render" : v.ex > 0.5 ? "Patlatılmış" : p.circuit ? "Devre Çizimi" : sc ? "Çizgi Dizisi" : "Kod", out = c ? c.name.split("/").pop() : p.spec ? "3D Model" : "-", many = sc?.groups.length > 1, n = many ? sc.groups.length : p.spec?.parts?.length || p.circuit?.comps.length || p.code?.length || 0;
+    const board = p.circuit?.layout.boardName || p.facts?.find(([k]) => /KART/i.test(k))?.[1] || "";
+    return [[["Biçim", look], ["Çıktı", out], null, [sc ? "Parça" : "Dosya", n], board ? ["Kart", board] : ["Tür", p.kindName || "-"]], [["Ölçü", sc ? this.dims() : `${(p.code || []).reduce((a, x) => a + x.text.split("\n").length, 0)} satır`], this.coat?.to ? ["Boya", this.coat.to.name] : ["Klasör", q?.path || (p.sample ? "Örnek" : "-")], null, ["Değişiklik", when(+q?.mtime || 0)], ["Durum", w ? `${this.label.toLocaleLowerCase("tr")}${w.f != null ? ` %${Math.round(w.f * 100)}` : ""}` : p.sample ? "Örnek" : "Hazır"]]];
+  }
+  /** Sütunda sıradaki parça: söylenen ya da vurgulanan parça, yoksa sırayla (saniyede ~0,4 parça). */
+  colAt(L) { const h = this.hot, i = h ? L.findIndex((q) => (h.file ? q.hot.file === h.file : h.part != null ? q.hot.part === h.part : q.hot.group === h.group)) : -1; return i >= 0 ? i : Math.floor(this.time / 2.6) % Math.max(1, L.length); }
+  /** PARÇA SÜTUNU (filmin ana karesi, soldaki uzun pencere): patlatılmış parçalar alt alta ince beyaz çizgiyle; altta parça sırasının zaman çizelgesi. */
+  column(g, W, H, dpr) {
+    g.clearRect(0, 0, W, H); const L = this.items(), n = L.length, p = this.prj; if (!n || W < 40) return; const cur = this.colAt(L), c = L[cur], id = (p.id || p.name) + "|" + this.key, y1 = Math.round(H * 0.05), h1 = Math.round(H * 0.172), z0 = y1 + h1 + 10 * dpr, z1 = H * 0.79, vis = clamp(Math.round((z1 - z0) / (118 * dpr)), 2, 5), cell = (z1 - z0) / vis, one = !this.hot;
+    g.fillStyle = "rgba(120,170,186,.045)"; for (let x = 24 * dpr; x < W; x += 24 * dpr) g.fillRect(x, 0, dpr, H); g.fillStyle = "rgba(120,170,186,.07)"; g.fillRect(0, H * 0.61, W, dpr);
+    const [k2, v2] = c.file ? ["Satır", c.file.text.split("\n").length] : this.sc?.groups.length > 1 ? ["Bağlantı", c.sub || "-"] : ["Ölçü", c.sub || "-"], mat = c.only?.part != null ? this.sc.parts.find((q) => q.index === c.only.part)?.material : null; settings(g, 0, y1, W, h1, [["Parça", `${cur + 1} / ${n}`], ["Ad", c.name], null, [k2, v2], ["Malzeme", MATERIAL_TR[mat] || (c.file ? c.file.lang : "Bileşen")]], dpr, { align: 0.36 });
+    const to = clamp(cur - (vis - 1) / 2, 0, Math.max(0, n - vis)); this.colOff = this.colKey !== this.key ? to : lerp(this.colOff ?? to, to, 0.07); this.colKey = this.key; const hits = [], tw = Math.round(Math.min(W * 0.66, cell * 1.35)), th = Math.round(cell * 0.86), cx = W * 0.5;
+    g.save(); g.beginPath(); g.rect(0, z0 - 4 * dpr, W, z1 - z0 + 8 * dpr); g.clip();
+    L.forEach((q, i) => {
+      const y = z0 + (i - this.colOff) * cell; if (y < z0 - cell || y > z1) return; const on = i === cur, my = y + cell / 2;
+      if (q.file) this.fileCard(g, cx - tw / 2, y + 8 * dpr, tw, cell - 16 * dpr, dpr, { name: q.file.name.split("/").pop(), lines: q.file.text.split("\n"), hot: on });
+      else { const im = this.thumb(`${id}|k${i}`, tw, th, (x) => { if (this.key + "" !== id.split("|").pop()) return false; const sub = subScene(this.sc, q.only); if (!sub) return; const cam = { yaw: 0.5, pitch: 0.3, fov: 16, t: sub.center(0) }; Object.assign(cam, fitCam(sub, cam, tw, th, [6 * dpr, 6 * dpr, tw - 12 * dpr, th - 12 * dpr])); this.paint(x, tw, th, cam, { sc: sub, mode: "line", ink: "white", px: dpr, dpr, clean: true, wire: 0 }); }); g.globalAlpha = on ? 1 : 0.62; if (im) g.drawImage(im, cx - tw / 2, my - th / 2); else { g.fillStyle = "rgba(120,160,172,.35)"; g.fillRect(cx - tw * 0.2, my, tw * 0.4, dpr); } g.globalAlpha = 1; }
+      if (on) eyeMark(g, W - 13 * dpr, my, 5.6 * dpr, dpr); else { g.fillStyle = "rgba(226,238,242,.8)"; g.beginPath(); g.arc(W - 13 * dpr, my, 1.7 * dpr, 0, TAU); g.fill(); }
+      g.font = `500 ${Math.round(8.5 * dpr)}px ${COND}`; g.fillStyle = on ? "#fff" : "rgba(150,184,194,.75)"; g.fillText(`P-${String(i + 1).padStart(2, "0")}`, 8 * dpr, my + 3 * dpr); if (on && this.hot) { g.strokeStyle = "rgba(255,217,143,.6)"; g.lineWidth = dpr; g.strokeRect(cx - tw / 2 - 2 * dpr, my - th / 2, tw + 4 * dpr, th); }
+      hits.push({ x: 0, y, w: W, h: cell, act: () => { this.hot = q.hot; this.user.focus = q.file ? 0 : 1; this.manual = { ex: 0 }; this.hold = 40; } });
+    });
+    g.restore();
+    // zaman çizelgesi: gri şerit, oynatma başı ve parça numaraları (başı parça sırasını gösterir)
+    const tx = W * 0.2, ww = W - tx - 6 * dpr, ty = H * 0.815, f = one ? ((this.time / 2.6) % n) / n : (cur + 0.5) / n, px = tx + ww * f, ye = H * 0.94; g.fillStyle = "rgba(61,83,85,.7)"; g.fillRect(tx, ty, ww, 11 * dpr); g.fillStyle = "rgba(210,226,230,.85)"; g.font = `600 ${Math.round(8 * dpr)}px ${COND}`; g.fillText("P", tx + 4 * dpr, ty + 8.4 * dpr); g.fillStyle = "rgba(175,205,211,.5)"; g.fillRect(tx, ty + 2 * dpr, Math.max(0, px - tx), 1.6 * dpr);
+    g.fillStyle = "#eef5f7"; g.fillRect(px, ty + dpr, 1.4 * dpr, ye - ty - 10 * dpr); g.fillRect(px - 2 * dpr, ty + dpr, 5.4 * dpr, 4 * dpr); g.font = `500 ${Math.round(8 * dpr)}px ${COND}`; g.fillStyle = "rgba(160,190,198,.85)"; g.textAlign = "center"; const m = Math.min(4, n); for (let i = 0; i < m; i++) { const k = m > 1 ? Math.round((i * (n - 1)) / (m - 1)) : 0; g.fillText(String(k + 1).padStart(2, "0"), clamp(tx + (ww * (k + 0.5)) / n, tx + 6 * dpr, W - 10 * dpr), ye + 2 * dpr); } g.textAlign = "left";
+    this.hits.set(g.canvas, hits);
+  }
   /** Sağdaki kalın cetvel: gerçek mm; yeşil daire o an incelenen parçanın yüksekliği. Yanında görünüm kareleri ve aşama çubuğu. */
   gauge(g, x, y0, y1, W, H, dpr, cam, ex, X1, look = {}) {
     const sc = this.sc, k = (H / 2) / Math.tan((cam.fov * Math.PI) / 360) / cam.dist, low = sc.hull.reduce((m, [a, b]) => Math.min(m, lerp(a[1], b[1], ex)), Infinity), c = cam.t, zero = projector(cam, W, H)([c[0], low, c[2]])[1], q = this.cur, mm = q && ex < 0.05 ? (q.p[1] - low) / sc.unit : null;
@@ -548,7 +580,8 @@ export class Bench {
     const hi = this.hot ? L.findIndex((q) => (this.hot.part != null ? q.hot.part === this.hot.part : q.hot.group === this.hot.group)) : -1, go = (i) => { this.zp = this.zi < 0 ? i : this.zi; this.zi = i; this.zAt = T; };
     if (hi >= 0 ? hi !== this.zi : this.zi < 0 || T - this.zAt > 6.5) go(hi >= 0 ? hi : (this.zi + 1) % n); const q = L[this.zi], p = L[this.zp] || q, k = ease(clamp((T - this.zAt) / 1.4, 0, 1)), k0 = still() ? 1 : k, r = lerp(p.r, q.r, k0) * (1 + (p === q ? 0 : 0.7) * Math.sin(Math.PI * k0));
     const gold = (this.zc && this.zc.id === this.zi && this.zc.key === this.key ? this.zc : (this.zc = { id: this.zi, key: this.key, coat: mixCoat(sc.parts, null, { colors: [PAINTS[0]] }, q.only) })).coat, dist = (r / Math.sin(11 * (Math.PI / 180))) * 1.12, cam = { yaw: 0.85 + Math.sin(T * 0.15) * 0.7, pitch: 0.42 + Math.sin(T * 0.11) * 0.12, fov: 22, t: q.t.map((v, i) => lerp(p.t[i], v, k0)), dist, near: dist - r * 1.5, ox: W * 0.05, oy: -th / 2 };
-    this.paint(g, W, H, cam, { mode: "line", twin: true, px: 1.25 * dpr, dpr, clean: true, clip: [0, 0, W, h], show: q.only, spin: T, paint: gold && { from: null, to: { ...gold, key: "yakin:" + gold.key }, sweep: 1 } });
+    this.paint(g, W, H, cam, { mode: "line", ink: "teal", px: 1.25 * dpr, dpr, clean: true, clip: [0, 0, W, h], show: q.only, spin: T, paint: gold && { from: null, to: { ...gold, key: "yakin:" + gold.key }, sweep: 1 } });
+    if (k0 >= 1) { const pc = projector(cam, W, H), c0 = pc(cam.t), rr = (q.r / cam.dist) * (H / 2) / Math.tan((cam.fov * Math.PI) / 360); guides(g, W, h, dpr, c0, Math.min(rr, W * 0.46), clamp((T - this.zAt) / 6.5, 0, 1)); }
     // köşe işaretleri: beyaz nokta, ince çizgi, sıra numarası
     const hg = g.createLinearGradient(0, 0, 0, 34 * dpr); hg.addColorStop(0, "rgba(2,5,7,.86)"); hg.addColorStop(0.7, "rgba(2,5,7,.6)"); hg.addColorStop(1, "rgba(2,5,7,0)"); g.fillStyle = hg; g.fillRect(0, 0, W, 34 * dpr);
     g.fillStyle = "#f0f6f8"; g.beginPath(); g.arc(12 * dpr, 13 * dpr, 3.6 * dpr, 0, TAU); g.fill(); g.fillStyle = "rgba(110,190,206,.55)"; g.fillRect(8 * dpr, 24 * dpr, W * 0.52, dpr); g.textBaseline = "middle"; g.font = `600 ${Math.round(12 * dpr)}px ${COND}`; g.fillStyle = "#eef6f8"; g.fillText(up(q.name), 22 * dpr, 13.5 * dpr, W * 0.7); g.textAlign = "right"; g.font = `500 ${Math.round(10 * dpr)}px ${COND}`; g.fillStyle = "rgba(170,200,210,.95)"; g.fillText(`${this.zi + 1}/${String(n).padStart(2, "0")}`, W - 10 * dpr, 13.5 * dpr); g.textAlign = "left";
@@ -576,13 +609,13 @@ export class Bench {
     g.fillStyle = "rgba(5,11,16,.8)"; g.beginPath(); g.arc(X, Y, R * hole, 0, TAU); g.fill(); g.strokeStyle = `rgba(92,182,204,${0.75 * soft})`; g.lineWidth = 1.4 * dpr; g.stroke(); return [X, Y, R];
   }
   /** GÖRÜNÜŞLER: tek büyük görünüş (üst, ön, yan sırayla ya da dokununca); film 1:06'nın sağ üst penceresi gibi. */
-  views(g, W, H, dpr) {
+  views(g, W, H, dpr, { plain = false } = {}) {
     g.clearRect(0, 0, W, H); const sc = this.sc; if (!sc) { if (this.prj) this.chart(g, W, H, dpr); return; }
     const T = this.time, V = [["ÜST", 0, 1.5698, 0, 2], ["ÖN", 0, 0, 0, 1], ["YAN", 1.5708, 0, 2, 1]], every = 7, id = (this.prj.id || this.prj.name) + "|" + this.key, u = sc.unit, S = sc.size.map((v) => v / u); if (T - (this.faceAt ?? -99) > every) { this.viewIx = this.faceAt == null ? 0 : ((this.viewIx ?? 0) + 1) % 3; this.faceAt = T; } const f = this.viewIx ?? 0, [nm, yaw, pitch, ax, ay] = V[f], k = clamp((T - this.faceAt) / 0.7, 0, 1), foot = 13 * dpr, lw = 8 * dpr, x0 = lw + 5 * dpr, w = Math.round(W - x0 - 3 * dpr), h = Math.round(H - foot - 4 * dpr);
-    const [dx, dy, dr] = this.stage(g, x0, 0, w, h, dpr, { cx: 0.6, cy: 0.52, r: 0.36, band: 0.6 });
+    const [dx, dy, dr] = plain ? [x0 + w / 2, h / 2, 0] : this.stage(g, x0, 0, w, h, dpr, { cx: 0.6, cy: 0.52, r: 0.36, band: 0.6 });
     // solda beyaz dilimli çubuk: hangi görünüş
     g.fillStyle = "rgba(135,142,153,.3)"; g.fillRect(3 * dpr, 0, dpr, h); for (let i = 0; i < 3; i++) { g.fillStyle = i === f ? "#eef5f7" : "rgba(120,140,150,.5)"; const y = h * (0.08 + i * 0.3); g.fillRect(1 * dpr, y, 5 * dpr, h * (i === f ? 0.22 : 0.05)); }
-    const pad = Math.round(Math.min(w, h) * 0.12), c = this.thumb(`${id}|v${f}`, w, h, (q) => { if (this.key + "" !== id.split("|").pop()) return false; const cam = { yaw, pitch, fov: 6, t: sc.center(0) }; Object.assign(cam, fitCam(sc, cam, w, h, [pad, pad + 8 * dpr, w - pad * 2, h - pad * 2 - 16 * dpr])); this.paint(q, w, h, cam, { mode: "line", px: 1.1 * dpr, dpr, clean: true, twin: true, fill: 0.55 }); });
+    const pad = Math.round(Math.min(w, h) * 0.12), c = this.thumb(`${id}|v${f}${plain ? "s" : ""}`, w, h, (q) => { if (this.key + "" !== id.split("|").pop()) return false; const cam = { yaw, pitch, fov: 6, t: sc.center(0) }; Object.assign(cam, fitCam(sc, cam, w, h, [pad, pad + 8 * dpr, w - pad * 2, h - pad * 2 - 16 * dpr])); this.paint(q, w, h, cam, plain ? { mode: "line", ink: "white", px: 1.05 * dpr, dpr, clean: true } : { mode: "line", px: 1.1 * dpr, dpr, clean: true, twin: true, fill: 0.55 }); });
     if (c) { g.save(); g.beginPath(); g.rect(x0, 0, w * ease(k), h); g.clip(); g.drawImage(c, x0, 0); g.restore(); if (k < 1) { g.fillStyle = "rgba(226,242,247,.9)"; g.fillRect(x0 + w * ease(k), 0, 1.4 * dpr, h); } }
     g.strokeStyle = "rgba(170,208,218,.3)"; g.lineWidth = dpr; g.beginPath(); g.moveTo(dx + 0.5, h * 0.04); g.lineTo(dx + 0.5, h * 0.96); g.moveTo(x0, dy + 0.5); g.lineTo(x0 + w, dy + 0.5); g.stroke();
     // yazılar: görünüş adı, iki eksenin gerçek ölçüsü, küçük sekmeler
@@ -644,13 +677,6 @@ export class Bench {
     if (rotate) { c.addEventListener("wheel", (e) => { if (!this.sc) return; e.preventDefault(); this.user.zoom = clamp(this.user.zoom * Math.exp(-e.deltaY * 0.0012), 0.5, 5); this.touch(); }, { passive: false }); c.addEventListener("dblclick", () => this.cmd("reset")); c.style.touchAction = "none"; }
   }
   touch() { this.manual ||= {}; this.hold = Math.max(this.hold, 25); }
-}
-
-/** Yazıyı verilen genişliğe sığdırır: sığmıyorsa sonunu "…" ile keser (yazı tipi önceden seçilmiş olmalı). */
-export function cutTo(g, s, w) {
-  if (g.measureText(s).width <= w) return s; let a = 0, b = s.length;
-  while (a < b) { const m = (a + b + 1) >> 1; if (g.measureText(s.slice(0, m).trimEnd() + "…").width <= w) a = m; else b = m - 1; }
-  return a ? s.slice(0, a).trimEnd() + "…" : "";
 }
 
 // ----------------------------------------------------------------- kod satırı (tuval)

@@ -74,62 +74,98 @@ export function collageRects(n, area = [0, 0, 100, 100], seed = 7) {
   });
 }
 
+/** Ekranın biçimi: "ultra" (21:9 ve daha geniş: filmdeki iki monitör yan yana), "wide" (16:9), "slim" (küçük dizüstü, iPad). w, h: çalışma alanı. */
+export const formOf = (w, h) => (w < 1500 ? "slim" : w / Math.max(1, h) > 2.25 ? "ultra" : "wide");
+
+/** Zemindeki iki monitörün ayrım çizgisi (0-1). Sağ monitör her masaüstünde ve her sahnede aynıdır, yalnız sol monitör değişir (filmdeki gibi). */
+export const splitOf = (form) => ({ ultra: 0.5005, wide: 0.5955, slim: 0.5735 })[form] ?? 0.5955;
+
 /**
- * Jarvis OS açılış düzeni: pencere kimliği → { rect: [x, y, w, h] (yüzde), vd: masaüstü, z: katman }. w, h: çalışma alanı (piksel).
- * Film ekranı gibi dağınık: farklı boydaki pencereler üst üste biner, hiçbir kenar hizalı değildir. Arkadaki pencerenin
- * örtülen payı içeriğe eklenir (Workshop.covers), bu yüzden yazı ve çizim hep görünen kısımda kalır.
- * 1 ANA (konuşma, gününüz, proje sahnesi, kod, ses, bağlantı) · 2 PROJE ATÖLYESİ · 3 PROJELER · 4 VERİ.
- * Sohbet (vd 0) her masaüstünde aynı yerdedir ve üstüne hiçbir pencere gelmez.
+ * Jarvis OS düzeni: pencere kimliği → { rect: [x, y, w, h] (yüzde), vd: masaüstü (0: hepsinde), z: katman }. w, h: çalışma alanı (piksel).
+ * Sağ monitör (vd 0) filmin dikte ekranıdır ve hep aynı kalır: kömür gri GÜNÜNÜZ, basamaklı İŞLEMLER, mavi KOMUTA, İLETİŞİM, SAATLER, SİSTEM,
+ * dalgalı TELEMETRİ ve sohbetin altında arada bir beliren küre (orb).
+ * Sol monitör masaüstüne göre değişir: 1 ANA (halka radar, PROJE, DÜNYA, AKIŞ, OLAYLAR, arkada kablolu küçük pencereler) · 2 PROJE ATÖLYESİ ·
+ * 3 PROJELER · 4 VERİ. Pencereler farklı boydadır ve üst üste biner; sohbetin üstüne hiçbir pencere gelmez.
  */
-export function deskLayout(w = 1920, h = 1000) {
-  const r1 = (v) => Math.round(v * 10) / 10, px = (v) => (v / Math.max(320, h)) * 100, wide = w >= 1500, o = {}; let z = 0;
+export function deskLayout(w = 1920, h = 1000, form = formOf(w, h)) {
+  const r1 = (v) => Math.round(v * 10) / 10, px = (v) => (v / Math.max(320, h)) * 100, o = {}; let z = 0;
   // yazılış sırası = katman sırası (sonra gelen önde)
-  const put = (id, x, y, ww, hh, vd = 1) => { o[id] = { rect: [x, y, ww, hh].map(r1), vd, z: ++z }; };
-  const end = 99.4, sysH = Math.min(31, Math.max(18, px(184))), gH = Math.min(44, Math.max(24, px(236))), cY = 3.2 + gH - px(9);   // sol küme: sistem, günüm, sohbet
-  if (wide) {
-    put("proje", 23.6, 0, 47, 97.6); put("net", 65.4, 53, 34.2, end - 53);
-    put("sys", 0.5, 0.9, 13.4, sysH); put("gun", 11.4, 3.2, 15.2, gH); put("code", 60.8, 1.3, 18.6, 43); put("term", 54.4, 64.4, 21.6, 34.6); put("globe", 76, 1.6, 23.4, 56);
-    put("comms", 0.9, cY, 24.6, end - cY, 0);
-    put("atolye", 22.4, 0, 60.4, 99.6, 2); put("dizin", 0.5, 1, 23.6, cY + 0.8, 2); put("gorunus", 73.4, 2.6, 22.8, 36.4, 2); put("parca", 72.6, 66.2, 26.6, end - 66.2, 2); put("yakin", 77.6, 35.6, 22, 35.4, 2);
-    put("galeri", 22.6, 0.2, 77.2, end, 3); put("graphs", 0.6, 1.4, 22.8, cY + 0.4, 3);
-    put("nodes", 0.5, 1, 25.6, cY + 0.8, 4); put("core", 73.8, 1.2, 25.6, 21, 4); put("screen", 26.6, 2.6, 45.4, 54.6, 4); put("dunya", 27.4, 54.2, 38.6, end - 54.2, 4); put("activity", 70, 18.6, 27.4, 48, 4); put("proc", 62.8, 63.6, 36.6, end - 63.6, 4);
-    put("modes", 78, 40, 21, px(126), 4); put("quick", 30, end - px(98), 30, px(98), 4); put("game", 40.4, 47.8, 38, 50.6, 4);
+  const put = (id, x, y, ww, hh, vd = 1) => { o[id] = { rect: [x, y, ww, hh].map(r1), vd, z: ++z }; }, end = 99.4, sysH = Math.min(26, Math.max(17.4, px(190))), gunH = Math.min(24, Math.max(13, px(142)));
+  if (form === "ultra") {
+    put("net", 0.2, 0.3, 49.6, 99.2); put("dizin1", 15.6, 1.2, 11, 26); put("yakin1", 16.4, 25.6, 9.4, 25); put("olay", 38.2, 47.6, 11.3, 51.4); put("term", 25.4, 78, 14.4, 21.4); put("akis", 26.6, 48.6, 13.2, 33); put("radar", 3.2, 10.6, 14.2, 39); put("proje", 24.4, 2.2, 25.2, 46.2); put("dunya", 7.4, 52.6, 20.4, 39.6);
+    put("code", 50.4, gunH - 0.6, 11.4, 29, 0); put("proc", 60.4, gunH - 0.6, 15.4, 27.4, 0); put("komut", 50.4, 39.4, 22.6, 60, 0); put("gun", 50.4, 0.5, 25.4, gunH, 0); put("graphs", 80.4, 58.2, 19.2, end - 58.2, 0); put("saat", 71.4, 58.4, 10.6, 21.6, 0); put("sys", 72.6, end - sysH, 8.4, sysH, 0); put("orb", 83.4, 60.2, 10.4, 27, 0);
+    put("comms", 76.2, 1.6, 23.4, 56.2, 0);
+    put("atolye", 0.3, 0, 49.3, 99.6, 2); put("dizin", 38.4, 68.6, 11.2, 30.6, 2); put("gorunus", 0.6, 2, 12.4, 31, 2); put("parca", 0.8, 63.6, 14, end - 63.6, 2); put("yakin", 0.5, 32, 11.4, 32.6, 2); put("hucre", 39, 1.4, 10.4, 27, 2);
+    put("galeri", 9.8, 0.2, 39.8, end - 0.2, 3); put("sutun", 0.5, 1.6, 9.6, end - 1.6, 3); put("gorus", 0.7, 64, 11.6, end - 64, 3);
+    put("nodes", 0.5, 1.4, 15.6, 47, 4); put("core", 32, 78.6, 17.4, end - 78.6, 4); put("screen", 15.6, 2.4, 33.8, 47, 4); put("globe", 7.4, 47.6, 25.4, end - 47.6, 4); put("activity", 31.4, 48, 18, 31.4, 4); put("modes", 1, 52, 13, px(126), 4); put("quick", 0.8, end - px(98), 20, px(98), 4); put("game", 12, 26, 26, 52, 4);
+  } else if (form === "wide") {
+    put("net", 0.3, 0.3, 59, 99.2); put("code", 14.8, 0.8, 14.6, 41); put("yakin1", 18.4, 37.4, 10.4, 21); put("akis", 32.6, 46.6, 14.8, 26); put("olay", 45.8, 46.4, 13.6, 52.8); put("komut", 0.5, 45.2, 25.8, 54); put("radar", 0.9, 5.6, 16, 38.4); put("proje", 26.6, 2, 32.8, 47); put("dunya", 23.8, 56.4, 23.6, 42.4);
+    put("gun", 59.8, 0.4, 39.8, gunH, 0); put("proc", 59.9, 61.2, 18, 20, 0); put("graphs", 77.2, 62, 22.4, end - 62, 0); put("sys", 59.9, end - sysH, 11.6, sysH, 0); put("saat", 69.8, 77.4, 13, 22, 0); put("orb", 80.4, 63.6, 13.6, 28, 0);
+    put("comms", 61.2, gunH - 1.4, 38.3, 63 - gunH, 0);
+    put("atolye", 0.3, 0, 58.9, 99.6, 2); put("dizin", 44, 73, 15.2, 26.2, 2); put("gorunus", 0.6, 2, 16.4, 30, 2); put("parca", 0.8, 64.6, 19, end - 64.6, 2); put("yakin", 0.5, 31, 14.6, 34.6, 2); put("hucre", 45.6, 1.6, 13.4, 27, 2);
+    put("galeri", 0.3, 0.2, 59, end - 0.2, 3);
+    put("nodes", 0.5, 1.4, 20, 45, 4); put("core", 37.6, 78, 21.6, end - 78, 4); put("screen", 20, 2.4, 39.2, 45, 4); put("globe", 0.6, 45.6, 31, end - 45.6, 4); put("term", 30.8, 46.6, 28.4, 32.4, 4); put("activity", 18, 78, 20.4, end - 78, 4); put("dizin1", 38, 30, 21, 40, 4); put("modes", 1, 52, 17, px(126), 4); put("quick", 0.8, end - px(98), 26, px(98), 4); put("game", 12, 26, 34, 52, 4);
   } else {
-    put("proje", 31.4, 0, 45, 97.6); put("sys", 0.5, 0.9, 18.2, sysH); put("gun", 15.4, 3.2, 19.8, gH);
-    put("term", 62, 56, 34.6, 42.6); put("globe", 67.6, 1.8, 31.8, 56); put("comms", 0.8, cY, 33.8, end - cY, 0);
-    put("atolye", 32, 0, 48.6, 99.6, 2); put("dizin", 0.6, 1.2, 32.6, cY + 0.6, 2); put("gorunus", 71.4, 2.6, 26.4, 36, 2); put("parca", 70.6, 68.6, 28.6, end - 68.6, 2); put("yakin", 75.2, 35.4, 24.4, 37.4, 2);
-    put("galeri", 32.4, 0.2, 67.2, end, 3); put("graphs", 0.6, 1.2, 32, cY + 0.6, 3);
-    put("net", 33.4, 46, 33, end - 46, 4); put("nodes", 0.6, 1.2, 32.4, cY + 0.6, 4); put("screen", 34.6, 1.6, 35, 47, 4); put("code", 65.4, 1, 34, 37, 4); put("core", 71, 34.6, 26, px(140), 4);
-    put("activity", 65, 53, 33, 27, 4); put("proc", 62.4, 75.6, 37, end - 75.6, 4); put("modes", 72.6, 8, 26, px(126), 4); put("quick", 34.4, end - px(96), 29, px(96), 4); put("game", 47, 30, 34, 44, 4);
+    put("net", 0.3, 0.3, 56.8, 99.2); put("dunya", 26, 53.4, 31.2, 46); put("komut", 0.5, 43.4, 27.4, 56); put("radar", 0.9, 2.6, 19.6, 43); put("proje", 19.4, 1.4, 37.8, 53);
+    put("gun", 57.6, 0.4, 42, Math.min(24, Math.max(15, px(116))), 0); put("proc", 57.7, 74, 22, 25.4, 0); put("sys", 78, 73.4, 21.6, 26, 0); put("orb", 71.6, 73.6, 14.8, 25.8, 0);
+    put("comms", 58.2, o.gun.rect[3] - 1, 41.3, 75.4 - o.gun.rect[3], 0);
+    put("atolye", 0.3, 0, 56.8, 99.6, 2); put("gorunus", 0.6, 2, 19, 34, 2); put("parca", 0.8, 66, 25, end - 66, 2); put("yakin", 0.6, 34.6, 17.6, 33, 2);
+    put("galeri", 0.3, 0.2, 56.8, end - 0.2, 3);
+    put("nodes", 0.6, 1.2, 21, 44, 4); put("screen", 20.6, 1.6, 36.4, 45, 4); put("globe", 0.6, 45.6, 30, end - 45.6, 4); put("code", 29.4, 46, 27.6, 27, 4); put("term", 29.4, 72.4, 27.6, end - 72.4, 4); put("graphs", 20, 30, 34, 40, 4); put("core", 30, 60, 26, px(140), 4); put("activity", 24, 40, 32, 30, 4); put("modes", 1, 50, 24, px(126), 4); put("quick", 0.8, end - px(96), 28, px(96), 4); put("game", 12, 28, 34, 46, 4);
+    for (const id of ["graphs", "core", "activity"]) o[id].shut = true;   // küçük ekranda istenince açılır
   }
   return o;
 }
+/** Arkadaki pencere ağının yerleri (net penceresinin oranı): küçük pencereler [x, y, genişlik], toplayıcı ve yelpaze kabloların uçları [x, y, sarkma]. */
+export const netSpots = (form) => ({
+  ultra: { spots: [[0.022, 0.56, 0.112], [0.012, 0.16, 0.05], [0.345, 0.3, 0.075], [0.345, 0.02, 0.07], [0.022, 0.79, 0.09]], hub: [0.4, 0.505], fan: [[0.2, 0.93, 40], [0.5, 0.52, 60], [0.7, 0.62, 44], [0.3, 0.97, 24]] },
+  wide: { spots: [[0.43, 0.79, 0.1], [0.292, 0.41, 0.1], [0.012, 0.015, 0.07], [0.3, 0.015, 0.09]], hub: [0.44, 0.49], fan: [[0.16, 0.475, 31], [0.55, 0.56, 24], [0.47, 0.6, 52]] },
+  slim: { spots: [[0.02, 0.72, 0.13], [0.24, 0.8, 0.11]], hub: [0.4, 0.555], fan: [[0.16, 0.47, 31], [0.5, 0.56, 24]] },
+}[form] || null);
+
+/** Projenin parçalar sahnesi (film 1:36-1:50): bütün pencereler aynı projenin başka bir yanını gösterir, siyah çerçeveleriyle üst üste biner. */
+const PARTS = {
+  ultra: { net: [0.2, 0.3, 49.6, 99.2], radar: [0.9, 2, 14.6, 41], hucre: [8.2, 1, 15.2, 29], parca: [35.6, 49.6, 14, 49], sutun: [24.4, 45.6, 12.4, 52.4], gorus: [38.8, 1.2, 10.8, 49.6], proje: [22.6, 2.8, 17.4, 47], gorunus: [2.4, 61.4, 21.8, 36.8], yakin1: [6.4, 25, 18.8, 38.6] },
+  wide: { net: [0.3, 0.3, 59, 99.2], radar: [0.9, 2, 17, 39], hucre: [9.6, 1, 17.6, 28], parca: [42.4, 50, 16.6, 49], gorus: [45.6, 1.2, 13.6, 49.4], proje: [25.4, 2.4, 21.6, 49], gorunus: [2.2, 62, 26, 37], yakin1: [7, 25.6, 21, 38], sutun: [28, 47, 15, 51.4] },
+  slim: { net: [0.3, 0.3, 56.8, 99.2], radar: [0.9, 1.6, 19.6, 40], gorus: [40.8, 1.2, 16.2, 48], proje: [16.6, 2, 26, 51], gorunus: [1.4, 60, 29, 39], yakin1: [4.4, 26, 20.6, 38], parca: [29.6, 50, 27.4, 49] },
+};
 
 /**
- * İşe göre sahneler (os-scenes.js): pencere kimliği → { r: [x, y, w, h], dim, hero } ya da null (sahneden çekilir). Yazılış sırası katman sırasıdır.
- * Adı geçmeyen pencere (sohbet, sistem, günüm) yerinde kalır. Başka masaüstünün penceresi de sahneye gelebilir (yakın plan, görünüşler, telemetri).
+ * İşe göre sahneler (os-scenes.js): pencere kimliği → { r: [x, y, w, h] (yoksa kendi yeri), dim, hero } ya da null (sahneden çekilir). Yalnız sol
+ * monitör anılır; sağ monitörün pencereleri yerinde kalır. Yazılış sırası katman sırasıdır. Başka masaüstünün penceresi de gelebilir (SES, HÜCRELER…).
+ *  proje: parçalar sahnesi (film 1:36: siyah çerçeveli üst üste pencereler; big: render ve boyamada tek büyük çizim) · ag: kablolu ağ (1:20) · ses: büyük SES · sonuc: paneller, arkası solar
+ * form: formOf sonucu (eski çağrılar için true: "wide", false: "slim").
  */
-export function sceneRects(name, wide = true) {
-  const R = (x, y, w, h, o = {}) => ({ r: [x, y, w, h], ...o }), hero = { hero: true }, back = { dim: 0.4 };
-  const rest = { code: null, term: null, proc: null, core: null, quick: null, modes: null, net: null };
-  if (wide) switch (name) {
-    case "proje": return { ...rest, proje: R(22.6, 0, 77, 99.4, hero), gorunus: R(76.6, 33, 22.8, 31.6), yakin: R(79.8, 62.4, 19.8, 37), globe: R(78.4, 1.4, 21, 34) };
-    case "ses": return { ...rest, proje: R(22.6, 1.2, 36, 67, back), proc: R(25.8, 68.6, 25.4, 30.8), term: R(49.4, 71.4, 28.2, 28), graphs: R(76.4, 69.2, 23, 30.2), globe: R(40.4, 1.4, 59, 71, hero) };
-    case "ag": return { ...rest, proje: null, net: R(22.6, 0, 77, 99.4, hero), globe: R(79.4, 1.4, 20, 32.6) };
-    case "sonuc": return { ...rest, proje: R(22.6, 3, 40, 80, back), globe: R(79.4, 1.4, 20, 32.6) };
-  } else switch (name) {
-    case "proje": return { ...rest, proje: R(31, 0, 68.6, 99.4, hero), yakin: R(75, 63.4, 24.6, 36), globe: R(74.4, 1.4, 25, 33) };
-    case "ses": return { ...rest, proje: R(31, 1.2, 40, 67, back), proc: R(35, 69, 32, 30.4), graphs: R(66, 68.4, 33.4, 31), globe: R(41.4, 1.4, 58, 71, hero) };
-    case "ag": return { ...rest, proje: null, net: R(31, 0, 68.6, 99.4, hero), globe: R(74.4, 1.4, 25, 32) };
-    case "sonuc": return { ...rest, proje: R(31, 4, 44, 74, back), globe: R(74.4, 1.4, 25, 32) };
-  }
-  return {};
+export function sceneRects(name, form = "wide", big = false) {
+  if (form === true) form = "wide"; else if (form === false) form = "slim"; if (name === "ana") return {};
+  const R = (x, y, w, h, o = {}) => ({ r: [x, y, w, h], ...o }), hero = { hero: true }, left = { ultra: ["net", "dizin1", "yakin1", "olay", "term", "akis", "radar", "proje", "dunya"], wide: ["net", "code", "yakin1", "akis", "olay", "komut", "radar", "proje", "dunya"], slim: ["net", "dunya", "komut", "radar", "proje"] }[form] || [], rest = Object.fromEntries(left.map((id) => [id, null]));
+  if (name === "sonuc") return Object.fromEntries(left.map((id) => [id, { dim: 0.34 }]));
+  if (name === "proje" && !big && PARTS[form]) { const P = PARTS[form], o = Object.fromEntries(Object.entries(P).map(([id, r]) => [id, { r, ...(id === "net" ? { dim: 0.5 } : {}) }])); for (const id of Object.keys(P)) delete rest[id]; return { ...rest, ...o }; }
+  const T = {
+    ultra: {
+      proje: { proje: R(0.3, 0, 49.5, 99.6, hero) },
+      ses: { globe: R(0.4, 1, 49.2, 98.4, hero) },
+      ag: { net: R(0.3, 0, 49.3, 99.4, hero), akis: R(33.6, 1.8, 15.6, 33.6), olay: R(0.6, 1.6, 9.4, 46) },
+    },
+    wide: {
+      proje: { proje: R(0.3, 0, 59, 99.6, hero) },
+      ses: { globe: R(0.4, 1, 58.8, 98.4, hero) },
+      ag: { net: R(0.3, 0, 58.9, 99.4, hero), akis: R(39.4, 1.8, 19.6, 32) },
+    },
+    slim: {
+      proje: { proje: R(0.3, 0, 56.8, 99.6, hero) },
+      ses: { globe: R(0.4, 1, 56.6, 98.4, hero) },
+      ag: { net: R(0.3, 0, 56.8, 99.4, hero), akis: R(35, 1.6, 21.8, 33) },
+    },
+  }[form]?.[name];
+  if (!T) return {}; for (const id of Object.keys(T)) delete rest[id]; return { ...rest, ...T };
 }
-/** Sonuç sahnesinde n panelin yeri: tek panel ortada büyük, çoğalınca dağınık ve üst üste. */
-export function stageRects(n, wide = true) {
-  const W = [[[36, 5, 41, 82]], [[27.4, 3, 31, 66], [50.6, 28, 28, 68]], [[27.4, 2.4, 28, 56], [50, 9, 28.4, 60], [73.4, 37, 26, 60]], [[27.2, 1.6, 27, 50], [50.4, 5, 28, 52], [32, 47, 30, 50], [67.6, 40, 31.6, 56]]];
-  const M = [[[36, 34, 60, 62]], [[36, 4, 36, 52], [52, 45, 46, 52]], [[35.4, 2, 36, 46], [62, 36, 37, 44], [37, 53, 44, 45]], [[35, 2, 37, 44], [63, 35, 36, 40], [35.6, 46, 34, 42], [55, 62, 44, 36.6]]];
-  if (n < 1) return []; const T = wide ? W : M, base = T[Math.min(n, 4) - 1]; return Array.from({ length: n }, (_, i) => { const r = base[i % base.length], k = Math.floor(i / base.length) * 2; return [r[0] + k, r[1] + k, r[2] - k, r[3] - k]; });
+/** Sonuç sahnesinde n panelin yeri (hep sol monitörde): tek panel ortada büyük, çoğalınca dağınık ve üst üste. form: formOf sonucu (true: "wide", false: "slim"). */
+export function stageRects(n, form = "wide") {
+  const U = [[[8, 5, 34, 88]], [[2, 3, 26, 74], [22.6, 22, 26.4, 75]], [[1.4, 2.4, 23, 62], [17, 14, 22, 66], [27.6, 38, 21.8, 60]], [[1, 1.6, 21, 56], [16.4, 6, 21, 56], [3, 52, 22.6, 47], [27.4, 40, 22, 58]]];
+  const W = [[[6, 5, 47, 88]], [[1.4, 26, 31, 68], [26, 3, 32.8, 70]], [[1, 36, 28, 60], [18, 3, 28, 58], [31, 37, 28.2, 60]], [[1, 34, 25, 50], [17, 3, 25, 52], [13, 50, 27, 48], [32, 28, 27, 60]]];
+  const M = [[[2, 6, 54, 88]], [[1, 30, 32, 66], [24, 4, 33, 62]], [[1, 34, 31, 46], [22, 3, 34, 46], [16, 54, 40, 44]], [[1, 34, 29, 36], [24, 2, 32, 44], [2, 62, 31, 36], [27, 46, 30, 52]]];
+  if (n < 1) return []; const T = form === "ultra" ? U : form === "slim" || form === false ? M : W, base = T[Math.min(n, 4) - 1]; return Array.from({ length: n }, (_, i) => { const r = base[i % base.length], k = Math.floor(i / base.length) * 2; return [r[0] + k, r[1] + k, r[2] - k, r[3] - k]; });
 }
 
 /** Aralıkların birleşim uzunluğu: [[başlangıç, bitiş], …]. */
@@ -144,13 +180,13 @@ function spanLen(list) {
  * Bir kenarın %42'sinden çoğunu tek başına ya da yan yana örten pencereler sayılır; yalnız köşeden binenler içeriği kaydırmaz.
  */
 export function coverInsets([x, y, w, h], front = []) {
-  const o = { l: 0, r: 0, t: 0, b: 0 }, e = 0.6, S = { l: [], r: [], t: [], b: [] };   // kenar → [başlangıç, bitiş, derinlik]
+  const o = { l: 0, r: 0, t: 0, b: 0 }, ex = Math.max(0.6, w * 0.014), ey = Math.max(0.6, h * 0.014), S = { l: [], r: [], t: [], b: [] };   // kenar → [başlangıç, bitiş, derinlik]; ex, ey: kenara neredeyse değen de sayılır
   for (const [fx, fy, fw, fh] of front) {
     const x0 = Math.max(x, fx), x1 = Math.min(x + w, fx + fw), y0 = Math.max(y, fy), y1 = Math.min(y + h, fy + fh), ow = x1 - x0, oh = y1 - y0;
     if (ow <= 0 || oh <= 0) continue;
     const side = ow < w * 0.45, one = oh > h * 0.42 && side, flat = ow > w * 0.42 && oh < h * 0.5;
-    if (one || (!flat && side && oh > h * 0.1)) { if (x0 - x < e) S.l.push([y0, y1, x1 - x]); else if (x + w - x1 < e) S.r.push([y0, y1, x + w - x0]); }
-    if (!one && (flat || (oh < h * 0.5 && ow > w * 0.1))) { if (y0 - y < e) S.t.push([x0, x1, y1 - y]); else if (y + h - y1 < e) S.b.push([x0, x1, y + h - y0]); }
+    if (one || (!flat && side && oh > h * 0.1)) { if (x0 - x < ex) S.l.push([y0, y1, x1 - x]); else if (x + w - x1 < ex) S.r.push([y0, y1, x + w - x0]); }
+    if (!one && (flat || (oh < h * 0.5 && ow > w * 0.1))) { if (y0 - y < ey) S.t.push([x0, x1, y1 - y]); else if (y + h - y1 < ey) S.b.push([x0, x1, y + h - y0]); }
   }
   // en derin pencereden başlayarak: örtülen pay kenarın %42'sini geçtiği an o derinlik kenar payıdır
   for (const k of ["l", "r", "t", "b"]) {

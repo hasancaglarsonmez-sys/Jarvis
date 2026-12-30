@@ -11,7 +11,8 @@ export const MONO = "ui-monospace,'Cascadia Mono',Consolas,'DejaVu Sans Mono',mo
 if (typeof document !== "undefined" && document.fonts?.load) for (const w of [300, 500, 600, 700]) document.fonts.load(`${w} 12px "Saira Semi Condensed"`, "Aİşğ0").catch(() => {});
 
 /** Filmden ölçülen palet (tuval çizimleri için "r,g,b"). cyan: teknik çizginin rengi, steel: cetvel. */
-export const INK = { line: "188,205,206", teal: "117,164,173", cyan: "58,166,184", glow: "120,214,228", steel: "135,142,153", bright: "225,237,245", petrol: "41,100,118", blue: "18,45,64", block: "49,112,129", band: "62,82,83", gold: "240,190,96", red: "214,66,52", ok: "134,214,176" };
+export const INK = { line: "188,205,206", teal: "117,164,173", cyan: "58,166,184", glow: "120,214,228", steel: "135,142,153", bright: "225,237,245", petrol: "41,100,118", blue: "18,45,64", block: "49,112,129", band: "62,82,83", gold: "240,190,96", red: "214,66,52", ok: "134,214,176",
+  strip: "61,87,90", steel2: "20,72,94", edge: "25,87,108", night: "6,19,28", slab: "28,60,76", bar: "175,205,211", tag: "32,74,83" };   // ana kare: gri ayar şeridi, çelik mavi blok, petrol kenar, zemin, pencere içi mavi bant, açık çubuk, çubuğun etiketi
 
 /** Küçük, tohumlu rastgele sayı üreteci (aynı tohum: aynı çizim). */
 export function rng(seed = 7) {
@@ -76,6 +77,27 @@ export function segBar(g, x, y, w, h, f, time, { label = "", dpr = 1, color = "2
   g.fillStyle = `rgba(${color},.95)`;
   if (f === null) { const u = (Math.sin(time * 0.7) * 0.5 + 0.5) * 0.62; g.fillRect(bx + bw * u, y, bw * 0.38, h); }
   else g.fillRect(bx, y, bw * clamp(f, 0, 1), h);
+}
+
+/**
+ * Filmin ana karesindeki ayar şeridi: düz gri zemin, sağa dayalı koyu adlar, beyaz değerler; null satır boşluktur ("Format: Output Sequence").
+ * align: ad ile değerin birleştiği yer (0-1) · chars: harf harf yazılan karakter sayısı.
+ */
+export function settings(g, x, y, w, h, rows, dpr, { color = INK.strip, alpha = 0.94, align = 0.3, chars = Infinity, size = 0 } = {}) {
+  g.fillStyle = `rgba(${color},${alpha})`; g.fillRect(x, y, w, h); g.fillStyle = "rgba(196,222,226,.22)"; g.fillRect(x, y, w, dpr);
+  const n = rows.reduce((a, r) => a + (r ? 1 : 0.8), 0), fs = size || clamp(Math.round((h - 8 * dpr) / (n * 1.42)), 8 * dpr, 13 * dpr), lh = Math.min(fs * 1.42, (h - 6 * dpr) / n); g.textBaseline = "middle"; g.font = `600 ${fs}px ${COND}`;
+  const mid = Math.max(x + w * align, x + 9 * dpr + Math.max(0, ...rows.filter(Boolean).map(([k]) => g.measureText(k + ":").width))); let ty = y + (h - n * lh) / 2 + lh / 2, left = chars;
+  for (const r of rows) {
+    if (!r) { ty += lh * 0.8; continue; } const [k, v] = [r[0] + ":", String(r[1] ?? "-")];
+    if (left > 0) { g.textAlign = "right"; g.fillStyle = "rgba(226,238,238,.94)"; g.fillText(k, mid - 3 * dpr, ty); g.textAlign = "left"; g.fillStyle = "#fff"; g.fillText(cutTo(g, v, x + w - mid - 10 * dpr).slice(0, Math.max(0, left)), mid + 3 * dpr, ty); left -= v.length + 4; } ty += lh;
+  }
+  g.textAlign = "left"; g.textBaseline = "alphabetic";
+}
+/** Yazıyı verilen genişliğe sığdırır: sığmıyorsa sonunu "…" ile keser (yazı tipi önceden seçilmiş olmalı). */
+export function cutTo(g, s, w) {
+  if (g.measureText(s).width <= w) return s; let a = 0, b = s.length;
+  while (a < b) { const m = (a + b + 1) >> 1; if (g.measureText(s.slice(0, m).trimEnd() + "…").width <= w) a = m; else b = m - 1; }
+  return a ? s.slice(0, a).trimEnd() + "…" : "";
 }
 
 /** Gri-yeşil bilgi bandı: "Biçim: Çizgi" gibi satırlar. rows: [[ad, değer]…] */

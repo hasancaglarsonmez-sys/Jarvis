@@ -26,7 +26,7 @@ body.film, body.s2-page {
   --chrome: linear-gradient(180deg, #24606f, #174352);
   --chrome-ink: #e6f3f5;
   --glow: 0 0 5px rgba(150, 205, 216, .35), 0 0 14px rgba(150, 205, 216, .14);
-  --ws-blue: radial-gradient(ellipse 58% 62% at 43% 40%, rgba(24, 58, 78, .5), transparent 72%), linear-gradient(180deg, #0b1218, #080c10);
+  --ws-blue: #000206;
 }
 
 body.film[data-glass="0"] { --wa: .97; --ca: .97; --pa: .98; } body.film[data-glass="1"] { --wa: .85; --ca: .9; --pa: .94; }
@@ -34,23 +34,31 @@ body.film[data-glass="3"] { --wa: .58; --ca: .68; --pa: .78; } body.film[data-gl
 
 /* ================================================================= masaüstü */
 body.film.workshop #ws-desk { background: var(--ws-blue); }
-/* üst çubuk: koyu ince şerit, petrol bant, solda koyu sekme, altında parlak beyaz çizgi */
-body.film.workshop #top { height: 42px; min-height: 42px; padding: 9px 12px 4px 0; gap: 14px; border-bottom: 0; box-shadow: 0 6px 16px rgba(0, 0, 0, .35);
-  background: linear-gradient(90deg, rgba(160, 206, 218, .5), rgba(226, 243, 247, .85) 46%, #fff 78%) 0 100% / 100% 2px no-repeat,
-    linear-gradient(90deg, rgba(24, 74, 94, .96), rgba(38, 104, 124, .94) 38%, rgba(44, 118, 138, .94) 82%, rgba(30, 88, 106, .96)) 0 9px / 100% 31px no-repeat, linear-gradient(180deg, #16303d, #0f222c) 0 0 / 100% 9px no-repeat; }
-body.film.workshop #top::before { content: ""; position: absolute; left: 0; right: 0; top: 3px; height: 2px; pointer-events: none;   /* koyu şeritteki ince ayrıntı */
-  background: linear-gradient(90deg, transparent 1.6%, rgba(190, 220, 228, .5) 1.6% 5.4%, transparent 5.4% 6%, rgba(190, 220, 228, .28) 6% 13%, transparent 13% 86%, rgba(190, 220, 228, .3) 86% 97%, transparent 97%); }
-body.film.workshop .brand { position: relative; align-self: stretch; flex-direction: row; align-items: center; gap: 12px; margin: -9px 0 -2px; padding: 8px 22px 0 14px; background: linear-gradient(180deg, #0c171f, #0a1319); box-shadow: 1px 0 0 rgba(150, 196, 208, .3); }
+/* zemin iki tuvaldedir: masaüstü ya da sahne değişince yenisi arkadan belirir */
+#ws-grid, #ws-grid2 { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .6s; } #ws-grid.on, #ws-grid2.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { #ws-grid, #ws-grid2 { transition: none; } }
+/* üst çubuk, filmin iki monitörünün üst kenarı (--sp: ayrım çizgisi, %): solda siyah şerit ve petrol bant, sağda kömür gri bant ve ayar satırları */
+body.film.workshop #top { --sp: 59.6; --a: calc(var(--sp) * 1% - 5px); --b: calc((100 - var(--sp)) * 1% - 5px); position: relative; display: block; height: 42px; min-height: 42px; padding: 0; border: 0; box-shadow: none; background-color: #000206; background-repeat: no-repeat;
+  background-image: linear-gradient(90deg, rgba(160, 200, 216, .5), #dbe8ee 34%, rgba(160, 200, 216, .35)), linear-gradient(90deg, #eef6f8, #c9d9de), linear-gradient(90deg, #0e2f42, #1d6079 52%, #277489), linear-gradient(180deg, rgba(226, 244, 246, .2), rgba(226, 244, 246, 0) 46%, rgba(0, 12, 18, .24)), linear-gradient(90deg, #246c78, #446f77 40%, #5d7b83 74%, #4a686f), linear-gradient(90deg, #060a10, #0f2a3c), linear-gradient(90deg, #123039, #1f3a42);
+  background-position: 0 100%, 100% 100%, 0 9px, 100% 9px, 100% 9px, 0 0, 100% 0; background-size: var(--a) 1px, var(--b) 2px, var(--a) 28px, var(--b) 28px, var(--b) 28px, var(--a) 9px, var(--b) 9px; }
+/* siyah şeritteki küçük ayraçlar ve kapalı pencere kulakları */
+body.film.workshop #top::before { content: ""; position: absolute; left: 0; right: 0; top: 2px; height: 5px; pointer-events: none; background: linear-gradient(90deg, transparent 21%, rgba(190, 212, 222, .5) 21% 21.1%, transparent 21.1% 21.3%, rgba(150, 180, 194, .34) 21.3% 24%, transparent 24% 24.6%, rgba(190, 212, 222, .5) 24.6% 24.7%, transparent 24.7% 33%, rgba(150, 180, 194, .24) 33% 41%, transparent 41% 62%, rgba(190, 200, 206, .3) 62% 67%, transparent 67% 68%, rgba(190, 200, 206, .2) 68% 79%, transparent 79%); }
+body.film.workshop .brand { position: absolute; left: 0; top: 0; bottom: 0; flex-direction: row; align-items: center; gap: 12px; margin: 0; padding: 1px 22px 4px 14px; background: linear-gradient(180deg, #101c28, #060d15); box-shadow: 1px 0 0 rgba(160, 196, 212, .4); }
 body.film.workshop .brand .logo { font: 700 15px/1 var(--cond); letter-spacing: .34em; } body.film.workshop .brand .sub { font: 500 9.5px/1 var(--cond); letter-spacing: .12em; color: #8fb0b8; }
 /* sekmenin beyaz çubuğu: içinde bulunulan dakikanın kaçta kaçı geçti (--mp: Workshop.meters) */
-body.film.workshop .brand::after { content: ""; position: absolute; left: 14px; right: 22px; bottom: 3px; height: 4px; background: linear-gradient(#eef6f8, #eef6f8) 0 0 / calc(var(--mp, 0) * 1%) 100% no-repeat, #1b3a47; }
-body.film.workshop .chip { font: 600 10.5px/1 var(--cond); padding: 5px 10px 5px 8px; background: rgba(8, 18, 24, .72); }
-body.film.workshop .icon { width: 29px; height: 25px; border-color: rgba(176, 216, 226, .3); background: rgba(8, 18, 24, .62); }
-body.film.workshop #clock { font: 600 13px/1 var(--cond); letter-spacing: .1em; color: #eef8fa; font-variant-numeric: tabular-nums; }
-#top-mod { display: none; } body.film.workshop #top-mod { display: block; font: 600 12px/1 var(--cond); letter-spacing: .1em; color: #a9dbe6; white-space: nowrap; }
+body.film.workshop .brand::after { content: ""; position: absolute; left: 14px; right: 22px; bottom: 4px; height: 4px; background: linear-gradient(#eef6f8, #eef6f8) 0 0 / calc(var(--mp, 0) * 1%) 100% no-repeat, #17303f; }
+body.film.workshop .top-mid { position: absolute; left: calc(var(--sp) * 1% + 14px); top: 10px; height: 26px; display: flex; align-items: center; margin: 0; } body.film.workshop .top-mid #brain { display: none; }
+body.film.workshop .top-right { position: absolute; left: calc(var(--sp) * 1% + 128px); right: 8px; top: 9px; height: 28px; margin: 0; display: flex; align-items: center; gap: 5px; justify-content: flex-end; }
+body.film.workshop .chip { font: 600 10.5px/1 var(--cond); padding: 5px 10px 5px 8px; background: rgba(6, 11, 15, .72); }
+body.film.workshop .icon { width: 27px; height: 22px; border-color: rgba(190, 204, 212, .3); background: rgba(6, 11, 15, .6); }
+body.film.workshop #clock { font: 600 13px/1 var(--cond); letter-spacing: .1em; color: #f4f8fa; font-variant-numeric: tabular-nums; margin: 0 5px 0 8px; }
+#top-mod, #top-set { display: none; } body.film.workshop #top-mod { display: block; position: fixed; right: calc((100 - var(--sp)) * 1% + 18px); top: 17px; font: 600 12px/1 var(--cond); letter-spacing: .1em; color: #9fd6e8; white-space: nowrap; }
+/* ayar satırları (film: "Render Settings: ▪ …"): kömür gri bantta iki satır, kalın beyaz yazı */
+body.film.workshop #top-set { flex: 1; min-width: 0; height: 28px; display: grid; grid-auto-flow: column; grid-template-rows: 13px 13px; grid-auto-columns: minmax(150px, 1fr); align-content: center; gap: 0 14px; overflow: hidden; }
+#top-set p { margin: 0; display: flex; align-items: center; gap: 5px; min-width: 0; font: 600 11px/13px var(--cond); letter-spacing: .02em; color: #fff; white-space: nowrap; text-shadow: 0 1px 2px rgba(0, 20, 28, .5); } #top-set b { font-weight: 700; color: #fff; } #top-set i { flex: none; width: 5px; height: 5px; background: #fff; } #top-set span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } #top-set .bx { background: rgba(1, 3, 6, .9); padding: 0 8px; }
 @media (max-width: 1240px) { body.film.workshop #top-mod, body.film.workshop .brand .sub { display: none; } }
 #ws-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 8000; }
-#ws-wall { display: flex; align-items: baseline; gap: 1.6vmin; font: 300 13vmin/1 var(--cond, var(--sans)); right: auto; left: 27.8%; bottom: 1%; color: rgba(200, 222, 228, .05); }
+#ws-wall { display: flex; align-items: baseline; gap: 1.6vmin; font: 300 13vmin/1 var(--cond, var(--sans)); right: auto; left: 1.6%; bottom: 1%; color: rgba(200, 222, 228, .05); }
 #ws-wall span { font-size: .22em; letter-spacing: .5em; }
 body.film.workshop #ws-wall { color: rgba(200, 222, 228, .045); }
 /* ekranın altındaki kademeli kalın çubuklar (gerçek değerler: os-stage.js steps) */
@@ -64,60 +72,67 @@ body.film.workshop #ws-wins { inset: var(--ws-top) 0 calc(var(--ws-bar) + var(--
 .ws-edge::before { top: calc(3% + var(--a, 0) * .38%); } .ws-edge::after { height: 11%; top: calc(48% + var(--b, 0) * .38%); }
 @media (prefers-reduced-motion: reduce) { .ws-edge::before, .ws-edge::after { transition: none; } }
 
-/* pencereler: koyu dış kutu, içinde ince açık çerçeve; altında kalın beyaz çubuk, alt köşelerin dışında iki beyaz nokta */
+/* pencereler (film 1:16-1:44): kalın siyah çerçeve, içinde ince çizgi; başlık üst çizginin ortasında küçük yazı; altta etiket ve sağda kalın beyaz parça */
 body.film .ws-win, body.film.workshop .ws-win, body.s2-page .ws-win {
-  padding: 0 4px 14px; background: rgba(5, 10, 14, var(--wa)); border: 1px solid rgba(116, 164, 176, .24); backdrop-filter: none; transition: border-color .4s, background-color .4s;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), 0 14px 30px rgba(0, 0, 0, .46); }
-body.film .ws-win > .ws-body, body.s2-page .ws-win > .ws-body { outline: 1px solid rgba(188, 206, 211, .4); transition: outline-color .4s; }
+  padding: 0 7px 18px; background: rgba(2, 6, 11, calc(var(--wa) + .2)); border: 0; backdrop-filter: none; transition: background-color .4s, box-shadow .4s;
+  box-shadow: inset 0 0 0 1px rgba(126, 158, 176, .2), 0 16px 34px rgba(0, 0, 0, .62), 0 0 0 1px rgba(0, 2, 5, .8); }
+body.film .ws-win > .ws-body, body.s2-page .ws-win > .ws-body { outline: 1px solid rgba(146, 180, 198, .4); transition: outline-color .4s; }
 body.film .ws-win.focus, body.film.workshop .ws-win.focus, body.s2-page .ws-win.focus {
-  border-color: rgba(150, 196, 208, .5); background: rgba(5, 10, 14, calc(var(--wa) + .1));
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), 0 0 22px rgba(110, 165, 178, .2), 0 16px 34px rgba(0, 0, 0, .52); }
-body.film .ws-win.focus > .ws-body, body.s2-page .ws-win.focus > .ws-body { outline-color: rgba(222, 236, 240, .8); }
-body.film.workshop .ws-win.ws-pn, body.film .ws-win.ws-pn { background: rgba(6, 12, 17, var(--pa)); }
-body.film.workshop .ws-win[data-id="comms"] { background: rgba(6, 12, 17, var(--ca)); }
-body.film.workshop .ws-win.hot { border-color: rgba(220, 240, 245, .8); } body.film.workshop .ws-win.hot > .ws-body { outline-color: #fff; }   /* iş şu an bu pencerede */
+  border: 0; background: rgba(2, 7, 13, calc(var(--wa) + .24)); box-shadow: inset 0 0 0 1px rgba(170, 202, 218, .4), 0 0 22px rgba(90, 150, 184, .16), 0 18px 38px rgba(0, 0, 0, .66), 0 0 0 1px rgba(0, 2, 5, .8); }
+body.film .ws-win.focus > .ws-body, body.s2-page .ws-win.focus > .ws-body { outline-color: rgba(206, 226, 236, .7); }
+body.film.workshop .ws-win.ws-pn, body.film .ws-win.ws-pn { background: rgba(3, 9, 15, calc(var(--pa) + .06)); }
+body.film.workshop .ws-win.hot { box-shadow: inset 0 0 0 1px rgba(226, 242, 248, .8), 0 0 26px rgba(120, 190, 220, .25), 0 16px 34px rgba(0, 0, 0, .62); } body.film.workshop .ws-win.hot > .ws-body { outline-color: #fff; }   /* iş şu an bu pencerede */
+/* sol çerçevede filmin beyaz parçalı rayı (büyük pencerelerde) */
+body.film.workshop .ws-win:is([data-id="proje"], [data-id="dunya"], [data-id="yakin"], [data-id="yakin1"], [data-id="screen"], [data-id="gorus"], [data-id="graphs"]):not(.ws-holo)::before { content: ""; position: absolute; z-index: 4; left: 1px; top: 18px; bottom: 18px; width: 5px; pointer-events: none; background: linear-gradient(#dfeaef, #dfeaef) 0 16% / 5px 15% no-repeat, linear-gradient(#dfeaef, #dfeaef) 0 62% / 5px 19% no-repeat, linear-gradient(rgba(150, 184, 202, .4), rgba(150, 184, 202, .4)) 2px 0 / 1px 100% no-repeat; }
 /* örtülen kenar payı (Workshop.covers): başlık ve içerik görünen kısma sığar */
-#ws-wins > .ws-win > .ws-head { padding-left: calc(5px + var(--cl, 0px)); padding-right: calc(1px + var(--cr, 0px)); }
+#ws-wins > .ws-win > .ws-head { padding-left: calc(9px + var(--cl, 0px)); padding-right: calc(4px + var(--cr, 0px)); }
 #ws-wins > .ws-win > .ws-body { box-sizing: border-box; border: 0 solid transparent; background-clip: padding-box; }
-/* gövdeler aynı renk değil: çoğu siyah, bazıları filmdeki gibi mavi ya da petrol ışıklı */
-body.film.workshop .ws-win:is([data-id="proc"], [data-id="modes"], [data-id="parca"]) > .ws-body { background-image: linear-gradient(160deg, rgba(20, 62, 92, .62), rgba(14, 40, 66, .5) 60%, rgba(10, 24, 38, .4)); }
-body.film.workshop .ws-win:is([data-id="core"], [data-id="graphs"]) > .ws-body { background-image: linear-gradient(180deg, rgba(20, 74, 88, .42), rgba(8, 26, 34, .3)); }
 body.film .ws-head, body.film.workshop .ws-head, body.s2-page .ws-head {
-  height: 18px; background: none; color: #a9bfc5; border-bottom: 0; font: 600 10px/1 var(--cond); letter-spacing: .14em; text-shadow: none; transition: color .25s; }
+  height: 17px; gap: 7px; margin: 0 -7px; background: none; color: #a9c0cc; border: 0; font: 600 9px/1 var(--cond); letter-spacing: .16em; text-shadow: none; transition: color .25s; }
+/* başlığın solundaki kısa cetvel: noktanın yeri pencerenin gerçek ölçüsüdür (--mp: Workshop.meters) */
+body.film.workshop .ws-win:not(.ws-app) > .ws-head::before, body.s2-page .ws-win > .ws-head::before { content: ""; flex: none; order: -1; width: 26px; height: 5px; background: radial-gradient(circle at 50% 50%, #f0f7fa 0 1.6px, transparent 2.2px) calc(var(--mp, 30) * 1%) 50% / 5px 5px no-repeat, linear-gradient(rgba(150, 178, 192, .5), rgba(150, 178, 192, .5)) 50% 50% / 100% 1px no-repeat; }
 body.film .ws-win.focus > .ws-head, body.film.workshop .ws-win.focus > .ws-head, body.s2-page .s2-main > .ws-head { background: none; color: #fff; }
-body.film .ws-title { flex: 1; text-align: center; } body.film .ws-tick:empty { display: none; } body.film .ws-tick { margin-left: 0; }
-body.film .ws-code, body.film.workshop .ws-code, body.s2-page .ws-code { color: rgba(150, 178, 186, .8); letter-spacing: .06em; font-weight: 500; }
+body.film .ws-title { flex: 1; } body.film.workshop .ws-win:not(.ws-app):not(.ws-pn) > .ws-head > .ws-title { text-align: center; } body.film .ws-tick:empty { display: none; } body.film .ws-tick { margin-left: 0; }
+body.film .ws-code, body.film.workshop .ws-code, body.s2-page .ws-code { color: rgba(140, 168, 178, .75); font-size: 8.5px; letter-spacing: .06em; font-weight: 500; }
 body.film .ws-win.ws-pn .ws-head .ws-code, body.film.workshop .ws-win.ws-pn .ws-head .ws-code { color: #0c1c23; background: #cfdfe3; padding: 1px 5px; font-weight: 600; }
-body.film .ws-tick, body.film.workshop .ws-tick, body.s2-page .ws-tick { color: rgba(170, 198, 206, .8); font-size: 9px; }
-body.film .ws-b, body.film.workshop .ws-b, body.s2-page .ws-b { color: rgba(226, 240, 243, .78); height: 15px; }
+body.film .ws-tick, body.film.workshop .ws-tick, body.s2-page .ws-tick { color: rgba(146, 176, 192, .8); font-size: 8px; letter-spacing: .1em; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 38%; }
+body.film .ws-b, body.film.workshop .ws-b, body.s2-page .ws-b { color: rgba(226, 240, 243, .82); height: 15px; }
 body.film .ws-b:hover, body.film.workshop .ws-b:hover, body.s2-page .ws-b:hover { border-color: rgba(226, 240, 243, .55); color: #fff; }
 /* düğmeler fare pencereye gelince görünür (dokunmatik ekranda hep) */
-@media (hover: hover) { body.film.workshop .ws-win:not(.ws-app) > .ws-head > .ws-b { opacity: 0; transition: opacity .2s; } body.film.workshop .ws-win:is(:hover, :focus-within) > .ws-head > .ws-b { opacity: 1; } }
+@media (hover: hover) { body.film.workshop .ws-win:not(.ws-app):not(:hover):not(:focus-within) > .ws-head > .ws-b { position: absolute; right: 4px; } body.film.workshop .ws-win:not(.ws-app) > .ws-head > .ws-b { opacity: 0; transition: opacity .2s; } body.film.workshop .ws-win:is(:hover, :focus-within) > .ws-head > .ws-b { opacity: 1; } }
 /* canlı ekolayzır yalnız iş o penceredeyken */
 body.film .ws-eq { display: none; } body.film .ws-win.hot > .ws-head > .ws-eq { display: inline-flex; }
 body.film .ws-c, body.film.workshop .ws-c, body.s2-page .ws-c { display: block; width: 4px; height: 4px; border: 0; border-radius: 50%; background: #e8f3f5; }
 body.film.workshop .ws-win.focus > .ws-c, body.s2-page .ws-win.focus > .ws-c { animation: none; background: #fff; }
-.ws-c.tl, .ws-c.tr { display: none !important; } .ws-c.bl { bottom: 8px; left: -1px; } .ws-c.br { bottom: 8px; right: -1px; }
+.ws-c.tl, .ws-c.tr { display: none !important; } .ws-c.bl { bottom: -2px; left: -2px; } .ws-c.br { bottom: -2px; right: -2px; }
 /* sağ kenardaki beyaz tutamak: içeriğin gerçek kaydırma yeri (Workshop.meters) */
 .ws-side { display: none; }
-body.film.workshop .ws-win:not(.ws-holo) > .ws-side.on, body.s2-page .ws-win > .ws-side.on { display: block; position: absolute; z-index: 3; right: 5px; top: 20px; bottom: 16px; width: 4px; pointer-events: none; background: rgba(60, 100, 112, .28); }
+body.film.workshop .ws-win:not(.ws-holo) > .ws-side.on, body.s2-page .ws-win > .ws-side.on { display: block; position: absolute; z-index: 3; right: 1.5px; top: 19px; bottom: 19px; width: 4px; pointer-events: none; background: rgba(60, 100, 112, .24); }
 .ws-side.on::before { content: ""; position: absolute; left: 0; right: 0; top: calc(var(--sy, 0) * 1%); height: calc(var(--sh, 100) * 1%); background: #dfebee; transition: top .25s; }
-/* pencere altındaki kalın çubuk: --mp 0-100, pencerenin gerçek ölçüsü (Workshop.meters) */
-body.film .ws-win::after, body.film.workshop .ws-win::after, body.s2-page .ws-win::after { content: ""; position: absolute; pointer-events: none; left: calc(6px + var(--bx0, 0) * 1%); right: 22px; bottom: 4px; height: 5px; animation: none;
-  background: linear-gradient(#e9f2f4, #e9f2f4) 0 0 / calc(var(--mp, 30) * 1%) 100% no-repeat, linear-gradient(90deg, rgba(36, 84, 100, .85), rgba(22, 52, 64, .85)); transition: background-size .5s; }
+/* pencerenin altı: küçük etiket, ince çizgi ve sağa dayalı kalın beyaz parça (--mp 0-100: pencerenin gerçek ölçüsü, Workshop.meters) */
+.ws-foot { display: none; } body.film.workshop .ws-win:not(.ws-holo) > .ws-foot, body.s2-page .ws-win > .ws-foot { display: flex; align-items: center; gap: 7px; position: absolute; left: 0; right: 0; bottom: 0; height: 17px; padding: 0 16px 0 9px; box-sizing: border-box; pointer-events: none; font-style: normal; background: none; border: 0; }
+.ws-foot::before { content: ""; flex: none; width: 3px; height: 3px; background: #dfeaef; }
+.ws-foot > b { flex: none; max-width: 52%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 8px/10px var(--cond); letter-spacing: .12em; color: #a3bac6; background: none; border: 0; padding: 0; } .ws-foot > b:empty { display: none; }
+.ws-foot::after { content: ""; flex: 1; height: 5px; background: linear-gradient(#e6f0f4, #d3e1e8) 100% 0 / calc(14% + var(--mp, 30) * .86%) 100% no-repeat, linear-gradient(rgba(120, 156, 174, .34), rgba(120, 156, 174, .34)) 0 50% / 100% 1px no-repeat; transition: background-size .5s; }
+body.film.workshop .ws-win:not(.ws-app)::after, body.s2-page .ws-win:has(> .ws-foot)::after { content: none; }
+body.film .ws-win.ws-app::after, body.film.workshop .ws-win.ws-app::after, body.s2-page .ws-win::after { content: ""; position: absolute; pointer-events: none; left: 6px; right: 22px; bottom: 5px; height: 6px; animation: none;
+  background: linear-gradient(#e2edf1, #cfdee5) 0 0 / calc(var(--mp, 30) * 1%) 100% no-repeat, linear-gradient(90deg, #1a3f55, #102c3e); transition: background-size .5s; }
 .ws-win.focus > .ws-c { animation: none; }
-body.film.workshop .ws-win > .ws-sweep { inset: 19px 4px 14px 4px; }
+body.film.workshop .ws-win > .ws-sweep { inset: 18px 7px 18px 7px; }
 body.film .ws-grip { width: 14px; height: 13px; opacity: .55; }
 
 /* çerçevesiz sahneler */
 body.film .ws-win.ws-holo, body.film.workshop .ws-win.ws-holo, body.film.workshop .ws-win.ws-holo.focus { background: none; border-color: transparent; box-shadow: none; }
+/* KÜRE: başlıksız kare, üstündeki beyaz çubuğu kendi çizer */
+body.film.workshop .ws-win[data-id="orb"], body.film.workshop .ws-win[data-id="orb"].focus { padding: 0; background: none; box-shadow: none; } body.film.workshop .ws-win[data-id="orb"] > :is(.ws-head, .ws-foot, .ws-side, .ws-c, .ws-grip) { display: none !important; } body.film.workshop .ws-win[data-id="orb"] > .ws-body { outline: 0; cursor: grab; }
 body.film .ws-win.ws-holo, body.film.workshop .ws-win.ws-holo { padding: 0; } body.film .ws-win.ws-holo > .ws-body { outline: 0; }
 body.film.workshop .ws-win.ws-holo > .ws-head { position: absolute; left: 0; right: 0; top: 0; z-index: 5; background: rgba(10, 26, 33, .9); }
 .ws-win:is([data-id="net"], [data-id="galeri"]) > .ws-body { pointer-events: auto; } .ws-win[data-id="net"] > .ws-body { pointer-events: none; }
 body.film.workshop .ws-win.ws-holo:hover { outline: 1px dashed rgba(200, 222, 228, .16); }
+#ws-desk[data-scene="ana"] .ws-win[data-id="net"], #ws-desk:not([data-scene]) .ws-win[data-id="net"] { pointer-events: none; } #ws-desk[data-scene="ana"] .ws-win[data-id="net"] > .ws-head, #ws-desk:not([data-scene]) .ws-win[data-id="net"] > .ws-head { display: none; }
 .ws-win[data-id="proje"] > .ws-body, .ws-win[data-id="atolye"] > .ws-body { pointer-events: auto; cursor: grab; }
 .ws-win[data-id="proje"] > .ws-body:active, .ws-win[data-id="atolye"] > .ws-body:active { cursor: grabbing; }
-.ws-win:is([data-id="proc"], [data-id="net"], [data-id="graphs"], [data-id="nodes"], [data-id="parca"], [data-id="gorunus"], [data-id="galeri"], [data-id="globe"], [data-id="gun"]) > .ws-body { padding: 0; overflow: hidden; }
+.ws-win:is([data-id="proc"], [data-id="net"], [data-id="graphs"], [data-id="nodes"], [data-id="parca"], [data-id="gorunus"], [data-id="galeri"], [data-id="globe"], [data-id="gun"], [data-id="radar"], [data-id="olay"], [data-id="komut"], [data-id="saat"], [data-id="dunya"], [data-id="proje"], [data-id="gorus"], [data-id="sutun"], [data-id="yakin"], [data-id="yakin1"]) > .ws-body { padding: 0; overflow: hidden; }
 .ws-win:is([data-id="parca"], [data-id="gorunus"], [data-id="galeri"]) canvas { cursor: pointer; }
 /* sonuç sahnesinde az söz, büyük yazı: tablo, liste ve göstergeler büyür */
 #ws-desk[data-scene="sonuc"] .ws-pn > .ws-body > .pn-host:is([data-kind="stats"], [data-kind="list"], [data-kind="table"], [data-kind="timeline"]) { zoom: var(--pz, 1.28); }
@@ -131,6 +146,11 @@ body.film.workshop .hud-box > h3 .mini, body.film.workshop .hud-box > h3 .badge 
 .ws-win:is([data-id="sys"], [data-id="core"], [data-id="modes"]) .hud-box > h3 { display: none; }
 .ws-win:is([data-id="sys"], [data-id="core"], [data-id="modes"]) .hud-box { overflow: auto; scrollbar-width: none; }
 .ws-win:is([data-id="sys"], [data-id="modes"]) .tele { font-size: 11px; gap: 5px 9px; } .ws-win:is([data-id="sys"], [data-id="modes"]) .tele .k { white-space: nowrap; } .ws-win[data-id="core"] .prov { font-size: 11px; } .ws-win[data-id="core"] .prov .m { font-size: 10px; white-space: nowrap; }
+/* SİSTEM (film: LAT / LON / SPEED tablosu): her satır petrol çizgili, değer sağda beyaz */
+.ws-win[data-id="sys"] > .ws-body { padding: 0; background-image: linear-gradient(180deg, rgba(19, 49, 69, .92), rgba(16, 44, 64, .86)); background-size: auto; }
+.ws-win[data-id="sys"] .tele { gap: 0; padding: 0; font-size: 11px; grid-auto-rows: minmax(20px, 1fr); align-items: stretch; height: 100%; } .ws-win[data-id="sys"] .hud-box { height: 100%; }
+.ws-win[data-id="sys"] .tele > * { display: flex; align-items: center; border-bottom: 1px solid rgba(74, 140, 170, .5); padding: 0 7px; } .ws-win[data-id="sys"] .tele .k { font: 600 10px/1 var(--cond); letter-spacing: .1em; color: #a9c8d6; } .ws-win[data-id="sys"] .tele .v { justify-content: flex-end; font: 600 11.5px/1 var(--cond); color: #fff; }
+.ws-win[data-id="sys"] .tele .bar { height: auto; background: linear-gradient(rgba(6, 22, 34, .9), rgba(6, 22, 34, .9)) 50% 50% / calc(100% - 8px) 5px no-repeat; padding: 0 4px; } .ws-win[data-id="sys"] .tele .bar i { height: 5px; }
 .ws-win[data-id="quick"] > .ws-body { padding: 6px 12px 8px 8px; overflow: hidden; }
 body.film.workshop #quick { display: flex; flex-wrap: wrap; gap: 4px; }
 body.film.workshop #quick button { flex: 1 1 auto; min-width: 0; padding: 3px 5px 3px 6px; font-size: 10px; line-height: 1.35; letter-spacing: .01em; white-space: nowrap; background: #102a35; border: 1px solid rgba(116, 164, 176, .3); border-left: 3px solid #7fb0ba; color: #d7e6e9; }
@@ -145,7 +165,8 @@ body.film.workshop #status-sub { font: 600 9.5px var(--cond); letter-spacing: .1
 /* dikte SES penceresinin bandında; başka masaüstünde sahnenin altında altyazı gibi */
 body.film.workshop #flank-r { display: block; position: absolute; padding: 0; margin: 0; width: auto; max-width: none; border: 0; background: none; box-shadow: none; pointer-events: none; overflow: hidden; }
 body.film.workshop .ws-win[data-id="globe"] #flank-r { left: 0; right: 0; top: 0; bottom: auto; height: calc(40% - 28px); }
-#ws-wins > #flank-r, body.film.workshop #ws-wins > #flank-r { left: auto; right: 28.6%; top: auto; bottom: 1.2%; width: max-content; min-width: 260px; max-width: 38%; max-height: 24%; z-index: 7000; }
+body.film.workshop #flank-r.off { display: none; }
+#ws-wins > #flank-r, body.film.workshop #ws-wins > #flank-r { left: 2%; right: auto; top: auto; bottom: 1.2%; width: max-content; min-width: 260px; max-width: 38%; max-height: 24%; z-index: 7000; }
 @media (max-width: 1499px) { #ws-wins > #flank-r, body.film.workshop #ws-wins > #flank-r { min-width: 180px; max-width: 24.5%; bottom: 1%; } body.film.workshop #ws-wins > #flank-r #dictation .dl { font-size: 12.5px; } body.film.workshop #ws-wins > #flank-r #dictation .dl.ai { font-size: 11px; } }
 #ws-wins > #flank-r #dictation .dl:is(.step:not(:last-child), .old, :nth-last-child(n+5)) { display: none; }   /* başka masaüstünde yalnız son söz ve yanıt */
 body.film.workshop #flank-r > h3, body.film.workshop #flank-r::before, body.film.workshop #flank-r::after { display: none; }
@@ -166,9 +187,35 @@ body.film #dictation .dl.old { opacity: .5; font-size: 12px; }
 body.film #dictation .dl.live > span::after { content: "▮"; margin-left: 4px; animation: wsblink 1s steps(1) infinite; }
 body.film.workshop #dictation:empty::before { content: none; }
 
+/* ======================================================= İLETİŞİM: filmin dikte penceresi (1:28, sağ üst) */
+/* petrol zemin, solda uzun beyaz parçalı siyah ray, sağ üstte halka; sizin sözünüz siyah kutularda beyaz büyük harf, yanıt koyu petrol blokta */
+body.film.workshop .ws-win[data-id="comms"] { background: rgba(2, 7, 13, calc(var(--ca) + .12)); }
+body.film.workshop .ws-win[data-id="comms"] > .ws-body { padding: 0 8px 6px 28px; gap: 5px; background-color: rgba(3, 14, 24, .94); background-repeat: no-repeat;
+  background-image: linear-gradient(rgba(178, 233, 240, .4), rgba(178, 233, 240, .4)), linear-gradient(rgba(64, 176, 172, .62), rgba(64, 176, 172, .62)), linear-gradient(rgba(64, 176, 172, .3), rgba(64, 176, 172, .3)), linear-gradient(rgba(64, 176, 172, .55), rgba(64, 176, 172, .55)), linear-gradient(rgba(64, 176, 172, .34), rgba(64, 176, 172, .34)), linear-gradient(172deg, #27798c, #1f6a84 52%, #1d5a7c), linear-gradient(#0b2a3c, #0a2233);
+  background-size: 100% 1px, 9% 7%, 9% 4%, 8% 5%, 8% 6%, 100% 60%, 100% 9%; background-position: 0 23%, 24% 9.6%, 24% 28%, 84% 9.4%, 84% 33%, 0 22%, 0 0; }
+.ws-win[data-id="comms"] > .ws-body::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 19px; background: linear-gradient(#dfeaf0, #dfeaf0) 8px 5% / 4px 16% no-repeat, linear-gradient(#dfeaf0, #dfeaf0) 8px 44% / 4px 9% no-repeat, linear-gradient(#dfeaf0, #dfeaf0) 8px 88% / 4px 21% no-repeat, linear-gradient(rgba(150, 184, 202, .5), rgba(150, 184, 202, .5)) 9.5px 0 / 1px 100% no-repeat, #030a11; border-right: 1px solid rgba(170, 204, 218, .4); }
+.ws-win[data-id="comms"] > .ws-body::after { content: ""; position: absolute; z-index: 2; right: 12px; top: 9px; width: 13px; height: 13px; box-sizing: border-box; border-radius: 50%; border: 1.6px solid #eef6f9; background: radial-gradient(circle, #eef6f9 0 2px, transparent 2.6px); pointer-events: none; }
+#ws-desk[data-state="listening"] .ws-win[data-id="comms"] > .ws-body::after, #ws-desk[data-state="speaking"] .ws-win[data-id="comms"] > .ws-body::after { animation: eyep .9s ease-in-out infinite alternate; } @keyframes eyep { to { box-shadow: 0 0 0 5px rgba(238, 246, 249, .22); } }
+#chat-axis { position: relative; inset: auto; flex: none; width: 100%; height: 26px; display: none; } body.film.workshop .ws-win[data-id="comms"] #chat-axis { display: block; position: relative; inset: auto; height: 26px; }
+body.film.workshop .ws-win[data-id="comms"] #chat { padding: 10px 6px 6px 2px; scrollbar-width: none; } body.film.workshop .ws-win[data-id="comms"] #messages { width: 100%; gap: 9px; }
+body.film.workshop #chat .msg { max-width: 100%; } body.film.workshop #chat .msg.user { align-self: flex-start; padding: 0; background: none; border: 0; }
+body.film.workshop #chat .msg.user .body { font: 700 15px/1.62 var(--cond); letter-spacing: .055em; text-transform: uppercase; color: #fff; } body.film.workshop #chat .msg.user .body :is(p, span) { margin: 0; }
+body.film.workshop #chat .msg.user .body > *, body.film.workshop #chat .msg.user .body:not(:has(> *)) { display: inline; background: #050d15; padding: 2px 8px 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+body.film.workshop #chat .msg.user:nth-last-child(-n+2) .body { font-size: 18px; }
+body.film.workshop #chat .msg.assistant { align-self: stretch; padding: 0 11px 8px; background: linear-gradient(180deg, rgba(3, 18, 29, .9), rgba(3, 22, 35, .84)); border: 1px solid rgba(150, 196, 214, .3); border-left: 3px solid #cfe2ea; color: #e8f2f6; } body.film.workshop #chat .msg.assistant::before { margin: 0 -11px 6px; padding: 3px 9px; background: rgba(120, 176, 198, .2); color: #bfdbe6; font: 600 8.5px/1 var(--cond); letter-spacing: .2em; }
+/* kısa yanıt (tek paragraf): filmdeki gibi camgöbeği kutularda beyaz büyük harf */
+body.film.workshop #chat .msg.assistant.short { align-self: flex-start; padding: 0; background: none; border: 0; } body.film.workshop #chat .msg.assistant.short::before { display: none; }
+body.film.workshop #chat .msg.assistant.short .body { font: 700 15px/1.62 var(--cond); letter-spacing: .055em; text-transform: uppercase; color: #f4ffff; } body.film.workshop #chat .msg.assistant.short .body > *, body.film.workshop #chat .msg.assistant.short .body:not(:has(> :not(br))) { margin: 0; display: inline; background: linear-gradient(90deg, #2ba0a6, #238f9b); padding: 2px 8px 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; text-shadow: 0 0 9px rgba(190, 250, 250, .45); }
+body.film.workshop #chat .msg.assistant.short:nth-last-child(-n+2) .body { font-size: 18px; }
+/* geniş ekranda (21:9) son sözler filmdeki kadar büyük */
+@media (min-width: 2300px) and (min-height: 1000px) { body.film.workshop #chat .msg.user > .body, body.film.workshop #chat .msg.assistant.short .body { font-size: 19px; } body.film.workshop #chat .msg.assistant:not(.short) { font-size: 15.5px; } body.film.workshop #chat .msg.assistant.short:nth-last-child(-n+2) .body, body.film.workshop #chat .msg.user:nth-last-child(-n+2) > .body { font-size: 25px; } } body.film.workshop #chat .msg.assistant.short :is(b, strong, em, code, a) { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+body.film.workshop #chat .msg .src, body.film.workshop #chat .msg .meta { font: 500 9px/1.3 var(--cond); letter-spacing: .1em; color: #a4c8d6; } body.film.workshop #chat .msg.user .src { display: none; }
+body.film.workshop #chat .msg.live-partial { opacity: 1; } body.film.workshop #chat .msg.user.live-partial .body::after { content: "▮"; margin-left: 3px; color: #fff; animation: wsblink 1s steps(1) infinite; }
+body.film.workshop #chat .msg.system { align-self: flex-start; padding: 0 0 0 2px; font: 500 10.5px/1.4 var(--cond); letter-spacing: .05em; color: #a9cddb; } body.film.workshop #chat #welcome p { color: #cfe3ec; }
+
 /* ======================================================= terminal, kod, dizin */
 body.film.workshop .ws-term, body.film.workshop .wsk, .s2-code .wsk { background: none; }
-.ws-win:is([data-id="term"], [data-id="code"], [data-id="dizin"]) > .ws-body { background: rgba(3, 8, 11, .28); padding: 0; overflow: hidden; }
+.ws-win:is([data-id="term"], [data-id="code"], [data-id="dizin"], [data-id="dizin1"]) > .ws-body { background: rgba(3, 8, 11, .28); padding: 0; overflow: hidden; }
 body.film.workshop .ws-hex { color: rgba(133, 148, 150, .38); border-right-color: rgba(116, 164, 176, .16); }
 body.film.workshop .ws-term .ws-log { color: #97a8ab; padding-right: 12px; }
 .ws-log .ps { color: #b9d6dc; } .ws-log .cm { color: #fff; } .ws-log .ar { color: #d9e7ea; } .ws-log .out { color: #93a5a8; }

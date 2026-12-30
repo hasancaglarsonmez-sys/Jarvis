@@ -166,6 +166,8 @@ export function initUI(app) {
   // -------------------------------------------------------------- sohbet
   const chatBox = $("#chat");
   const scroll = () => { chatBox.scrollTop = chatBox.scrollHeight; };
+  /** Kısa yanıt (tek paragraf, biçimsiz): Jarvis OS'ta filmdeki gibi camgöbeği kutuda büyük harfle görünür. */
+  const shortBox = (el, text) => { const t = String(text || "").trim(); el.classList.toggle("short", el.classList.contains("assistant") && !!t && t.length <= 170 && !/[\n`*#|<>[\]]|https?:/.test(t)); };
   function addMsg(role, text, extra = {}) {
     $("#welcome").classList.add("hidden");
     const el = document.createElement("div");
@@ -176,7 +178,7 @@ export function initUI(app) {
     body.className = "body";
     body.innerHTML = role === "user" ? userHtml(text) : md(text);
     el.appendChild(body);
-    el._raw = text;
+    el._raw = text; shortBox(el, text);
     if (role === "user" || role === "assistant") el.dataset.k = histKey({ role, text });
     messages.appendChild(el);
     while (messages.children.length > 200) messages.firstChild.remove();
@@ -195,7 +197,7 @@ export function initUI(app) {
     return S.current;
   }
   function setText(el, text) {
-    el._raw = text; el.querySelector(".body").innerHTML = el.classList.contains("user") ? userHtml(text) : md(text);
+    el._raw = text; el.querySelector(".body").innerHTML = el.classList.contains("user") ? userHtml(text) : md(text); shortBox(el, text);
     if (el.dataset.k !== undefined) el.dataset.k = histKey({ role: el.classList.contains("user") ? "user" : "assistant", text });
     scroll();
   }
@@ -423,7 +425,7 @@ export function initUI(app) {
     if (ev.type === "tool_start") { S.tools = (S.tools || 0) + 1; if (!QUIET_TOOLS.test(ev.name)) scenes.on(BENCH_TOOLS[ev.name] ? "project" : "tool"); if (BENCH_TOOLS[ev.name]) bench.startWork(ev.name, ev.args || {}); }
     else if (ev.type === "tool_end") { S.tools = Math.max(0, (S.tools || 0) - 1); if (bench.work?.tool === ev.name) bench.endWork(ev.ok !== false); }
     else if (ev.type === "user_message" || (ev.type === "assistant_message" && ev.final)) S.tools = 0;
-    if (ev.type === "user_message" || (ev.type === "live_transcript" && ev.role === "user")) scenes.on("say");
+    if (ev.type === "user_message" || (ev.type === "live_transcript" && ev.role === "user")) { scenes.on("say"); if (ws) ws.orbCue = true; }
     director.handle(ev);
   }
   if (ws) {

@@ -6,6 +6,7 @@ import { canvasFitter, onPerf } from "./perf.js";
 import { TAU, COND, MONO, INK, clamp, segBar, plate, plug, whiteBar, eyeMark } from "./os-draw.js";
 import { hairBall, synthLevel } from "./film.js";
 import { toolLabel } from "./os-director.js";
+import { netSpots } from "./os-layout.js";
 
 const up = (s) => String(s ?? "").toLocaleUpperCase("tr");
 const secs = (ms) => (ms < 1000 ? Math.round(ms) + " ms" : ms < 60000 ? (ms / 1000).toFixed(1) + " s" : Math.floor(ms / 60000) + " dk " + Math.round((ms % 60000) / 1000) + " s");
@@ -258,7 +259,10 @@ export function cableLayer(c, ws) {
   const fit = canvasFitter(c, 1.5), list = []; let dirty = false;
   const ghosts = []; ws.trace = (a, b, ms = 600, delay = 0) => { if (ghosts.length < 14) ghosts.push({ a, b, ms, t0: performance.now() + delay }); };   // taşınan çerçevenin izi
   ws.cable = (from, to, { ms = 2600, ok = true } = {}) => { if (from !== to && list.length < 7 && ws.wins.has(to)) list.push({ from, to, t0: performance.now(), ms, ok }); };
-  const rect = (id) => { const w = ws.wins.get(id), e = w?.el; if (!e || w.hidden || !ws.onDesk(w)) return null; return [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight]; };
+  const rect = (id) => {
+    const w = ws.wins.get(id), e = w?.el; if (!e || w.hidden || !ws.onDesk(w)) return null; const r = [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight], hub = id === "net" && !w.scn?.hero && !w.max ? netSpots(ws.form)?.hub : null;
+    return hub ? [r[0] + r[2] * hub[0] - 14, r[1] + r[3] * hub[1] - 14, 28, 28] : r;   // ağ arkadaysa kablo toplayıcıdan çıkar
+  };
   return (time) => {
     if (!list.length && !ghosts.length) { if (dirty) { const { g, W, H } = fit(); g.clearRect(0, 0, W, H); dirty = false; } return; }
     const { g, W, H, dpr } = fit(), now = performance.now(); g.clearRect(0, 0, W, H); dirty = true; trails(g, ghosts, now, dpr);
@@ -282,37 +286,52 @@ function trails(g, list, now, dpr) {
   g.restore();
 }
 
-// masaüstü → [x, y, w, h, renk, saydamlık, biçim]: çalışma alanının oranları. biçim: 0 düz blok, 1 üstü çizgili, 2 "büyük pencere"
-// (açık başlık şeridi, sağda mavi sütun, içinde halka)
-const GREY = "62,82,88", SEA = "24,82,104", BLUE = "24,62,110", DEEP = "12,28,40", SIDE = "17,40,55";
-const BANDS = [[],
-  [[0, 0, 0.0165, 1, SIDE, 0.95, 0], [0.7, 0, 0.3, 0.1, GREY, 0.4, 1], [0.76, 0.52, 0.225, 0.13, GREY, 0.22, 1], [0.7, 0.86, 0.285, 0.03, SEA, 0.34, 0], [0.985, 0, 0.015, 1, SIDE, 0.95, 0]],
-  [[0, 0, 0.0165, 1, SIDE, 0.95, 0], [0.8, 0, 0.2, 0.075, GREY, 0.36, 1], [0.79, 0.3, 0.2, 0.34, DEEP, 0.8, 1], [0.985, 0, 0.015, 1, SIDE, 0.95, 0]],
-  [[0, 0, 0.0165, 1, SIDE, 0.95, 0], [0.24, 0, 0.76, 0.055, GREY, 0.3, 1], [0.24, 0.6, 0.76, 0.16, BLUE, 0.24, 1], [0.985, 0, 0.015, 1, SIDE, 0.95, 0]],
-  [[0, 0, 0.0165, 1, SIDE, 0.95, 0], [0.26, 0, 0.74, 0.06, SEA, 0.36, 1], [0.27, 0.64, 0.42, 0.3, BLUE, 0.3, 2], [0.72, 0.8, 0.27, 0.05, GREY, 0.36, 1], [0.985, 0, 0.015, 1, SIDE, 0.95, 0]],
-  // 5: 2. monitör
-  [[0, 0, 0.0165, 1, SIDE, 0.95, 0], [0.03, 0.5, 0.42, 0.44, BLUE, 0.36, 2], [0.62, 0, 0.38, 0.09, GREY, 0.4, 1], [0.64, 0.46, 0.35, 0.3, BLUE, 0.28, 1], [0.64, 0.76, 0.35, 0.03, SEA, 0.42, 0], [0.985, 0, 0.015, 1, SIDE, 0.95, 0]],
-  // 6: telefon sahnesi
-  [[0, 0, 0.03, 1, SIDE, 0.9, 0], [0.42, 0, 0.58, 0.09, GREY, 0.42, 1], [0.05, 0.5, 0.8, 0.36, BLUE, 0.36, 2], [0.97, 0, 0.03, 1, SIDE, 0.9, 0]],
-];
+// Zemin, filmin iki monitörü (video 1:03 sonrası; renkler karelerden ölçüldü): solda siyaha yakın lacivert, sağda petrol ve kömür gri bloklar.
+// Her blok [x, y, w, h, renk, saydamlık, tür]: kendi monitörünün oranı. tür: 0 düz, 1 üstünde açık çizgi, 2 büyük saydam pencere, 3 ince kareli.
+const COAL = "40,45,50", PETROL = "13,71,93", NAVY = "9,36,60", BLUE = "20,56,92", SHADE = "2,9,17";
+const LEFT = {
+  1: [[0.2, 0.02, 0.5, 0.4, NAVY, 0.5, 3], [0, 0.46, 1, 0.24, "10,34,58", 0.55, 0], [0.42, 0.52, 0.42, 0.44, BLUE, 0.42, 2]],
+  2: [[0, 0.36, 0.3, 0.34, NAVY, 0.6, 3], [0.3, 0.72, 0.7, 0.2, BLUE, 0.4, 0], [0.72, 0, 0.28, 0.3, "14,48,72", 0.6, 3]],
+  3: [[0, 0, 1, 0.1, COAL, 0.7, 1], [0, 0.42, 1, 0.24, NAVY, 0.6, 3]],
+  4: [[0, 0.3, 1, 0.22, PETROL, 0.5, 3], [0.36, 0.6, 0.42, 0.34, BLUE, 0.5, 2]],
+  proje: [[0, 0.44, 0.34, 0.34, NAVY, 0.6, 3], [0.74, 0.06, 0.26, 0.46, "14,48,72", 0.5, 3], [0, 0.82, 1, 0.18, SHADE, 0.5, 0]],
+  ses: [[0, 0.24, 1, 0.3, PETROL, 0.6, 3], [0, 0.7, 1, 0.2, NAVY, 0.6, 0]],
+  ag: [[0.08, 0.42, 0.46, 0.46, BLUE, 0.6, 2], [0.66, 0.3, 0.34, 0.34, NAVY, 0.6, 3]],
+  sonuc: [[0, 0.2, 1, 0.26, PETROL, 0.7, 3], [0, 0.64, 1, 0.2, NAVY, 0.6, 0]],
+  // 5: 2. monitör · 6: telefon sahnesi (tek monitör)
+  5: [[0, 0, 1, 0.12, COAL, 0.8, 1], [0, 0.3, 1, 0.24, PETROL, 0.6, 3], [0.03, 0.56, 0.42, 0.38, BLUE, 0.5, 2]],
+  6: [[0, 0, 1, 0.075, COAL, 0.86, 1], [0, 0.26, 1, 0.2, PETROL, 0.55, 3], [0, 0.6, 1, 0.18, NAVY, 0.7, 0]],
+};
+const RIGHT = { 1: [[0, 0, 1, 0.13, COAL, 0.7, 1], [0, 0.13, 1, 0.5, PETROL, 0.6, 3], [0, 0.63, 1, 0.37, "2,20,38", 0.8, 0]], 0: [[0, 0, 1, 0.14, COAL, 0.7, 1], [0, 0.14, 1, 0.44, PETROL, 0.55, 3], [0, 0.58, 1, 0.42, "2,20,38", 0.7, 0]] };
 /**
- * Durağan zemin: siyaha yakın yüzey, saydam mavi bloklar, kenarda ince açık çerçeve çizgisi, seyrek küçük artılar. Saydam pencerelerin
- * içinden görünür; her masaüstünün kendi düzeni vardır. Yalnız boyut ya da masaüstü değişince çizilir.
+ * Durağan zemin: yan yana iki monitör. Üstte siyah ince şerit ve çift açık çizgi, altta perspektif döşeme, kenarda uzun beyaz parçalı raylar ve
+ * içi boş halkalar. Yalnız boyut, masaüstü ya da sahne değişince çizilir. key: masaüstü (1-6) ya da sahne adı. split: ayrım çizgisi (0-1; 1: tek monitör).
  */
-export function ground(g, W, H, desk = 1, { top = 44, bar = 34 } = {}) {
-  const h = H - top - bar; g.fillStyle = "#080c11"; g.fillRect(0, 0, W, H);
-  const b = g.createRadialGradient(W * 0.46, H * 0.42, 0, W * 0.46, H * 0.42, Math.max(W, H) * 0.6); b.addColorStop(0, "rgba(16,36,48,.75)"); b.addColorStop(1, "rgba(8,12,17,0)"); g.fillStyle = b; g.fillRect(0, 0, W, H); g.lineWidth = 1;
-  for (const [x, y, w, hh, c, a, kind] of BANDS[desk] || BANDS[1]) {
-    const X = W * x, Y = top + h * y, w1 = W * w, h1 = h * hh, q = g.createLinearGradient(X, Y, X + w1 * 0.5, Y + h1); q.addColorStop(0, `rgba(${c},${a})`); q.addColorStop(1, `rgba(${c},${a * 0.62})`); g.fillStyle = q; g.fillRect(X, Y, w1, h1);
-    if (kind) { g.fillStyle = "rgba(196,222,230,.4)"; g.fillRect(X, Y, w1, 1); }
+export function ground(g, W, H, key = 1, { top = 44, bar = 34, split = 1 } = {}) {
+  const tall = key === 6, one = tall || key === 5 || split >= 1, X1 = one ? W : Math.round(W * split), h = H - top - bar; g.fillStyle = "#000206"; g.fillRect(0, 0, W, H); g.lineWidth = 1;
+  monitor(g, one && tall ? Math.round(W * 0.03) : 0, top, one ? (tall ? Math.round(W * 0.94) : W) : X1 - 5, h, LEFT[key] || LEFT[1], ["#00040c", "#071a30", "#05162a"], { floor: key === 1 || key === "proje" || key === 2, side: -1, tall });
+  if (!one) monitor(g, X1 + 5, top, W - X1 - 5, h, RIGHT[key] || RIGHT[0], ["#0a1218", "#0a2c42", "#001121"], { side: 1 });
+}
+/** Tek monitör zemini. C: üst, orta ve alt renk. */
+function monitor(g, x, y, w, h, blocks, C, { floor = false, side = 1, tall = false } = {}) {
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); let q = g.createLinearGradient(0, y, 0, y + h); C.forEach((c, i) => q.addColorStop(i / (C.length - 1), c)); g.fillStyle = q; g.fillRect(x, y, w, h);
+  for (const [bx, by, bw, bh, c, a, kind] of blocks) {
+    const X = Math.round(x + w * bx), Y = Math.round(y + h * by), w1 = Math.ceil(w * bw), h1 = Math.round(h * bh); q = g.createLinearGradient(X, 0, X + w1, 0); q.addColorStop(0, `rgba(${c},${a})`); q.addColorStop(1, `rgba(${c},${a * 0.8})`); g.fillStyle = q; g.fillRect(X, Y, w1, h1);
+    if (kind === 1) { g.fillStyle = "rgba(196,216,224,.4)"; g.fillRect(X, Y + h1 - 1, w1, 1); }
+    if (kind === 3) { g.fillStyle = "rgba(150,206,226,.06)"; for (let i = X + 6; i < X + w1; i += 13) g.fillRect(i, Y, 1, h1); for (let j = Y + 6; j < Y + h1; j += 13) g.fillRect(X, j, w1, 1); g.fillStyle = "rgba(150,206,226,.26)"; g.fillRect(X, Y, w1, 1); }
     if (kind === 2) {   // büyük saydam pencere: başlık şeridi, beyaz çizgi, sağ sütun, halka
-      g.fillStyle = "rgba(74,116,164,.3)"; g.fillRect(X, Y, w1, 20); g.fillRect(X + w1 - 22, Y + 20, 22, h1 - 20); g.fillStyle = "rgba(208,228,236,.34)"; g.fillRect(X + w1 * 0.04, Y + 32, w1 * 0.62, 4); g.fillRect(X + w1 - 22, Y + 20, 1, h1 - 20);
-      g.strokeStyle = "rgba(150,186,222,.34)"; g.beginPath(); g.arc(X + w1 * 0.4, Y + h1 * 0.6, Math.min(w1, h1) * 0.22, 0, TAU); g.stroke();
+      g.fillStyle = "rgba(74,124,164,.34)"; g.fillRect(X, Y, w1, 18); g.fillRect(X + w1 - 22, Y + 18, 22, h1 - 18); g.fillStyle = "rgba(208,228,236,.42)"; g.fillRect(X + w1 * 0.04, Y + 28, w1 * 0.62, 3); g.fillRect(X + w1 - 22, Y + 18, 1, h1 - 18);
+      g.strokeStyle = "rgba(150,186,222,.4)"; g.beginPath(); g.arc(X + w1 * 0.4, Y + h1 * 0.6, Math.min(w1, h1) * 0.22, 0, TAU); g.stroke();
     }
   }
-  g.fillStyle = "rgba(160,192,202,.2)"; for (let y = top + 70; y < H - bar; y += 150) for (let x = 96; x < W; x += 168) { g.fillRect(x - 2, y, 5, 1); g.fillRect(x, y - 2, 1, 5); }
-  // ince açık çerçeve: sol kenardan iner, altta sürer
-  g.fillStyle = "rgba(150,200,212,.42)"; g.fillRect(Math.round(W * 0.0165), top, 1, h); g.fillRect(Math.round(W * 0.985), top, 1, h); g.fillRect(Math.round(W * 0.0165), H - bar - 2, W * 0.97, 1);
+  // perspektif döşeme: ufuktan alt kenara açılan çizgiler
+  if (floor) { const hy = y + h * 0.7, cx = x + w * 0.46; g.strokeStyle = "rgba(110,170,206,.13)"; g.beginPath(); for (let i = -13; i <= 13; i++) { g.moveTo(cx + i * w * 0.03, hy); g.lineTo(cx + i * w * 0.13, y + h); } for (let i = 0; i < 9; i++) { const Y = hy + (h * 0.3) * (i / 8) ** 2; g.moveTo(x, Y); g.lineTo(x + w, Y); } g.stroke(); }
+  // minik noktalar ve artılar
+  g.fillStyle = "rgba(176,206,220,.24)"; for (let j = y + 58; j < y + h; j += 118) for (let i = x + 74; i < x + w; i += 131) { g.fillRect(i - 2, j, 5, 1); g.fillRect(i, j - 2, 1, 5); } g.fillStyle = "rgba(190,214,226,.3)"; for (let i = x + 30; i < x + w - 30; i += 9) if ((i * 7) % 5 < 2) g.fillRect(i, y + h * 0.985, 2, 2);
+  // çift açık çizgi, iç kenardaki ray
+  g.fillStyle = "rgba(178,206,220,.72)"; g.fillRect(x, y + 1, w, 1); g.fillStyle = "rgba(178,206,220,.3)"; g.fillRect(x, y + 5, w, 1); g.fillStyle = "rgba(150,186,204,.5)"; g.fillRect(x, y, 1, h); g.fillRect(x + w - 1, y, 1, h); g.fillRect(x, y + h - 1, w, 1);
+  if (!tall) { const rx = side < 0 ? x + w - 7 : x + 3; g.fillStyle = "rgba(120,160,180,.34)"; g.fillRect(rx + 1.5, y + 8, 1, h - 16); g.fillStyle = "#c9dae1"; for (const [a, b] of [[0.05, 0.12], [0.34, 0.07], [0.62, 0.17]]) g.fillRect(rx, y + h * a, 4, h * b); g.strokeStyle = "rgba(214,230,238,.8)"; for (const a of [0.24, 0.52, 0.88]) { g.beginPath(); g.arc(rx + 2, y + h * a, 3.4, 0, TAU); g.stroke(); } }
+  g.restore();
 }
 
 /**

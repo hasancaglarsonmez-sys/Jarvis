@@ -206,11 +206,12 @@ function wireGeo(T, wires) {
 // ================================================================ gölgelendiriciler
 const PLACE = `
 attribute vec3 aExp; attribute vec3 aPiv; attribute vec4 aAx; attribute vec3 aInf; attribute vec4 aMR;
-uniform float uEx, uBuild, uTime, uSpin; uniform vec2 uOnly; uniform vec2 uHot;
+uniform float uEx, uBuild, uTime, uSpin, uMask; uniform vec2 uOnly; uniform vec2 uHot; uniform sampler2D uCoat;
 vec3 rotA(vec3 p, vec3 a, float t) { float c = cos(t), s = sin(t); return p * c + cross(a, p) * s + a * dot(a, p) * (1.0 - c); }
 float angA() { return aAx.w > 2.5 ? uSpin * 0.18 : aAx.w > 1.5 ? sin(uTime * 1.15) * 1.05 : uSpin; }
 float bornA() { return clamp((uBuild * 1.36 - aInf.x) / 0.36, 0.0, 1.0); }
-bool hideA() { return bornA() <= 0.001 || (uOnly.x > -0.5 && abs(uOnly.x - aInf.y) > 0.5) || (uOnly.y > -0.5 && abs(uOnly.y - aInf.z) > 0.5); }
+bool maskA() { return uMask > 0.5 && texelFetch(uCoat, ivec2(int(aInf.z + 0.5), 1), 0).a < 0.5; }
+bool hideA() { return maskA() || bornA() <= 0.001 || (uOnly.x > -0.5 && abs(uOnly.x - aInf.y) > 0.5) || (uOnly.y > -0.5 && abs(uOnly.y - aInf.z) > 0.5); }
 float hotA() { return uHot.y > -0.5 ? step(abs(uHot.y - aInf.z), 0.5) : uHot.x > -0.5 ? step(abs(uHot.x - aInf.y), 0.5) : 0.0; }
 vec3 posA(vec3 p) {
   if (aAx.w > 0.5) p = aPiv + rotA(p - aPiv, aAx.xyz, angA());
@@ -230,15 +231,18 @@ void main() {
 const LINE_FS = `uniform vec3 uCol; uniform float uAlpha; varying float vHot, vA;
 void main() { vec3 c = mix(uCol, vec3(1.0, 0.83, 0.5), vHot); float a = min(1.0, uAlpha * vA * (1.0 + vHot * 0.8)); gl_FragColor = vec4(c * a, a); }`;
 const FILL_VS = PLACE + `
-varying vec3 vN, vV; varying float vHot; varying vec4 vM;
+varying vec3 vN, vV; varying float vHot, vT; varying vec4 vM;
 void main() {
+  vT = fract(sin(aInf.z * 12.9898 + aInf.y * 4.137 + 0.61) * 43758.5453);
   if (hideA()) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vHot = hotA(); vM = aMR; vec4 mv = modelViewMatrix * vec4(posA(position), 1.0); vN = normalMatrix * norA(normal); vV = -mv.xyz; gl_Position = projectionMatrix * mv;
 }`;
-const FILL_FS = `uniform vec3 uLo, uHi; uniform float uFill, uLight; varying vec3 vN, vV; varying float vHot; varying vec4 vM;
+const FILL_FS = `uniform vec3 uLo, uHi; uniform float uFill, uLight, uTone; varying vec3 vN, vV; varying float vHot, vT; varying vec4 vM;
 void main() {
   vec3 n = normalize(vN), v = normalize(vV); float r = pow(1.0 - abs(dot(n, v)), 2.4), d = max(0.0, dot(n, normalize(vec3(-0.35, 0.8, 0.5))));
-  vec3 c = mix(uLo, uHi, clamp(r * 0.75 + d * d * 0.22, 0.0, 1.0)) + vM.z * vec3(0.10, 0.17, 0.19) + vHot * vec3(0.16, 0.10, 0.02);
+  // uTone: filmdeki gibi parçaların bir kısmı koyu, bir kısmı aydınlık camgöbeği
+  vec3 lo = mix(uLo, uLo * mix(0.25, 2.1, vT), uTone), hi = mix(uHi, uHi * mix(0.3, 1.25, smoothstep(0.18, 0.6, vT)), uTone);
+  vec3 c = mix(lo, hi, clamp(r * 0.75 + d * d * 0.22 * uLight, 0.0, 1.0)) + vM.z * vec3(0.10, 0.17, 0.19) + vHot * vec3(0.16, 0.10, 0.02);
   gl_FragColor = vec4(c * uFill, uFill);
 }`;
 const WIRE_VS = `
@@ -248,12 +252,12 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(position + aExp * uEx + normal * uThick, 1.0); vN = normalMatrix * normal; vV = -mv.xyz; gl_Position = projectionMatrix * mv;
 }`;
 const WIRE_FS = `
-uniform float uReal, uTime, uFlow; varying vec3 vN, vV, vC; varying vec3 vI;
+uniform float uReal, uTime, uFlow; uniform vec3 uInk; varying vec3 vN, vV, vC; varying vec3 vI;
 void main() {
   if (vI.x > vI.y) discard;
   vec3 n = normalize(vN); float d = 0.35 + 0.65 * max(0.0, dot(n, normalize(vec3(-0.3, 0.85, 0.45)))), s = pow(max(0.0, dot(reflect(-normalize(vV), n), normalize(vec3(-0.3, 0.85, 0.45)))), 24.0);
   float head = smoothstep(0.05, 0.0, abs(vI.x - vI.y)) * step(vI.y, 0.995), pulse = smoothstep(0.055, 0.0, abs(fract(uTime * 0.23 + vI.z) * 1.3 - 0.1 - vI.x)) * uFlow;
-  vec3 line = mix(vec3(0.20, 0.60, 0.67), pow(vC, vec3(0.8)), 0.26) * (0.6 + 0.5 * d) + vec3(0.75, 0.95, 1.0) * (pulse * 0.9 + head);
+  vec3 line = mix(uInk, pow(vC, vec3(0.8)), 0.26) * (0.6 + 0.5 * d) + vec3(0.75, 0.95, 1.0) * (pulse * 0.9 + head);
   vec3 real = pow(vC * d + s * 0.35, vec3(0.4545)) + pulse * 0.12;
   gl_FragColor = vec4(mix(line, real, uReal), 1.0);
 }`;
@@ -286,17 +290,20 @@ class Engine {
     canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.lost = true; deadAt = performance.now(); });
     r.setPixelRatio(1); r.autoClear = false; r.setClearColor(0x000000, 0); r.outputColorSpace = T.SRGBColorSpace; r.toneMapping = T.ACESFilmicToneMapping; r.toneMappingExposure = 0.82;
     this.cam = new T.PerspectiveCamera(24, 1, 1, 5000); this.cam.rotation.order = "YXZ";
-    this.u = { uEx: { value: 0 }, uBuild: { value: 1 }, uTime: { value: 0 }, uSpin: { value: 0 }, uOnly: { value: new T.Vector2(-1, -1) }, uHot: { value: new T.Vector2(-1, -1) }, uCoat: { value: (this.coatT = new T.DataTexture(new Float32Array(COAT_SLOTS * 8), COAT_SLOTS, 2, T.RGBAFormat, T.FloatType)) }, uSweep: { value: 1 }, uCoatOn: { value: 0 }, uVp: { value: new T.Vector2(1, 1) }, uFar: { value: 1 } };
+    this.u = { uEx: { value: 0 }, uBuild: { value: 1 }, uTime: { value: 0 }, uSpin: { value: 0 }, uOnly: { value: new T.Vector2(-1, -1) }, uHot: { value: new T.Vector2(-1, -1) }, uCoat: { value: (this.coatT = new T.DataTexture(new Float32Array(COAT_SLOTS * 8), COAT_SLOTS, 2, T.RGBAFormat, T.FloatType)) }, uSweep: { value: 1 }, uCoatOn: { value: 0 }, uMask: { value: 0 }, uVp: { value: new T.Vector2(1, 1) }, uFar: { value: 1 } };
     const V = (r1, g, b) => new T.Vector3(r1, g, b), pre = { transparent: true, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor };
     const line = (o, px, a, c) => new T.ShaderMaterial({ vertexShader: LINE_VS, fragmentShader: LINE_FS, ...pre, depthWrite: false, ...o, uniforms: { ...this.u, uPx: { value: px }, uAlpha: { value: a }, uCol: { value: c } } });
-    this.fill = new T.ShaderMaterial({ vertexShader: FILL_VS, fragmentShader: FILL_FS, ...pre, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2, uniforms: { ...this.u, uLo: { value: V(0.014, 0.03, 0.042) }, uHi: { value: V(0.055, 0.15, 0.185) }, uFill: { value: 0.94 }, uLight: { value: 1 } } });
+    this.fill = new T.ShaderMaterial({ vertexShader: FILL_VS, fragmentShader: FILL_FS, ...pre, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2, uniforms: { ...this.u, uLo: { value: V(0.014, 0.03, 0.042) }, uHi: { value: V(0.055, 0.15, 0.185) }, uFill: { value: 0.94 }, uLight: { value: 1 }, uTone: { value: 0 } } });
     this.film = new T.ShaderMaterial({ vertexShader: FILL_VS, fragmentShader: FILL_FS, ...pre, side: T.DoubleSide, depthWrite: false, uniforms: { ...this.fill.uniforms, ...this.u, uFill: { value: 0.14 }, uLo: { value: V(0.08, 0.26, 0.31) }, uHi: { value: V(0.32, 0.72, 0.8) } } });
     this.edge = line({}, 0, 0.7, V(0.225, 0.62, 0.69));
     this.ghost = line({ depthTest: false }, 0, 0.07, V(0.3, 0.66, 0.74));
     this.hull = line({ side: T.BackSide }, 1.35, 1, V(0.34, 0.78, 0.86));
     // filmdeki çift çizgi: dış hattın biraz dışında ikinci bir turkuaz hat (önce kalın hat, sonra içi koyuyla doldurulur)
     this.outer = line({ side: T.BackSide }, 5.4, 0.85, V(0.225, 0.62, 0.69)); this.inner = line({ side: T.BackSide }, 4.1, 0.96, V(0.032, 0.052, 0.07));
-    this.wireM = new T.ShaderMaterial({ vertexShader: WIRE_VS, fragmentShader: WIRE_FS, vertexColors: true, uniforms: { uEx: this.u.uEx, uTime: this.u.uTime, uDraw: { value: 1 }, uReal: { value: 0 }, uFlow: { value: 1 }, uThick: { value: 0 } } });
+    // filmin ana karesindeki beyaz ince çizgi (o.ink: "white"); ötekiler turkuaz
+    this.inks = { cyan: [this.hull.uniforms.uCol.value, this.edge.uniforms.uCol.value, this.outer.uniforms.uCol.value, this.fill.uniforms.uLo.value, this.fill.uniforms.uHi.value, V(0.20, 0.60, 0.67)], white: [V(0.86, 0.92, 0.94), V(0.63, 0.71, 0.74), V(0.63, 0.71, 0.74), V(0.008, 0.018, 0.026), V(0.05, 0.085, 0.1), V(0.62, 0.70, 0.73)],
+      teal: [V(0.45, 0.93, 0.92), V(0.27, 0.76, 0.76), V(0.16, 0.5, 0.55), V(0.022, 0.085, 0.115), V(0.12, 0.47, 0.55), V(0.34, 0.8, 0.82)] };
+    this.wireM = new T.ShaderMaterial({ vertexShader: WIRE_VS, fragmentShader: WIRE_FS, vertexColors: true, uniforms: { uEx: this.u.uEx, uTime: this.u.uTime, uDraw: { value: 1 }, uReal: { value: 0 }, uFlow: { value: 1 }, uThick: { value: 0 }, uInk: { value: V(0.20, 0.60, 0.67) } } });
     const real = (o) => { const m = new T.MeshStandardMaterial({ vertexColors: true, metalness: 1, roughness: 1, envMapIntensity: 0.78, ...o }); m.onBeforeCompile = (s) => this.patch(s, o?.transparent ? 0.16 : 0.55); m.customProgramCacheKey = () => "jv" + (o?.transparent ? "t" : ""); return m; };
     this.realM = real({ side: T.DoubleSide }); this.glassM = real({ transparent: true, opacity: 0.24, depthWrite: false, side: T.DoubleSide });
     this.scene = new T.Scene();
@@ -309,7 +316,7 @@ class Engine {
     Object.assign(s.uniforms, this.u);
     // sesle boyama: uCoat dokusunda her parçanın önceki (0. satır) ve yeni (1. satır) rengi durur; a = 0 kendi rengi, 1 + metallik.
     // vK: yeni boyanın parçadan parçaya yayılması. Işıklı parçalar (LED) boyanmaz.
-    s.vertexShader = PLACE + "varying vec4 vMR, vC0, vC1; varying float vK; uniform float uSweep, uCoatOn; uniform sampler2D uCoat;\n" + s.vertexShader
+    s.vertexShader = PLACE + "varying vec4 vMR, vC0, vC1; varying float vK; uniform float uSweep, uCoatOn;\n" + s.vertexShader
       .replace("#include <beginnormal_vertex>", "vec3 objectNormal = norA(vec3(normal));")
       .replace("#include <begin_vertex>", "vec3 transformed = posA(position); vMR = aMR; vK = clamp((uSweep * 1.35 - aInf.x) / 0.35, 0.0, 1.0); int pi = int(aInf.z + 0.5); vC0 = texelFetch(uCoat, ivec2(pi, 0), 0) * uCoatOn; vC1 = texelFetch(uCoat, ivec2(pi, 1), 0) * uCoatOn;")
       .replace("#include <fog_vertex>", "#include <fog_vertex>\nif (hideA()) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);");
@@ -325,9 +332,10 @@ class Engine {
   build(prj, o) { const d = sceneData(prj); return d ? build3(this.T, d, o) : null; }
   /**
    * Sahneyi çizer (sol alt W×H bölge geçerlidir; blit ile kopyala).
-   * o: { mode: "line"|"real", ex, build, wire, time, spin, hot:{group,part}, px, alpha, twin (çift dış çizgi),
+   * o: { mode: "line"|"real", ink: "white" (yoksa turkuaz), ex, build, wire, time, spin, hot:{group,part}, px, alpha, twin (çift dış çizgi),
    *      show: { group|part } yalnız bu parça dolu malzemeyle (yakın plan), clip: [x,y,w,h] yalnız bu bölge, real: [x,y,w,h] aynı karede gerçek malzemeyle çizilecek bölge,
-   *      paint: { from, to, sweep } (sesle boyama; from/to: os-paint.js mixCoat sonucu ya da null) }
+   *      paint: { from, to, sweep } (sesle boyama; from/to: os-paint.js mixCoat sonucu ya da null),
+   *      gold: mixCoat sonucu → çizgi modelde yalnız bu boyalı parçalar gerçek malzemeyle görünür (filmdeki altın paneller) }
    */
   draw(sc, W, H, cam, o = {}) {
     const { T, r, u, mesh, scene } = this, g = (sc.base || sc).geo;
@@ -339,10 +347,11 @@ class Engine {
     c.rotation.set(-cam.pitch, cam.yaw, 0); c.updateProjectionMatrix(); c.updateMatrixWorld();
     u.uEx.value = o.ex || 0; u.uBuild.value = o.build ?? 1; u.uTime.value = o.time || 0; u.uSpin.value = o.spin ?? (o.time || 0) * 7; u.uVp.value.set(W, H); u.uFar.value = cam.dist;
     u.uOnly.value.set(sc.only?.group ?? -1, sc.only?.part ?? -1); u.uHot.value.set(o.hot?.group ?? -1, o.hot?.part ?? -1);
-    const P = o.paint, pk = P ? `${(sc.base || sc).id}|${P.from?.key || ""}>${P.to?.key || ""}` : ""; u.uCoatOn.value = P ? 1 : 0; u.uSweep.value = P?.sweep ?? 1;
+    const P = o.paint || (o.gold ? { from: null, to: o.gold, sweep: 1 } : null), pk = P ? `${(sc.base || sc).id}|${P.from?.key || ""}>${P.to?.key || ""}` : ""; u.uCoatOn.value = P ? 1 : 0; u.uSweep.value = P?.sweep ?? 1;
     if (P && pk !== this.coatKey) { const d = this.coatT.image.data; d.fill(0); if (P.from) d.set(P.from.data, 0); if (P.to) d.set(P.to.data, COAT_SLOTS * 4); this.coatT.needsUpdate = true; this.coatKey = pk; }
     const wires = g.wire && !sc.only && (o.wire ?? 1) > 0, w = this.wireM.uniforms, a = o.alpha ?? 1, px = o.px ?? 1.35; w.uDraw.value = o.wire ?? 1; w.uFlow.value = o.flow ?? 1;
     this.hull.uniforms.uPx.value = px; this.hull.uniforms.uAlpha.value = a; this.edge.uniforms.uAlpha.value = 0.7 * a; this.fill.uniforms.uFill.value = o.fill ?? 0.94; this.outer.uniforms.uPx.value = px * 4; this.inner.uniforms.uPx.value = px * 3;
+    const I = this.inks[o.ink] || this.inks.cyan; this.hull.uniforms.uCol.value = I[0]; this.edge.uniforms.uCol.value = I[1]; this.outer.uniforms.uCol.value = I[2]; this.fill.uniforms.uLo.value = I[3]; this.fill.uniforms.uHi.value = I[4]; w.uInk.value = I[5]; const teal = o.ink === "teal"; this.fill.uniforms.uTone.value = teal ? 1 : 0; this.fill.uniforms.uLight.value = teal ? 3 : 1; u.uMask.value = 0;
     for (const k of Object.keys(mesh)) { if (g[k]) mesh[k].geometry = g[k]; mesh[k].visible = false; }
     r.setViewport(0, 0, W, H); r.setScissorTest(true);
     const pass = (k, mat) => { if (!g[k]) return; mesh[k].visible = true; mesh[k].material = mat; r.render(scene, c); mesh[k].visible = false; };
@@ -352,6 +361,7 @@ class Engine {
       if (o.twin) { pass("solid", this.outer); pass("solid", this.inner); }
       pass("solid", this.fill); pass("solid", this.hull); pass("glass", this.film); pass("edges", this.edge); if (wires) pass("wire", this.wireM);
       if (!o.clean) pass("edges", this.ghost);
+      if (o.gold && !o.paint) { u.uMask.value = 1; pass("solid", this.realM); pass("edges", this.edge); u.uMask.value = 0; }
     };
     const [cx, cy, cw, ch] = (this.clip = o.clip || [0, 0, W, H]), R = o.real; run(o.mode || "line", this.clip);
     if (o.show) { u.uOnly.value.set(o.show.group ?? -1, o.show.part ?? -1); r.clearDepth(); pass("solid", this.realM); pass("glass", this.glassM); u.uOnly.value.set(sc.only?.group ?? -1, sc.only?.part ?? -1); }
@@ -382,7 +392,7 @@ export function build2(prj) {
 export function wire2d(g, sc, W, H, cam, o = {}) {
   const pr = projector(cam, W, H), ex = o.ex || 0, b = o.build ?? 1, only = sc.only?.group, dpr = o.dpr || 1;
   g.save(); g.lineJoin = "round"; g.lineWidth = dpr * (o.px ? o.px * 0.75 : 0.9);
-  g.strokeStyle = o.mode === "real" ? `rgba(${o.paint?.to ? o.paint.to.main.rgb.map((v) => Math.round(255 * Math.min(1, v ** 0.4545))).join() : "236,190,104"},.72)` : "rgba(66,176,194,.62)"; g.beginPath();
+  g.strokeStyle = o.mode === "real" ? `rgba(${o.paint?.to ? o.paint.to.main.rgb.map((v) => Math.round(255 * Math.min(1, v ** 0.4545))).join() : "236,190,104"},.72)` : o.ink === "white" ? "rgba(212,226,231,.66)" : "rgba(66,176,194,.62)"; g.beginPath();
   for (const l of sc.lines) {
     if (only != null && l.group !== only) continue;
     const f = clamp((b * 1.36 - l.o) / 0.36, 0, 1); if (f <= 0) continue;

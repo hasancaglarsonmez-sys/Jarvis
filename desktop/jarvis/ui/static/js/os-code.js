@@ -59,6 +59,7 @@ export function codeWindow(body, source = null) {
     get busy() { return !!job?.real; },
     /** Yazılan dosyanın yüzde kaçı ekranda. */
     progress: () => (job ? (pos / Math.max(1, job.text.length)) * 100 : 100),
+    info: () => (job ? { file: job.title, pos, total: job.text.length, real: job.real } : null),
     /** Ekrana başka proje geldi: boşta yazılan dosya bırakılır, yenisinin kodu yazılır. */
     fresh() { if (job && !job.real) job = null; if (!job) hold = Math.min(hold, last + (queue.length ? 0 : 0.6)); },
     push(text, lang = "", title = "") {
