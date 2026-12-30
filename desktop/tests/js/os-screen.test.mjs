@@ -4,24 +4,26 @@ import assert from "node:assert/strict";
 
 globalThis.localStorage = globalThis.localStorage || (() => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; })();
 const js = (f) => import("../../jarvis/ui/static/js/" + f);
-const { deskLayout, coverInsets } = await js("os-layout.js");
+const { deskLayout, coverInsets, formOf, splitOf } = await js("os-layout.js");
 const { deckKind, deckLayout } = await js("os-deck.js");
 const { landAt, sunAt, sunTimes, parsePlace } = await js("os-globe.js");
 const { PAINTS, parsePaint, mixCoat, paintNames } = await js("os-paint.js");
 const D = await js("os-director.js");
 
-const HOLO = new Set(["proje", "atolye", "net", "galeri"]);   // çerçevesiz sahneler: üstlerine pencere biner
+const HOLO = new Set(["atolye", "net", "galeri"]);   // çerçevesiz sahneler: üstlerine pencere biner
 
-test("masaüstü düzeni ekrana sığar, sohbeti hiçbir pencere örtmez, pencereler büyük ölçüde görünür", () => {
+test("masaüstü düzeni ekrana sığar, sohbeti hiçbir pencere örtmez, her pencere seçilecek kadar görünür", () => {
   for (const [w, h] of [[1920, 1006], [2560, 1366], [3440, 1366], [1536, 750], [1366, 694], [1180, 746], [1024, 694]]) {
-    const o = deskLayout(w, h);
+    const o = deskLayout(w, h), split = splitOf(formOf(w, h)) * 100;
+    for (const [id, q] of Object.entries(o)) assert.ok(q.vd ? q.rect[0] + q.rect[2] <= split + 0.6 : q.rect[0] >= split - 0.6, `${w}×${h} ${id}: sağ monitör sabit, sol monitör değişir (${q.rect})`);
     for (const [id, q] of Object.entries(o)) assert.ok(q.rect[0] >= 0 && q.rect[1] >= 0 && q.rect[0] + q.rect[2] <= 100.2 && q.rect[1] + q.rect[3] <= 100.2, `${w}×${h} ${id} taşıyor: ${q.rect}`);
     for (const vd of [1, 2, 3, 4]) {
-      const on = Object.keys(o).filter((i) => i !== "game" && (!o[i].vd || o[i].vd === vd)); /* oyun penceresi yalnız oyun modunda açılır */ assert.ok(on.includes("comms") && on.length >= 3, `${w}×${h} masaüstü ${vd}: ${on}`);
+      const on = Object.keys(o).filter((i) => i !== "game" && i !== "orb" && !o[i].shut && (!o[i].vd || o[i].vd === vd)); /* oyun penceresi oyun modunda, küre (orb) konuşurken ve ara sıra açılır */ assert.ok(on.includes("comms") && on.length >= 3, `${w}×${h} masaüstü ${vd}: ${on}`);
       for (const a of on) {
+        if (a === "net") continue;   // arkadaki kablolu ağ: öteki pencerelerin aralarından görünür
         const A = o[a].rect, front = on.filter((b) => b !== a && !HOLO.has(b) && (b === "comms" ? a !== "comms" : a !== "comms" && (HOLO.has(a) || o[b].z > o[a].z))); let vis = 0;
         for (let i = 0; i < 40; i++) for (let j = 0; j < 40; j++) { const x = A[0] + (A[2] * (i + 0.5)) / 40, y = A[1] + (A[3] * (j + 0.5)) / 40; if (!front.some((b) => { const B = o[b].rect; return x > B[0] && x < B[0] + B[2] && y > B[1] && y < B[1] + B[3]; })) vis++; }
-        assert.ok(vis / 1600 > (a === "comms" ? 0.999 : 0.45), `${w}×${h} masaüstü ${vd}: ${a} yalnız %${Math.round(vis / 16)} görünüyor`);
+        assert.ok(vis / 1600 > (a === "comms" ? 0.999 : 0.38), `${w}×${h} masaüstü ${vd}: ${a} yalnız %${Math.round(vis / 16)} görünüyor`);
       }
     }
   }

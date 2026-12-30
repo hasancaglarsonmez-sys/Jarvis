@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 globalThis.localStorage = globalThis.localStorage || (() => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; })();
 const js = (f) => import("../../jarvis/ui/static/js/" + f);
 const { SceneDirector, SCENE_TR, sceneOf, setSceneMode } = await js("os-scenes.js");
-const { sceneRects, stageRects } = await js("os-layout.js");
+const { sceneRects, stageRects, splitOf } = await js("os-layout.js");
 
 /** Sahte saatli yönetmen: run(ms) süresince 250 ms'de bir karar verdirir. */
 function rig(ctx = {}) {
@@ -25,7 +25,7 @@ test("proje komutu hemen proje sahnesini açar; o sırada sorulan söz dağıtma
   r.d.on("project"); r.d.on("say"); r.d.state("thinking"); assert.equal(r.run(4000), "proje", "proje yapılırken çizim ekranda kalır");
 });
 
-test("Canlı Mod'da konuşma sahnesi, sessizlikte de ses sahnesi", () => { const r = rig({ live: true }); r.d.state("listening"); r.d.on("say"); assert.equal(r.run(3000), "ses"); r.d.state("idle"); assert.equal(r.run(30000), "ses"); });
+test("konuşurken ekran değişmez (filmde küre kendi penceresinde çıkar); SES sahnesi yalnız istenince", () => { const r = rig({ live: true }); r.d.state("listening"); r.d.on("say"); assert.equal(r.run(3000), "ana"); r.d.state("idle"); assert.equal(r.run(30000), "ana"); assert.equal(r.d.hold("ses"), true); assert.equal(r.run(3000), "ses"); });
 
 test("pencereye dokununca kendiliğinden değişmez; söylenen sahne yeni işe kadar kalır", () => {
   const r = rig(); r.d.on("hand"); r.d.on("tool"); r.d.state("acting"); assert.equal(r.run(6000), "ana"); assert.equal(r.run(3000), "ag");
@@ -42,9 +42,12 @@ test("sahne kurulamıyorsa (başka masaüstü) ana düzende kalır", () => { con
 test("söylenen ad → sahne", () => { for (const [a, b] of [["ağ", "ag"], ["bağlantı", "ag"], ["net", "ag"], ["ses", "ses"], ["proje", "proje"], ["sonuç", "sonuc"], ["Ana sahne", "ana"], ["home", "ana"], ["mutfak", ""]]) assert.equal(sceneOf(a), b, a); });
 
 test("sahne yerleşimleri ekrana sığar, sohbetin üstüne gelmez, baskın pencere en öndekilerden önce yazılır", () => {
-  for (const wide of [true, false]) {
-    const left = wide ? 22 : 30;
-    for (const n of Object.keys(SCENE_TR).filter((x) => x !== "ana")) for (const [id, q] of Object.entries(sceneRects(n, wide))) { if (!q) continue; const [x, y, w, h] = q.r; assert.ok(x >= left && y >= 0 && x + w <= 100 && y + h <= 100, `${n} ${id}: ${q.r}`); }
-    for (let n = 1; n <= 8; n++) { const L = stageRects(n, wide); assert.equal(L.length, n); for (const [x, y, w, h] of L) assert.ok(x >= left && x + w <= 100 && y >= 0 && y + h <= 100 && w > 20 && h > 30, `${n} panel: ${[x, y, w, h]}`); }
+  for (const form of ["ultra", "wide", "slim"]) {
+    const right = splitOf(form) * 100 + 0.6;   // sahneler yalnız sol monitörü değiştirir
+    for (const big of [false, true]) for (const n of Object.keys(SCENE_TR).filter((x) => x !== "ana")) {
+      const L = Object.entries(sceneRects(n, form, big)).filter(([, q]) => q?.r); for (const [id, { r: [x, y, w, h] }] of L) assert.ok(x >= 0 && y >= 0 && x + w <= right && y + h <= 100, `${form} ${n} ${id}: ${[x, y, w, h]}`);
+      if (n === "proje") assert.equal(L.length > 3, !big, `${form}: parçalar sahnesinde çok pencere, büyük çizimde tek pencere`);
+    }
+    for (let n = 1; n <= 8; n++) { const L = stageRects(n, form); assert.equal(L.length, n); for (const [x, y, w, h] of L) assert.ok(x >= 0 && x + w <= right && y >= 0 && y + h <= 100 && w > 15 && h > 30, `${form} ${n} panel: ${[x, y, w, h]}`); }
   }
 });

@@ -11,7 +11,7 @@ import { FireFx } from "./os-fire.js";
 import { MATERIALS } from "./model3d/spec.js";
 import { layoutGraph } from "./panel-spec.js";
 import { PAINTS, parsePaint, mixCoat, paintNames } from "./os-paint.js";
-import { golds, guides } from "./os-vitrin.js";
+import { guides } from "./os-vitrin.js";
 import { TAU, COND, MONO, INK, clamp, lerp, cutTo, eyeMark, ruler, segBar, plate, settings } from "./os-draw.js";
 
 const up = (s) => String(s ?? "").toLocaleUpperCase("tr");
