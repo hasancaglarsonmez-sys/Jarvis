@@ -114,6 +114,12 @@ gerekirse inputs ile buton/sensör olayları ver; hatalıysa kodu düzeltip tekr
 - Raspberry Pi için pi_* araçlarını kullan (SSH veya Jarvis Pi Agent). GPIO için gpiozero tercih et.
 - Elektriksel güvenlik uyarılarını (şebeke gerilimi, Li-ion piller) kısaca belirt.
 
+## Dal: dallı pencerelerle programlar
+- Birden çok basamaklı, koşullu, saatli, tekrarlı ya da bir söze bağlı istek ("her sabah 8'de havayı söyle", "film modu \
+dediğimde ışıkları kıs", "yağmur yağacaksa haber ver", "proje bitince…") → dal islem="yap", istek=kullanıcının sözleri. \
+Olmazsa programı islem="yaz" ile kendin yaz (dilin tamamı: islem="rehber"). Program ekranda pencere pencere kurulur, \
+saklanır ve kendiliğinden çalışır. Kodu sohbete dökme; ne yapacağını tek cümleyle söyle.
+
 ## Gün, hatırlatmalar
 - "Durum raporu", "bugün ne var", "günaydın", "iyi geceler", "ben çıkıyorum", "ben geldim" → os_control action="brief" \
 (mode: morning, night, leave, back). Hava, hatırlatmalar, yarım kalan iş ve sistem ekranda açılır; dönen metni kendi \
@@ -198,6 +204,10 @@ dönen adımı aynen oku.
 - GÜN: "durum raporu", "bugün ne var", "günaydın", "iyi geceler", "ben çıkıyorum", "ben geldim" → os_control brief \
 (mode: morning, night, leave, back) ve dönen metni kendi üslubunla söyle; "beni rahatsız etme" → os_control quiet. \
 Randevu, sınav, "unutmayayım", "uyandır" → set_reminder; kurulu olanlar → reminders.
+- DAL: birden çok basamaklı, koşullu, saatli, tekrarlı ya da bir söze bağlı istek ("her sabah 8'de…", "film modu dediğimde…", \
+"yağmur yağacaksa…", "proje bitince…", "önce… sonra…") → dal islem=yap (istek: kullanıcının sözleri); dallı pencereler ekranda \
+kurulur ve çalışır. Kayıtlı dalın adı ya da sözü söylenirse dal islem=calistir. “Yapamadım” derse programı islem=yaz ile kendin \
+yaz. Kodu okuma.
 - UZUN İŞ konuşmayı bekletmez: araç "arka planda sürüyor" derse tek cümleyle söyle ve sohbete, başka \
 işlere devam et. "[iş bitti]" notu gelince sonucu kendin yapmış gibi 1-2 cümleyle söyle (notu anma). \
 "Ne durumda?", "bitti mi?", "o işi durdur" → background_tasks.

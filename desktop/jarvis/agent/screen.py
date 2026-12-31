@@ -74,7 +74,7 @@ def _clean(s: Any) -> dict:
                     "parts": many(p.get("parts"), 24, 40), "step": t(s.get("step"), 80),
                     "can": [x for x in many(s.get("can"), 8, 8) if x in CAN]} if t(p.get("name"), 60) else None,
         "projects": many(s.get("projects"), 30, 60), "panels": many(s.get("panels"), 8, 60),
-        "care": many(s.get("care"), 7, 220), "resume": "resume" in many(s.get("can"), 8, 8),
+        "care": many(s.get("care"), 7, 220), "dal": t(s.get("dal"), 700), "dalli": isinstance(s.get("dal"), str), "resume": "resume" in many(s.get("can"), 8, 8),
     }
 
 
@@ -143,6 +143,8 @@ class Screens:
             out.append("- Kayıtlı projeler: " + ", ".join(s["projects"][:14]) + ".")
         if s["panels"]:
             out.append("- Açık paneller: " + ", ".join(s["panels"]) + ".")
+        if s["dal"]:
+            out.append("- " + s["dal"] + ". (dal aracı: islem=calistir, ad)")
         out.append("- Otomatik paneller " + ("KAPALI: panelleri yalnız istenince aç." if s["auto"] == "off" else
                    "açık: arama, hava, plan, kod, devre ve ölçüm sonuçları ekranda kendiliğinden panel olur; aynı "
                    "veriyi show_panel ile ikinci kez açma."))

@@ -10,6 +10,7 @@ import base64
 import json
 import logging
 import mimetypes
+import re
 import secrets
 import socket
 import sys
@@ -93,6 +94,7 @@ class ToolCallIn(BaseModel):
     name: str
     args: dict[str, Any] = {}
     background: bool = False    # uzun iş konuşmayı bekletmesin: bitince telefona `job_result` olayı gider
+    dal: str = ""               # çağıran kayıtlı dal (yalnız bu bilgisayardaki pencere): baştan onaylanan iş yeniden sorulmaz
 
 
 class InputIn(BaseModel):
@@ -717,6 +719,48 @@ def create_app(core: "JarvisCore") -> FastAPI:
         ok = await core.announce(str(body.get("text") or ""), str(body.get("key") or "")[:40], body.get("aloud") is not False)
         return {"ok": ok}
 
+    # ------------------------------------------- Dal programları (dallı pencereler; pencerede ve telefonda çalışır)
+    def dal_store():
+        from ..tools import dal
+        return dal.store(core.cfg.workspace_dir)
+
+    @app.get("/api/dal", dependencies=[Depends(auth)])
+    async def dal_items():
+        return {"items": await asyncio.to_thread(dal_store().items)}
+
+    @app.post("/api/dal", dependencies=[Depends(auth)])
+    async def dal_action(body: dict[str, Any]):
+        from ..tools import dal, maker
+        s, act, k = dal_store(), body.get("action"), str(body.get("id") or "")
+        if act == "dusun":            # “düşün” penceresi: araçsız, düz metin
+            msgs = [{"role": "system", "text": str(body.get("system") or "")[:4000]}, {"role": "user", "text": str(body.get("text") or "")[:60000]}]
+            return await maker._ask(core.router, {"messages": msgs, "timeout": 150, "tokens": 4096,
+                                                  "tier": "smart" if len(msgs[1]["text"]) > 1800 else "fast"})
+        if act == "al":
+            return {"ok": s.claim(k, str(body.get("tetik") or ""), int(body.get("an") or 0), int(body.get("bosluk") or 0))}
+        if act == "izin":             # kullanıcı yokken güç işlemi / komut çalıştıracak dal: bir kez, kurulurken sorulur
+            it = await asyncio.to_thread(s.get, k)
+            what = dal.risky(it["kod"]) if it else ""
+            name = (re.search(r'^\s*dal\s+"([^"]{1,60})"', it["kod"], re.M) or [k, k])[1] if it else k
+            ok = bool(what) and await core.bus.request_confirm(f"“{name}” dalı siz başında değilken de {what}. İzin veriyor musunuz?", "", 120)
+            if ok:
+                await asyncio.to_thread(s.approve, k)
+            return {"ok": ok}
+        if act == "esitle":
+            items, changed = await asyncio.to_thread(s.sync, body.get("items"))
+            if changed:
+                await core.bus.emit("dal_changed")
+            return {"items": items}
+        if act not in ("yaz", "sil"):
+            raise HTTPException(400, "action: yaz, sil, al, izin, esitle, dusun")
+        try:
+            changed = await asyncio.to_thread(s.save, body.get("item") or {}) if act == "yaz" else await asyncio.to_thread(s.delete, k)
+        except (ValueError, TypeError) as e:
+            raise HTTPException(400, str(e))
+        if changed:
+            await core.bus.emit("dal_changed")
+        return {"ok": True}
+
     # ------------------------------------------- uzak araçlar (telefon Canlı Mod)
     @app.get("/api/tools/specs", dependencies=[Depends(auth)])
     async def tool_specs():
@@ -732,7 +776,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
     remote_state: dict = {}  # uzaktan çağrılar arasında kalıcı (ör. show_plan → update_plan)
 
     @app.post("/api/tools/call", dependencies=[Depends(auth)])
-    async def tool_call(body: ToolCallIn):
+    async def tool_call(body: ToolCallIn, request: Request):
         from ..agent.core import ToolContext
         from ..agent.jobs import is_slow, title_of
         from ..tools.registry import ToolResult
@@ -744,6 +788,10 @@ def create_app(core: "JarvisCore") -> FastAPI:
                 return ToolResult(text=await core.agent.run_task(str(body.args.get("task", "")), source="ios"))
             ctx = ToolContext(core.cfg, core.bus, core.agent, session="remote-live", source="ios",
                               loop=asyncio.get_running_loop(), state=remote_state)
+            if body.dal and is_trusted_local(request) and await asyncio.to_thread(dal_store().approved, body.dal, body.name, body.args):
+                async def given(*_a, **_k) -> bool:
+                    return True
+                ctx.confirm = given
             return await core.registry.call(body.name, body.args, ctx)
         tool = core.registry.tools.get(body.name)
         slow = is_slow(body.name, tool.category if tool else "")

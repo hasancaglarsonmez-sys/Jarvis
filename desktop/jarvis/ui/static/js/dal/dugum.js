@@ -1,0 +1,223 @@
+// Dal dilinin pencereleri (düğüm türleri): adı, yazılışı, alanları, çıkışları ve çalışınca yaptığı gerçek iş.
+// İş, bulunduğu cihazın verdiği köprüyle (h) yapılır: h.arac = Jarvis'in araçları, h.ekran = ekran komutları, h.soyle = ses… (dal/kopru.js)
+// Yeni bir yetenek eklemek için tabloya bir satır yeter: dil, ekran ve yapay zekâ onu kendiliğinden tanır.
+
+import { ifade, kucuk, saatOku, saatYaz, sade, sayi, sayiYaz, sure, sureYaz, tarihOku, yakin, yazi, dogru, doldur, hesap } from "./deger.js";
+import { parseSearch, parseWeather } from "../os-director.js";
+
+export const GRUP = { tetik: "TETİK", veri: "VERİ", akil: "AKIL", akis: "AKIŞ", proje: "PROJE", eylem: "EYLEM" };
+
+/** Gerçek malzeme değerleri (tipik katalog): yoğunluk g/cm³ · erime °C · çekme dayanımı MPa · ısı iletkenliği W/mK · esneklik GPa */
+export const MALZEME = [
+  { ad: "Titanyum", soz: "titanyum", sinif: "Ti-6Al-4V", y: 4.43, e: 1630, d: 950, i: 6.7, g: 114 }, { ad: "Altın", soz: "altın", sinif: "24 ayar", y: 19.32, e: 1064, d: 120, i: 318, g: 79 }, { ad: "Gümüş", soz: "gümüş", sinif: "999", y: 10.49, e: 962, d: 170, i: 429, g: 83 },
+  { ad: "Çelik", soz: "çelik", sinif: "AISI 304", y: 8, e: 1425, d: 515, i: 16.2, g: 193 }, { ad: "Alüminyum", soz: "alüminyum", sinif: "6061-T6", y: 2.7, e: 617, d: 310, i: 167, g: 69 }, { ad: "Bakır", soz: "bakır", sinif: "Cu-ETP", y: 8.96, e: 1085, d: 220, i: 398, g: 117 },
+  { ad: "Bronz", soz: "bronz", sinif: "CuSn8", y: 8.8, e: 950, d: 380, i: 62, g: 110 }, { ad: "Pirinç", soz: "pirinç", sinif: "CuZn37", y: 8.44, e: 910, d: 330, i: 120, g: 110 }, { ad: "Krom", soz: "krom", sinif: "Cr", y: 7.19, e: 1907, d: 280, i: 94, g: 279 },
+  { ad: "Karbon fiber", soz: "karbon", sinif: "epoksi, dokuma", y: 1.55, e: 0, d: 600, i: 5, g: 70 }, { ad: "Plastik", soz: "plastik", sinif: "PLA", y: 1.24, e: 155, d: 55, i: 0.13, g: 3.5 },
+];
+export const malzemeBul = (s) => { const t = " " + sade(s) + " "; return MALZEME.filter((m) => t.includes(" " + sade(m.soz))).sort((a, b) => t.indexOf(" " + sade(a.soz)) - t.indexOf(" " + sade(b.soz)))[0] || null; };
+
+const hata = (s) => { throw new Error(s); };
+const URL_RE = /^(?:https?:\/\/|www\.)\S+$|^[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|io|dev|edu|gov|tr|co|app|ai|tv|me|info)(?:\/\S*)?$/i, YOL_RE = /[\\/]|\.[a-z0-9]{1,5}$/i;
+/** Araç çağrısı: araç bu cihazda yoksa açık söz, sonuç olumsuzsa hata. */
+async function arac(c, ad, args, { yok = "" } = {}) {
+  if (!c.h.var(ad)) hata(yok || (c.h.yer === "telefon" ? "Bunun için bilgisayardaki Jarvis bağlı olmalı" : `“${ad}” aracı bu bilgisayarda yok`));
+  const r = await c.h.arac(ad, args, { signal: c.signal, note: c.not }), t = String(r?.text ?? "").trim(); if (!r?.ok) hata(t.replace(/^HATA:\s*/i, "").split("\n")[0].slice(0, 240) || "yapılamadı"); return t;
+}
+const ilk = (c, ...adlar) => adlar.find((a) => c.h.var(a)) || adlar[0], g0 = (c) => yazi(c.girdi?.yazi ?? ""), kisa = (s, n = 160) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+const liste = (v) => (Array.isArray(v?.liste) ? v.liste : yazi(v?.yazi ?? v).split(/\n+/).map((s) => s.replace(/^\s*(?:[-•*]|\d+[.)])\s+/, "").trim()).filter(Boolean)), ekle = (s, c) => { const g = g0(c); return g && !/\{/.test(c.ham || "") ? `${s}\n\nGirdi:\n${g}` : s; };
+const gorunum = (mode, ok) => async (d, c) => { const t = await c.h.ekran({ action: "project_view", mode }); return { yazi: ok || t }; };
+const okuAra = (t) => { const L = parseSearch(t).map((x) => x.label); return { yazi: t, ...(L.length ? { liste: L, sayı: L.length, ilk: L[0] } : {}) }; };
+
+// alan: [kimlik, etiket, tip, { ist: isteğe bağlı, sec: [[değer, kök düzeni]], on: ön değer }]
+//  tip: metin (hep tırnaklı) · ad (yalın yazılabilir) · sayi · sure · zaman · saat · tarih · ifade · json · secim · liste
+const D = [];
+const T = (tur, grup, ad, alan, bilgi, ornek, kos, o = {}) => D.push({ tur, grup, ad, alan: alan.map(([id, etiket, tip = "ad", x = {}]) => ({ id, etiket, tip, ...x })), bilgi, ornek, kos, soz: [], kapi: [""], ver: {}, sure: 120e3, ...o });
+
+// ---------------------------------------------------------------- TETİK: dalı başlatan pencereler (hep en başta durur)
+T("başla", "tetik", "BAŞLAT", [], "Dal elle ya da adı söylenince başlar", "başla", null, { soz: ["başlat"] });
+T("saat", "tetik", "SAAT", [["zaman", "Saat ve günler", "saat"]], "Her gün ya da seçilen günlerde bu saatte başlar (pzt sal çar per cum cmt paz, hafta içi, hafta sonu)", "saat 08:00 hafta içi", null, { soz: ["saatinde"] });
+T("tarih", "tetik", "TARİH", [["zaman", "Gün ve saat", "tarih"]], "Bu gün ve saatte bir kez başlar, sonra dal kapanır", "tarih 2027-01-01 08:00", null, { birkez: true });
+T("her", "tetik", "DÜZENLİ", [["süre", "Kaç dakikada bir", "sure"]], "Bu aralıkla yeniden başlar (en az 1 dakika)", "her 30 dk", null);
+T("söz", "tetik", "SÖZ", [["sözler", "Söylenecek söz", "liste"]], "Kullanıcı bu sözlerden birini söyleyince ya da yazınca başlar", 'söz "film modu" "sinema zamanı"', null, { soz: ["deyince"] });
+T("açılınca", "tetik", "AÇILIŞ", [], "Jarvis açılınca başlar", "açılınca", null, { soz: ["açılışta"] });
+T("dönünce", "tetik", "DÖNÜŞ", [["süre", "En az ne kadar uzak kalınca", "sure", { ist: true }]], "Kullanıcı ara verip geri dönünce başlar", "dönünce 20 dk", null, { soz: ["gelince"] });
+T("boşta", "tetik", "BOŞTA", [["süre", "Ne kadar süre dokunulmayınca", "sure"]], "Bu süre boyunca kullanılmayınca bir kez başlar", "boşta 15 dk", null);
+export const OLAY = [["proje bitti", "proje(?!.*(olmad|yapılamad))"], ["görev olmadı", "(?:görev|iş).*(?:olmad|yapılamad|hata)"], ["görev bitti", "görev|iş "], ["pil azaldı", "pil|batarya"], ["şarj çıktı", "şarj.*(?:çık|çek|kes)|priz.*(?:çık|çek)"], ["şarj takıldı", "şarj|priz"], ["internet gitti", "internet.*(?:git|kop|kes)"], ["internet geldi", "internet"], ["pc bağlandı", "pc|bilgisayar"]];
+T("olay", "tetik", "OLAY", [["olay", "Olay", "secim", { sec: OLAY }], ["eşik", "Pil yüzdesi", "sayi", { ist: true }]], "Bir olay olunca başlar: proje bitti, görev bitti, görev olmadı, pil azaldı 20, şarj takıldı, şarj çıktı, internet geldi, internet gitti, pc bağlandı", "olay proje bitti", null);
+
+// ---------------------------------------------------------------- VERİ
+T("hava", "veri", "HAVA", [["yer", "Yer", "ad", { ist: true }]], "Güncel hava; yer boşsa kayıtlı ev", "hava İstanbul", async (d, c) => {
+  const w = await c.h.hava(d.yer || ""); if (w) { const p = w.wet ? 100 : Math.max(0, ...(w.hours || []).slice(0, 12).map((x) => x.p || 0)); return { yazi: `${w.place ? w.place + ": " : ""}${w.temp} derece, ${w.desc}${w.hi != null ? `, en yüksek ${w.hi}` : ""}${p >= 30 ? `, yağış olasılığı yüzde ${p}` : ""}`, derece: w.temp, hissedilen: w.feels, durum: w.desc, yağış: p, en_yüksek: w.hi, en_düşük: w.lo, rüzgar: w.wind, yer: w.place || d.yer || "", yarın: w.next ? `${w.next.hi} derece, ${w.next.desc}` : "" }; }
+  if (!d.yer && !c.h.ev) hata("Hangi şehir? Ev konumu kayıtlı değil: hava İstanbul gibi yazın"); const t = await arac(c, "weather", { city: d.yer || c.h.ev }), p = parseWeather(t); if (!p) hata(kisa(t)); const y = p.days?.[0]?.rain;
+  return { yazi: `${p.place}: ${sayiYaz(p.t)} derece, ${p.desc}`, derece: p.t, hissedilen: p.feels, durum: p.desc, nem: p.humidity, rüzgar: p.wind, en_yüksek: p.days?.[0]?.hi, en_düşük: p.days?.[0]?.lo, ...(y != null ? { yağış: y } : {}), yer: p.place };
+}, { soz: ["hava durumu"], ver: { derece: "sıcaklık", durum: "", yağış: "yağmur", hissedilen: "", en_yüksek: "", en_düşük: "", rüzgar: "", nem: "", yarın: "", yer: "şehir" } });
+T("ajanda", "veri", "AJANDA", [["gün", "Gün", "secim", { ist: true, sec: [["yarın", "yarın"], ["hepsi", "hepsi|tüm"], ["bugün", "bugün"]] }]], "Kurulu hatırlatmalar", "ajanda bugün", async (d, c) => {
+  const a = await c.h.ajanda(), g = d.gün || "bugün", n = new Date(c.h.simdi()), s = (i) => new Date(n.getFullYear(), n.getMonth(), n.getDate() + i).getTime(), [x, y] = g === "bugün" ? [n.getTime(), s(1)] : g === "yarın" ? [s(1), s(2)] : [n.getTime(), Infinity];
+  const L = a.filter((q) => q.at >= x && q.at < y).map((q) => `${new Date(q.at).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })} ${q.text}`); return { yazi: L.length ? L.join(", ") : `${g === "hepsi" ? "Kayıtlı" : g === "yarın" ? "Yarın için kayıtlı" : "Bugün için kayıtlı"} bir iş yok`, liste: L, sayı: L.length, ilk: L[0] || "" };
+}, { soz: ["takvim", "hatırlatmalar"], ver: { sayı: "", ilk: "", liste: "" } });
+T("haber", "veri", "HABER", [["konu", "Konu", "ad", { ist: true }]], "Güncel haber başlıkları", "haber teknoloji", async (d, c) => okuAra(await arac(c, "web_search", { query: `${d.konu || "Türkiye ve dünya"} son haberler bugün` })), { soz: ["haberler"], ver: { liste: "", sayı: "", ilk: "" }, sure: 90e3 });
+T("ara", "veri", "ARAMA", [["soru", "Aranacak", "ad"]], "İnternette arar", "ara titanyum fiyatı", async (d, c) => okuAra(await arac(c, "web_search", { query: d.soru || g0(c) })), { soz: ["araştır", "internette ara"], ver: { liste: "", sayı: "", ilk: "" }, sure: 90e3, girer: "soru" });
+T("oku", "veri", "OKU", [["kaynak", "Dosya ya da adres", "ad"]], "Dosya ya da web sayfası okur", "oku notlar.txt", async (d, c) => {
+  const s = d.kaynak || g0(c), u = URL_RE.test(s), t = u ? await arac(c, ilk(c, "fetch_url", "read_url"), { url: /^https?:/i.test(s) ? s : "https://" + s }) : await arac(c, "read_file", { path: s }); return { yazi: t, liste: liste(t), sayı: liste(t).length, kaynak: s };
+}, { soz: ["dosya oku", "sayfa oku"], ver: { liste: "", sayı: "", kaynak: "" }, girer: "kaynak" });
+T("pano", "veri", "PANO", [], "Kopyalanmış son metin", "pano", async (d, c) => { const t = await c.h.pano(); if (!t) hata("Pano boş"); return { yazi: t, liste: liste(t) }; }, { soz: ["kopyalanan"], ver: { liste: "" } });
+T("ekran", "veri", "EKRAN", [["soru", "Ekranda ne aransın", "ad", { ist: true }]], "Ekrandaki yazıyı okur; soru yazılırsa ekrana bakıp yanıtlar", "ekran", async (d, c) => { if (d.soru) return { yazi: await c.h.gorev(`Ekrana bak ve yalnız şu soruyu kısaca yanıtla: ${d.soru}`, { signal: c.signal, note: c.not }) }; const t = await arac(c, "read_screen_text", {}); return { yazi: t, liste: liste(t) }; }, { ver: { liste: "" }, sure: 180e3 });
+T("sistem", "veri", "SİSTEM", [], "İşlemci, bellek, disk ve pil", "sistem", async (d, c) => {
+  const s = await c.h.sistem(), b = s?.battery, y = [s?.cpu != null && `işlemci yüzde ${Math.round(s.cpu)}`, s?.ram != null && `bellek yüzde ${Math.round(s.ram)}`, s?.disk != null && `disk yüzde ${Math.round(s.disk)}`, b && `pil yüzde ${Math.round(b.percent)}`].filter(Boolean); if (!y.length) hata("Sistem bilgisi alınamadı");
+  return { yazi: y.join(", "), işlemci: s.cpu ?? "", bellek: s.ram ?? "", disk: s.disk ?? "", pil: b ? Math.round(b.percent) : "", şarj: b ? !!b.plugged : "" };
+}, { soz: ["bilgisayar durumu"], ver: { işlemci: "cpu", bellek: "ram", disk: "", pil: "batarya", şarj: "" } });
+const prj = (p, ek) => ({ yazi: ek || p.ad, ad: p.ad, parça: p.parca, ölçü: p.olcu, hacim: p.hacim, kart: p.kart, adım: p.adim, tür: p.tur });
+T("proje", "veri", "PROJE", [["ad", "Proje adı", "ad", { ist: true }]], "Projeyi sahneye açar; ad boşsa ekrandaki proje", 'proje Repulsor', async (d, c) => {
+  const q = d.ad || ""; if (q) await c.h.ekran({ action: "project_open", target: q }); const p = await c.h.proje(); if (!p) hata("Ekranda proje yok"); return prj(p, `${p.ad}${p.parca ? `, ${p.parca} parça` : ""}`);
+}, { soz: ["projeyi aç"], ver: { ad: "", parça: "", ölçü: "", hacim: "", kart: "", adım: "", tür: "" }, kanal: "proje", enaz: 1400 });
+T("malzeme", "veri", "MALZEME", [["ad", "Malzeme", "ad"]], `Malzemenin gerçek değerleri: ${MALZEME.map((m) => m.soz).join(", ")}`, "malzeme titanyum", async (d, c) => {
+  const s = d.ad || g0(c), m = malzemeBul(s); if (!m) hata(`“${s}” malzemesi bilinmiyor (${MALZEME.map((x) => x.soz).join(", ")})`);
+  return { yazi: `${m.ad} (${m.sinif}): yoğunluk ${sayiYaz(m.y)} g/cm³${m.e ? `, ${m.e} derecede erir` : ""}, dayanım ${m.d} MPa`, malzeme: m.ad, sınıf: m.sinif, yoğunluk: m.y, erime: m.e || "", dayanım: m.d, iletkenlik: m.i, esneklik: m.g };
+}, { ver: { malzeme: "", sınıf: "", yoğunluk: "", erime: "", dayanım: "", iletkenlik: "", esneklik: "" }, girer: "ad", enaz: 900 });
+T("konum", "veri", "KONUM", [], "Bulunulan yer", "konum", async (d, c) => ({ yazi: await arac(c, "where_am_i", {}) }));
+T("sor", "veri", "SORU", [["soru", "Kullanıcıya soru", "metin"]], "Kullanıcıya sorar ve yanıtını bekler", 'sor "Hangi rengi istersiniz?"', async (d, c) => { const a = await c.h.sor(d.soru, { signal: c.signal }); if (!a) hata("Yanıt gelmedi"); return { yazi: a, evet: /^(evet|olur|tamam|tabii|aynen|onayl|elbette|hı hı|peki)/i.test(kucuk(a)) }; }, { ver: { evet: "" }, kanal: "ses", sure: 300e3 });
+T("değer", "veri", "DEĞER", [["değer", "Değer", "ad"]], "Sabit bir yazı ya da sayı", "değer 30", async (d) => { const n = sayi(d.değer); return { yazi: n ?? d.değer, liste: liste(d.değer) }; }, { ver: { liste: "" } });
+T("hesapla", "veri", "HESAP", [["ifade", "İşlem", "ifade"]], "Hesap yapar", "hesapla {hava.derece} * 1,8 + 32", async (d, c) => { const v = hesap(ifade(d.ifade), c.get); return { yazi: v }; });
+
+// ---------------------------------------------------------------- AKIL
+T("düşün", "akil", "DÜŞÜN", [["istek", "Ne düşünsün, ne yazsın", "metin"]], "Yapay zekâ metin üretir; girdiyi de okur", 'düşün "Bundan üç maddelik plan çıkar"', async (d, c) => { const t = await c.h.dusun(ekle(d.istek, c), { signal: c.signal }); return { yazi: t, liste: liste(t) }; }, { ver: { liste: "" }, sure: 180e3 });
+T("özetle", "akil", "ÖZET", [["nasıl", "Nasıl", "ad", { ist: true }]], "Girdiyi kısaca özetler", "özetle iki cümleyle", async (d, c) => { if (!g0(c)) hata("Özetlenecek bir girdi yok"); return { yazi: await c.h.dusun(`Aşağıdaki metni Türkçe özetle${d.nasıl ? ` (${d.nasıl})` : ": en çok üç kısa cümle, sesli okunacak"}. Yalnız özeti yaz, madde işareti ve bağlantı koyma.\n\n${g0(c).slice(0, 24000)}`, { signal: c.signal }) }; }, { sure: 180e3 });
+T("çevir", "akil", "ÇEVİRİ", [["dil", "Hangi dile", "ad"]], "Girdiyi başka dile çevirir", "çevir İngilizce", async (d, c) => { if (!g0(c)) hata("Çevrilecek bir girdi yok"); return { yazi: await c.h.dusun(`Aşağıdaki metni ${d.dil} diline çevir. Yalnız çeviriyi yaz.\n\n${g0(c).slice(0, 24000)}`, { signal: c.signal }) }; }, { sure: 180e3 });
+T("karar", "akil", "KARAR", [["soru", "Evet/hayır sorusu", "metin"]], "Yapay zekâ girdiye bakıp evet ya da hayır der", 'karar "Bu haberler önemli mi?"', async (d, c) => { const t = kucuk(await c.h.dusun(ekle(`${d.soru}\nTek sözcükle yanıtla: evet ya da hayır.`, c), { signal: c.signal })), v = /(^|[^\p{L}])evet/u.test(t) ? true : /(^|[^\p{L}])hay[ıi]r/u.test(t) ? false : null; if (v === null) hata("Karar verilemedi"); return { yazi: v, kapi: v ? "evet" : "hayır" }; }, { kapi: ["evet", "hayır"], sure: 120e3 });
+T("jarvis", "akil", "GÖREV", [["iş", "Yapılacak iş", "metin"]], "Jarvis bu işi bütün yetenekleriyle yapar (serbest görev)", 'jarvis "Masaüstündeki resimleri tarihe göre klasörle"', async (d, c) => { const t = await c.h.gorev(ekle(d.iş, c), { signal: c.signal, note: c.not }); return { yazi: t, liste: liste(t) }; }, { soz: ["görev"], ver: { liste: "" }, sure: 15 * 60e3 });
+
+// ---------------------------------------------------------------- AKIŞ
+T("eğer", "akis", "KOŞUL", [["koşul", "Koşul", "ifade"]], "Koşul tutarsa evet, tutmazsa hayır (değilse) yolundan gider", "eğer yağış > 40", async (d, c) => { const v = dogru(hesap(ifade(d.koşul), c.get)); return { ...(c.girdi || {}), yazi: c.girdi?.yazi ?? v, sonuç: v, kapi: v ? "evet" : "hayır" }; }, { kapi: ["evet", "hayır"], ver: { sonuç: "" } });
+T("bekle", "akis", "BEKLE", [["süre", "Süre", "sure"]], "Bu kadar bekler, sonra sürer", "bekle 10 sn", async (d, c) => { const ms = sure(d.süre); if (!ms) hata(`“${d.süre}” süre değil`); await c.h.bekle(ms, c.signal, (kalan) => c.not(sureYaz(kalan))); return { ...(c.girdi || {}), yazi: c.girdi?.yazi ?? sureYaz(ms) }; }, { sure: 24 * 36e5 });
+T("tekrar", "akis", "TEKRAR", [["kaç", "Kaç kez", "sayi"]], "Ardındaki pencereleri bu kadar kez çalıştırır; hepsi bitince “bitince” yolundan sürer", "tekrar 3", null, { soz: ["tekrarla"], kapi: ["her", "bitince"], dongu: "sayi", ver: { liste: "", sayı: "" }, sure: 24 * 36e5 });
+T("her biri", "akis", "HER BİRİ", [], "Gelen listenin her satırı için ardındaki pencereleri çalıştırır ({öğe}); hepsi bitince “bitince” yolundan sürer", "her biri", null, { soz: ["her biri için"], kapi: ["her", "bitince"], dongu: "liste", ver: { liste: "", sayı: "" }, sure: 24 * 36e5 });
+T("dur", "akis", "DUR", [], "Dalı burada bitirir", "dur", null, { soz: ["bitir"], son: true });
+
+// ---------------------------------------------------------------- PROJE
+T("kapla", "proje", "KAPLA", [["malzeme", "Malzeme ya da renk", "ad", { ist: true }], ["parça", "Yalnız bu parça", "ad", { ist: true }]], "Ekrandaki projeyi malzemeyle kaplar; boşsa bağlanan malzeme kullanılır", "kapla titanyum", async (d, c) => {
+  const s = d.malzeme || yazi(c.girdi?.malzeme) || g0(c); if (!s) hata("Hangi malzeme? Önüne bir malzeme penceresi bağlayın"); const t = await c.h.ekran({ action: "project_paint", color: s, target: d.parça || "" }), m = malzemeBul(s), p = await c.h.proje(), kg = m && p?.hacim && !d.parça ? (p.hacim * m.y) / 1000 : 0;   // hacim cm³
+  const a = kg ? (kg >= 1 ? `${sayiYaz(+kg.toFixed(2))} kilogram` : `${Math.round(kg * 1000)} gram`) : ""; return { yazi: `${p?.ad || "Proje"} ${kucuk(m?.ad || s)} oldu${a ? `; dolu dökülürse ${a} gelir` : ""}`, malzeme: m?.ad || s, ağırlık: a, proje: p?.ad || "", mesaj: t };
+}, { soz: ["boya", "malzemesini değiştir"], ver: { malzeme: "", ağırlık: "", proje: "" }, kanal: "proje", enaz: 2600 });
+T("render", "proje", "RENDER", [], "Projenin gerçek görünümünü çizer", "render", gorunum("render"), { soz: ["render al", "gerçek görünüm"], kanal: "proje", enaz: 3200 });
+T("patlat", "proje", "PATLAT", [], "Projeyi parçalarına ayırır", "patlat", gorunum("explode"), { soz: ["parçala", "parçalarına ayır"], kanal: "proje", enaz: 2200 });
+T("birleştir", "proje", "BİRLEŞTİR", [], "Parçaları yeniden birleştirir", "birleştir", gorunum("assemble"), { soz: ["topla"], kanal: "proje", enaz: 2000 });
+T("döndür", "proje", "DÖNDÜR", [["yön", "Bakış", "secim", { ist: true, sec: [["üst", "üst|yukarı"], ["ön", "ön"], ["yan", "yan"], ["dur", "dur"], ["çizgi", "çizgi|tel"]] }]], "Projeyi döndürür ya da bakışını değiştirir", "döndür üst", async (d, c) => ({ yazi: await c.h.ekran({ action: "project_view", mode: { üst: "top", ön: "front", yan: "side", dur: "stop", çizgi: "lines" }[d.yön] || "spin" }) }), { soz: ["çevir projeyi", "bakış"], kanal: "proje", enaz: 1500 });
+T("yap", "proje", "PROJE YAP", [["istek", "Ne yapılsın", "metin"]], "Yeni proje yapar: devre, kod, 3D gövde, malzeme listesi, montaj", 'yap "Karanlıkta yanan lamba"', async (d, c) => { const t = await arac(c, "make_project", { request: d.istek || g0(c) }), p = await c.h.proje(); return p ? { ...prj(p, `${p.ad} hazır`), rapor: t } : { yazi: kisa(t), rapor: t }; }, { soz: ["proje yap"], ver: { ad: "", parça: "", kart: "", adım: "", rapor: "" }, kanal: "proje", sure: 30 * 60e3, girer: "istek" });
+T("ateşle", "proje", "ATEŞLE", [["ad", "Proje", "ad", { ist: true }]], "Projeyi ekranda çalıştırır", "ateşle", async (d, c) => ({ yazi: await c.h.ekran({ action: "project_run", target: d.ad || "", mode: "fire" }) }), { kanal: "proje", enaz: 4000 });
+T("simüle", "proje", "SİMÜLASYON", [["ad", "Proje", "ad", { ist: true }]], "Devreyi simülatörde çalıştırır", "simüle", async (d, c) => ({ yazi: await c.h.ekran({ action: "project_run", target: d.ad || "", mode: "sim" }) }), { soz: ["simüle et", "dene"], kanal: "proje", enaz: 2500 });
+T("yükle", "proje", "KARTA YÜKLE", [["proje", "Proje", "ad", { ist: true }], ["port", "Port", "ad", { ist: true }]], "Kodu takılı karta yükler (bilgisayarda)", 'yükle Repulsor', async (d, c) => { const ad = d.proje || (await c.h.proje())?.ad; if (!ad) hata("Hangi proje?"); return { yazi: kisa(await arac(c, "arduino_upload", { project: ad, ...(d.port ? { port: d.port } : {}) }), 400) }; }, { soz: ["karta yükle"], sure: 300e3 });
+T("kart", "proje", "KART", [["komut", "Karta gidecek yazı", "ad", { ist: true }], ["port", "Port", "ad", { ist: true }]], "Takılı karta seri porttan yazı gönderir ve yanıtını okur; boşsa yalnız okur", "kart LED_AC", async (d, c) => { const p = d.port ? { port: d.port } : {}, t = d.komut ? await arac(c, "serial_write", { data: d.komut, ...p }) : await arac(c, "serial_read", { seconds: 4, ...p }); return { yazi: t, liste: liste(t) }; }, { ver: { liste: "" } });
+T("pi", "proje", "RASPBERRY PI", [["komut", "Komut", "metin"]], "Raspberry Pi'de komut çalıştırır", 'pi "uptime"', async (d, c) => { const t = await arac(c, "pi_run", { command: d.komut }); return { yazi: t, liste: liste(t) }; }, { ver: { liste: "" }, sure: 180e3 });
+
+// ---------------------------------------------------------------- EYLEM
+T("söyle", "eylem", "SÖYLE", [["metin", "Söylenecek", "metin", { ist: true }]], "Jarvis sesle söyler; boşsa geleni okur", 'söyle "Hazır efendim. {girdi}"', async (d, c) => { const t = (d.metin ?? "") || g0(c); if (!t) hata("Söylenecek bir şey yok"); await c.h.soyle(kisa(t, 1800), { signal: c.signal }); return { yazi: t }; }, { soz: ["konuş", "oku sesli"], kanal: "ses", sure: 300e3 });
+T("bildir", "eylem", "BİLDİRİM", [["metin", "Bildirim", "metin", { ist: true }]], "Ekranda bildirim gösterir", 'bildir "Çay hazır"', async (d, c) => { const t = d.metin || g0(c); c.h.bildir(kisa(t, 400)); return { yazi: t }; }, { soz: ["bildirim"] });
+T("aç", "eylem", "AÇ", [["ne", "Uygulama, site ya da dosya", "ad"]], "Uygulama, web sitesi ya da dosya açar", "aç Spotify", async (d, c) => {
+  const s = d.ne || g0(c); if (URL_RE.test(s)) return { yazi: kisa(await arac(c, "open_url", { url: /^https?:/i.test(s) ? s : "https://" + s })) || `${s} açıldı` }; if (YOL_RE.test(s) && c.h.var("open_path")) return { yazi: kisa(await arac(c, "open_path", { path: s })) };
+  return { yazi: kisa(await arac(c, "open_app", { name: s })) || `${s} açıldı`, ad: s };
+}, { ver: { ad: "" }, kanal: "el", girer: "ne" });
+T("kapat", "eylem", "KAPAT", [["ne", "Uygulama", "ad"]], "Uygulamayı kapatır", "kapat Spotify", async (d, c) => ({ yazi: kisa(await arac(c, "close_app", { name: d.ne })) }), { kanal: "el" });
+const PEN = [["snap_left", "sol"], ["snap_right", "sağ"], ["fullscreen", "tam ekran"], ["maximize", "büyüt|büyük"], ["minimize", "küçült|gizle"], ["restore", "geri|eski"], ["close", "kapat"], ["focus", "öne|göster|odak"]];
+T("pencere", "eylem", "PENCERE", [["ad", "Pencere", "ad"], ["yer", "Ne yapılsın", "secim", { sec: [["sol", "sol"], ["sağ", "sağ"], ["tam ekran", "tam ekran"], ["büyüt", "büyüt|büyük"], ["küçült", "küçült|gizle"], ["geri", "geri|eski"], ["kapat", "kapat"], ["öne", "öne|göster|odak"]] }]], "Pencereyi yerleştirir: sol, sağ, tam ekran, büyüt, küçült, geri, kapat, öne", "pencere Chrome sol", async (d, c) => ({ yazi: kisa(await arac(c, "window_action", { title: d.ad, action: PEN.find(([, r]) => new RegExp(`^(?:${r})`).test(d.yer))?.[0] || "focus" })) }), { kanal: "el" });
+T("ses", "eylem", "SES", [["düzey", "Düzey", "ad"]], "Bilgisayarın sesi: 0-100, artır, azalt, sustur, aç", "ses 30", async (d, c) => { const s = sade(d.düzey), n = sayi(d.düzey), a = n != null ? { action: "set", level: Math.max(0, Math.min(100, Math.round(n))) } : /^(art|yuks|ac ?daha|fazla)/.test(s) ? { action: "up" } : /^(azal|kis|dus|alcal)/.test(s) ? { action: "down" } : /^(sus|kapa|sessiz|mute)/.test(s) ? { action: "mute" } : /^ac/.test(s) ? { action: "unmute" } : hata(`“${d.düzey}” anlaşılmadı: ses 30, ses artır, ses sustur`); return { yazi: kisa(await arac(c, "system_volume", a)) }; }, { soz: ["ses düzeyi"] });
+T("parlaklık", "eylem", "PARLAKLIK", [["düzey", "Yüzde", "sayi"]], "Ekran parlaklığı", "parlaklık 60", async (d, c) => ({ yazi: kisa(await arac(c, "system_brightness", { level: Math.max(0, Math.min(100, Math.round(sayi(d.düzey) ?? hata("Parlaklık 0-100 olmalı")))) })) }));
+T("müzik", "eylem", "MÜZİK", [["ne", "Çal, duraklat, sonraki, önceki ya da şarkı", "ad"]], "Çalan müziği yönetir ya da şarkı arar", "müzik sonraki", async (d, c) => { const s = sade(d.ne), a = /^(cal|devam|baslat|duraklat|beklet)$/.test(s) ? "play_pause" : /^(sonraki|gec)/.test(s) ? "next" : /^(onceki|geri)/.test(s) ? "previous" : /^(dur|kapat|bitir)/.test(s) ? "stop" : ""; if (a) return { yazi: kisa(await arac(c, "system_media", { action: a })) }; await arac(c, "open_url", { url: `https://music.youtube.com/search?q=${encodeURIComponent(d.ne)}` }); return { yazi: `${d.ne} için müzik araması açıldı` }; }, { soz: ["şarkı"] });
+T("tuş", "eylem", "TUŞ", [["tuşlar", "Tuşlar", "ad"]], "Klavye kısayoluna basar", "tuş ctrl+s", async (d, c) => ({ yazi: kisa(await arac(c, "press_keys", { keys: d.tuşlar.replace(/\s*\+\s*/g, "+") })) }), { soz: ["kısayol"], kanal: "el" });
+T("yaz", "eylem", "YAZ", [["metin", "Yazılacak", "metin", { ist: true }]], "Açık pencereye klavyeyle yazar", 'yaz "Merhaba"', async (d, c) => ({ yazi: kisa(await arac(c, "type_text", { text: d.metin || g0(c) })) }), { kanal: "el" });
+T("komut", "eylem", "KOMUT", [["komut", "Komut satırı", "metin"]], "Bilgisayarda komut çalıştırır", 'komut "ipconfig"', async (d, c) => { if (/\{/.test(c.ham || "") && !(await c.h.onay("Dal bir komut çalıştıracak", d.komut))) hata("Komut onaylanmadı"); const t = await arac(c, "run_command", { command: d.komut }); return { yazi: t, liste: liste(t) }; }, { ver: { liste: "" }, sure: 300e3 });
+T("kaydet", "eylem", "KAYDET", [["dosya", "Dosya adı", "ad"]], "Geleni dosyaya yazar", "kaydet notlar.txt", async (d, c) => { if (!g0(c)) hata("Kaydedilecek bir girdi yok"); await arac(c, ilk(c, "write_file", "save_file"), { path: d.dosya, content: g0(c) }); return { yazi: `${d.dosya} kaydedildi`, dosya: d.dosya }; }, { soz: ["dosyaya yaz"], ver: { dosya: "" } });
+T("kopyala", "eylem", "KOPYALA", [["metin", "Kopyalanacak", "metin", { ist: true }]], "Panoya kopyalar", "kopyala", async (d, c) => { const t = d.metin || g0(c); await c.h.panoya(t); return { yazi: t }; });
+T("hatırlat", "eylem", "HATIRLAT", [["metin", "Ne hatırlatılsın", "metin"], ["zaman", "Ne zaman", "zaman"]], "Hatırlatma kurar", 'hatırlat "Çayı kapat" 10 dk sonra', async (d, c) => ({ yazi: kisa(await arac(c, "set_reminder", { message: d.metin, when: sure(d.zaman) ? `${d.zaman} sonra` : d.zaman })) }), { soz: ["hatırlatma kur", "alarm kur"] });
+T("göster", "eylem", "GÖSTER", [["ne", "Resmi gösterilecek", "ad"], ["tür", "Resim ya da video", "secim", { ist: true, sec: [["video", "video"], ["resim", "resim|foto"]] }]], "Ekranda resim ya da video penceresi açar", 'göster "Galata Kulesi"', async (d, c) => ({ yazi: kisa(await arac(c, "show_media", { query: d.ne || g0(c), media: d.tür === "video" ? "video" : "image" })) }), { soz: ["resmini göster"], girer: "ne", sure: 60e3 });
+T("panel", "eylem", "PANEL", [["başlık", "Başlık", "ad", { ist: true }]], "Geleni ekranda bir pencerede gösterir", "panel Notlar", async (d, c) => { const g = c.girdi || {}, L = Array.isArray(g.liste) && g.liste.length > 1 ? g.liste : null, t = g0(c); if (!t) hata("Gösterilecek bir girdi yok"); await arac(c, "show_panel", L ? { kind: "list", title: d.başlık || "DAL", items: L.slice(0, 24).map((x) => ({ label: kisa(x, 120) })) } : { kind: "text", title: d.başlık || "DAL", text: t.slice(0, 6000) }); return { ...g, yazi: t }; });
+T("harita", "eylem", "HARİTA", [["yer", "Yer", "ad", { ist: true }]], "Haritada gösterir", "harita Galata Kulesi", async (d, c) => ({ yazi: kisa(await arac(c, "show_map", { place: d.yer || g0(c) })) }), { soz: ["haritada göster"] });
+T("sahne", "eylem", "SAHNE", [["ad", "Ekran sahnesi", "secim", { sec: [["ana", "ana"], ["proje", "proje"], ["ağ", "ağ|bağlantı"], ["ses", "ses"], ["sonuç", "sonuç"]] }]], "Ekranın sahnesini değiştirir: ana, proje, ağ, ses, sonuç", "sahne ağ", async (d, c) => ({ yazi: await c.h.ekran({ action: "scene", mode: { ağ: "ag", sonuç: "sonuc" }[d.ad] || d.ad }) }));
+T("fotoğraf", "eylem", "KAMERA", [], "Kamerayla fotoğraf çeker ve ne gördüğünü söyler", "fotoğraf", async (d, c) => ({ yazi: await arac(c, "camera_snapshot", {}) }), { soz: ["fotoğraf çek", "kamera"], sure: 90e3 });
+const GUC = [["kilitle", "kilit", "lock"], ["uyku", "uyku|uyut", "sleep"], ["yeniden başlat", "yeniden|restart", "restart"], ["oturumu kapat", "oturum", "logoff"], ["iptal", "iptal|vazgeç", "cancel"], ["kapat", "kapat|kapan", "shutdown"]];
+T("güç", "eylem", "GÜÇ", [["ne", "Ne yapılsın", "secim", { sec: GUC.map(([a, r]) => [a, r]) }]], "Bilgisayarı kilitler, uyutur, kapatır (onay ister)", "güç kilitle", async (d, c) => ({ yazi: kisa(await arac(c, "system_power", { action: GUC.find(([a]) => a === d.ne)[2] })) }), { soz: ["bilgisayarı"] });
+T("çalıştır", "eylem", "DAL", [["dal", "Dalın adı", "ad"]], "Başka bir dalı çalıştırır ve sonucunu bekler", 'çalıştır Günaydın', async (d, c) => { const r = await c.h.dal(d.dal, c.girdi, { signal: c.signal }); if (!r?.ok) hata(r?.text || "çalışmadı"); return { yazi: r.text }; }, { soz: ["dalı çalıştır"], sure: 30 * 60e3 });
+T("araç", "eylem", "ARAÇ", [["ad", "Araç adı", "ad"], ["bilgi", "Bilgiler {json}", "json", { ist: true }]], "Jarvis'in herhangi bir aracını doğrudan kullanır", 'araç list_windows {}', async (d, c) => { let a = {}; if (d.bilgi) { try { a = JSON.parse(d.bilgi); } catch { hata("Bilgiler geçerli JSON değil"); } } const t = await arac(c, d.ad, a); return { yazi: t, liste: liste(t) }; }, { ver: { liste: "" }, sure: 300e3 });
+
+export const TURLER = D;
+export const TUR = new Map(D.map((t) => [t.tur, t]));
+/** Yazılışlar, uzundan kısaya: "her biri" "her"den önce denenir. */
+const SOZLER = D.flatMap((t) => [t.tur, ...t.soz].map((s) => [sade(s).split(" "), t.tur])).sort((a, b) => b[0].length - a[0].length || b[0].join("").length - a[0].join("").length);
+export const SOZCUKLER = [...new Set(D.map((t) => t.tur))];
+/** Satırın başındaki tür: "hava İstanbul" → { tur: "hava", kalan: "İstanbul" } ya da null */
+export function turBul(s) {
+  const w = String(s).trim().split(/\s+/), a = w.map((x) => sade(x.replace(/[,:]$/, "")));
+  for (const [q, tur] of SOZLER) if (q.every((x, i) => a[i] === x)) { let k = String(s).trim(); for (let i = 0; i < q.length; i++) k = k.replace(/^\S+\s*/, ""); return { tur, kalan: k.trim() }; }
+  return null;
+}
+export const kapiVar = (tur, kapi) => kapi === "hata" || (TUR.get(tur)?.kapi || [""]).includes(kapi);
+export const onKapi = (tur) => (TUR.get(tur)?.kapi || [""])[0];
+
+// ---------------------------------------------------------------- alanların okunması ve yazılması
+const KACIS = { n: "\n", t: "\t" }, coz = (s) => s.replace(/\\(.)/g, (_, c) => KACIS[c] || c), TIRNAK = /^"((?:[^"\\]|\\.)*)"$|^“([^”]*)”$/u, ZAMANLI = /\d|dakika|saat|yarın|bugün|akşam|sabah|öğle|gece|sonra|pazar|salı|çarşamba|perşembe|cuma/i;
+const secimBul = (a, s) => { const t = kucuk(s).trim(); return a.sec.find(([v]) => sade(v) === sade(t))?.[0] ?? a.sec.find(([, r]) => new RegExp(`(?:^| )(?:${r})`, "u").test(t))?.[0]; };
+/** Türün ardından yazılan her şey → alan değerleri (ham yazı; {yer tutucular} çalışırken dolar). */
+export function alanOku(tur, ham) {
+  const t = TUR.get(tur), s = String(ham || "").trim(), d = {}, H = []; if (!t) return { d, H: ["bilinmeyen pencere"] }; if (!s) return { d, H };
+  if (!t.alan.length) return { d, H: [`“${tur}” yanına bir şey yazılmaz`] };
+  const P = []; const re = /([\p{L}_]+)\s*[:=]\s*(?="|“)|"((?:[^"\\]|\\.)*)"|“([^”]*)”|(\{(?=\s*(?:"|\}))[\s\S]*\})|((?:(?![\p{L}_]+\s*[:=]\s*(?:"|“))(?!["“])(?!\{\s*["}])[\s\S])+)/gu; let ad = "", m;
+  if (t.alan.length === 1 && !["liste"].includes(t.alan[0].tip)) { const q = TIRNAK.exec(s); P.push(q && t.alan[0].tip !== "ifade" ? { q: true, v: coz(q[1] ?? q[2]) } : { v: s }); }
+  else while ((m = re.exec(s))) { if (!m[0]) { re.lastIndex++; continue; } if (m[1]) { ad = m[1]; continue; } if (m[2] !== undefined || m[3] !== undefined) P.push({ q: true, v: coz(m[2] ?? m[3]), ad }); else if (m[4]) P.push({ j: true, v: m[4] }); else if (m[5].trim()) P.push({ v: m[5].trim(), ad }); ad = ""; }
+  if (t.alan.length === 1 && t.alan[0].tip === "liste") { const v = P.map((p) => p.v).filter((x) => !/^(?:ya da|veya|ve|,|\|)$/.test(x)); d[t.alan[0].id] = v; return { d, H }; }
+  const bos = () => t.alan.filter((a) => d[a.id] === undefined), koy = (a, v) => { d[a.id] = a.tip === "secim" ? secimBul(a, v) ?? v : v; };
+  for (const p of P) {
+    if (p.ad) { const a = t.alan.find((x) => sade(x.id) === sade(p.ad)); if (a) { koy(a, p.v); continue; } }
+    const B = bos(); if (!B.length) { H.push(`“${kisa(p.v, 24)}” fazla`); continue; }
+    if (p.j) { koy(B.find((a) => a.tip === "json") || B[0], p.v); continue; }
+    if (p.q) { koy(B.find((a) => a.tip === "metin" || a.tip === "ad") || B[0], p.v); continue; }
+    if (t.alan.length === 1) { koy(B[0], p.v); continue; }
+    // tırnaksız yazı: sondaki seçim ve sayı kendi alanına, kalanı ilk yazı alanına gider ("pencere Visual Studio Code sol")
+    let v = p.v; for (const a of [...B].reverse()) {
+      if (a === B.find((x) => x.tip === "ad" || x.tip === "metin")) continue; const w = v.split(/\s+/);
+      if (a.tip === "secim") { for (let n = Math.min(3, w.length); n; n--) { const q = w.slice(-n).join(" "), hit = a.sec.find(([x, r]) => sade(x) === sade(q) || new RegExp(`^(?:${r})[\\p{L}]*$`, "u").test(kucuk(q))); if (hit) { d[a.id] = hit[0]; v = w.slice(0, -n).join(" "); break; } } if (d[a.id] === undefined && a === B[0]) { const hit = secimBul(a, v); if (hit) { d[a.id] = hit; const n = /-?\d+(?:[.,]\d+)?/.exec(v), z = B.find((x) => x.tip === "sayi"); if (n && z) d[z.id] = n[0]; v = ""; } } }
+      else if (a.tip === "sayi" && sayi(w.at(-1)) !== null && /\d/.test(w.at(-1))) { d[a.id] = w.at(-1); v = w.slice(0, -1).join(" "); }
+      else if (a.tip === "zaman" && B.length === 1) { d[a.id] = v; v = ""; }
+      else if (a.tip === "zaman" && ZAMANLI.test(v) && P.some((x) => x.q)) { d[a.id] = v; v = ""; }
+    }
+    v = v.trim(); if (!v) continue; const a = bos().find((x) => x.tip === "ad" || x.tip === "metin") || bos()[0]; if (a) koy(a, v); else H.push(`“${kisa(v, 24)}” fazla`);
+  }
+  return { d, H };
+}
+const kac = (s) => '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\t/g, "\\t") + '"', YALIN = /^[\p{L}\p{N}{][\p{L}\p{N} _.:/%'’&(){}@*+-]*$/u;
+/** Alan değerleri → yazılış */
+export function alanYaz(tur, d) {
+  const t = TUR.get(tur); if (!t) return ""; const cok = t.alan.length > 1, L = [];
+  for (const [i, a] of t.alan.entries()) {
+    const v = d?.[a.id]; if (v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length)) continue;
+    const s = Array.isArray(v) ? v.map(kac).join(" ") : a.tip === "metin" ? kac(v) : a.tip === "ad" ? (YALIN.test(v) && !/\s[+=]|[+=]\s|->|#|\s{2}|\s$/.test(v) && !(cok && /\s/.test(v)) && !(cok && /[:=]/.test(v)) ? String(v) : kac(v)) : String(v);
+    const once = t.alan.slice(0, i).some((b) => (b.tip === "ad" || b.tip === "metin") && (d[b.id] === undefined || d[b.id] === "")); L.push(cok && once && (a.tip === "ad" || a.tip === "metin") ? `${a.id}=${kac(v)}` : s);
+  }
+  const s = L.join(" "); if (!cok || !s) return s;
+  // önündeki alan boşken yazılış başka alana kayıyorsa (hatırlat, yalnız zamanı yazılmış) hepsi adıyla yazılır
+  const g = alanOku(tur, s).d, V = t.alan.filter((a) => d[a.id] !== undefined && d[a.id] !== ""); return V.every((a) => String(g[a.id]) === String(d[a.id])) && Object.keys(g).length === V.length ? s : V.map((a) => `${a.id}=${kac(d[a.id])}`).join(" ");
+}
+/** Bir alanın yazıldığı hâliyle geçerliliği (içinde {…} varsa çalışırken anlaşılır). → hata metni ya da "" */
+export function alanDenetle(a, v) {
+  if (v === undefined || v === "" || (Array.isArray(v) && !v.length)) return a.ist ? "" : `${kucuk(a.etiket)} yazılmamış`; const s = Array.isArray(v) ? "" : String(v), tut = /\{/.test(s);
+  switch (a.tip) {
+    case "sure": return tut || sure(s) ? "" : `“${kisa(s, 24)}” süre değil (ör. 10 sn, 5 dk, 1 saat)`; case "saat": return saatOku(s) ? "" : `“${kisa(s, 24)}” saat değil (ör. 08:00 hafta içi)`; case "tarih": return tarihOku(s) ? "" : `“${kisa(s, 24)}” tarih değil (ör. 2027-01-01 08:00)`; case "sayi": return tut || sayi(s) !== null ? "" : `“${kisa(s, 24)}” sayı değil`;
+    case "secim": return tut || a.sec.some(([x]) => x === s) ? "" : `“${kisa(s, 24)}” olmaz; seçenekler: ${a.sec.map(([x]) => x).join(", ")}`;
+    case "ifade": try { ifade(s); return ""; } catch (e) { return `koşul anlaşılmadı: ${e.message}`; }
+    case "json": if (tut && /\{\s*[\p{L}]/u.test(s.replace(/"(?:[^"\\]|\\.)*"/g, '""'))) return ""; try { JSON.parse(s); return ""; } catch { return "bilgiler geçerli JSON değil"; }
+  }
+  return "";
+}
+/** Çalışırken: {yer tutucular} dolar, seçimler tanınır, boş kalan zorunlu alan söylenir. get(yol) → değer */
+export function alanDoldur(tur, d, get, girisVar) {
+  const t = TUR.get(tur), out = {};
+  for (const a of t.alan) {
+    let v = d[a.id]; if (v === undefined) { if (!a.ist && !(t.girer === a.id && girisVar)) hata(`${kucuk(a.etiket)} yazılmamış`); continue; }
+    if (a.tip === "ifade" || Array.isArray(v)) { out[a.id] = v; continue; }
+    if (a.tip === "json") { out[a.id] = doldur(String(v).replace(/\{(?=\s*(?:"|\}))/g, "{{").replace(/\{\{\{/g, "{{"), (y) => JSON.stringify(yazi(get(y))).slice(1, -1)); continue; }
+    if (/\{/.test(v)) { const s = doldur(v, get); if (!s.trim() && !a.ist) hata(`${kucuk(a.etiket)} boş kaldı: ${v}`); v = a.tip === "secim" ? secimBul(a, s) ?? hata(`“${kisa(s, 40)}” olmaz; seçenekler: ${a.sec.map(([x]) => x).join(", ")}`) : s; }
+    out[a.id] = v;
+  }
+  return out;
+}
+export const onerilen = (s) => yakin(String(s).split(/\s+/)[0], [...SOZCUKLER, ...D.flatMap((t) => t.soz)]);
+/** Pencerenin alt yazısı: "08:00 hafta içi", "Repulsor" */
+export const altYazi = (n) => { const t = TUR.get(n.tur); if (!t) return ""; return t.alan.map((a) => n.d?.[a.id]).filter((v) => v !== undefined && v !== "").map((v) => (Array.isArray(v) ? v.join(" / ") : t.alan[0].tip === "saat" ? (saatOku(v) ? saatYaz(saatOku(v)) : v) : v)).join(" · "); };

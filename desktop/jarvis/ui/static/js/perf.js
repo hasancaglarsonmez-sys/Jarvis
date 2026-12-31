@@ -137,7 +137,7 @@ export function canvasFitter(canvas, maxDpr = 2) {
     const real = window.devicePixelRatio || 1, dpr = sharp ? Math.min(sharp, real, Math.max(PROFILE[level].dpr, Math.sqrt(BUDGET[level] / (cw * ch)))) : Math.min(maxDpr, PROFILE[level].dpr, real);
     const W = Math.max(1, Math.round(cw * dpr)), H = Math.max(1, Math.round(ch * dpr));
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
-    return { g: canvas.getContext("2d"), W, H, dpr };
+    return { g: canvas.getContext("2d"), W, H, dpr: dpr * (canvas._k?.() || 1), css: dpr };   // _k: büyük ekranda yazı ve çizgi ölçeği · css: gerçek piksel oranı
   };
 }
 

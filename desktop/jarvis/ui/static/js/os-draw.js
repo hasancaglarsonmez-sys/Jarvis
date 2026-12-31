@@ -20,11 +20,10 @@ export function rng(seed = 7) {
   return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
 }
 
-/** ⊙ işareti. */
+/** Beyaz işaret noktası (filmde her pencerenin köşesinde): dolu daire, çevresinde yumuşak ışık. */
 export function eyeMark(g, x, y, r, dpr, a = 0.95) {
-  g.strokeStyle = `rgba(235,245,248,${a})`; g.lineWidth = r * 0.55;
-  g.beginPath(); g.arc(x, y, r, 0, TAU); g.stroke();
-  g.fillStyle = `rgba(235,245,248,${a})`; g.beginPath(); g.arc(x, y, Math.max(dpr * 0.7, r * 0.22), 0, TAU); g.fill();
+  const q = g.createRadialGradient(x, y, r * 0.5, x, y, r * 2.6); q.addColorStop(0, `rgba(170,228,248,${a * 0.45})`); q.addColorStop(1, "rgba(170,228,248,0)"); g.fillStyle = q; g.beginPath(); g.arc(x, y, r * 2.6, 0, TAU); g.fill();
+  g.fillStyle = `rgba(248,253,255,${a})`; g.beginPath(); g.arc(x, y, r * 1.1, 0, TAU); g.fill();
 }
 
 /**

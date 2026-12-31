@@ -266,7 +266,7 @@ export class Bench {
     if (sc.flat || !e || (sc.T && e.T !== sc.T)) {
       if (!sc.flat) return; wire2d(g, sc, W, H, cam, o); const R = o.real; if (R && R[2] > 0 && R[3] > 0) { g.save(); g.beginPath(); g.rect(...R); g.clip(); g.clearRect(...R); wire2d(g, sc, W, H, cam, { ...o, mode: "real" }); g.restore(); } return;
     }
-    e.draw(sc, W, H, cam, o); e.blit(g, W, H);
+    e.draw(sc, W, H, cam, o); e.blit(g, W, H); if (o.glow !== 0 && perfLevel() !== "low") e.glow(g, W, H, o.glow ?? 0.42);
   }
   /** Etiketlenecek parçalar (sahne başına bir kez): gerçek ad + kod satırı (pinler ya da ölçü). */
   tagList() {

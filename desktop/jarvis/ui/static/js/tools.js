@@ -515,6 +515,16 @@ export function buildTools() {
       });
     }, { own: true });
 
+  add("dal", `Dal: Jarvis'in dallı pencere ve kablolardan oluşan programlama dili. Birden çok basamaklı, koşullu, saatli, tekrarlı ya da söze bağlı her istek için kullan ("her sabah 8'de…", "film modu dediğimde…", "yağmur yağacaksa…", "proje bitince…", "önce… sonra…"): program ekranda pencere pencere kurulur, çalışır ve saklanır; sonra kendiliğinden ya da adı söylenince yine çalışır. islem: yap (istek = kullanıcının sözleri; önce bunu dene) · yaz (kod = Dal programı; ilk satır dal "Ad"; aynı ad üzerine yazar) · calistir · dur · listele · goster (kodu) · sil · ac · kapat (kendiliğinden çalışma) · rehber (dilin tamamı ve bütün pencereler).
+Örnek kod:
+dal "Sabah"
+saat 08:00 hafta içi → hava → söyle "Günaydın efendim. {hava}"
+hava → eğer yağış > 40 → söyle "Şemsiyenizi alın."
+değilse → söyle "Hava güzel."
+Yanlış varsa satır numarasıyla döner; düzeltip yeniden gönder.`,
+    S({ islem: P("string", "yapılacak iş", { enum: ["yap", "yaz", "calistir", "dur", "listele", "goster", "sil", "ac", "kapat", "rehber"] }), istek: P("string", "islem=yap: kullanıcının sözleri"), kod: P("string", "islem=yaz: Dal programı"), ad: P("string", "dalın adı"), girdi: P("string", "islem=calistir: dala verilecek söz (isteğe bağlı)") }, ["islem"]),
+    async (a, ctx) => { if (!ctx.dal) throw new Error("Dallar bu sayfada hazır değil."); const r = await ctx.dal.arac(a, { signal: ctx.signal }); if (!r.ok) throw new Error(r.text); return r.text; }, { own: true });
+
   add("voice_control", "Jarvis'in KENDİ SESİNİ değiştirir (konuşma sesi; cihazın ses seviyesi DEĞİL). action: status = şu anki ses; list = kullanılabilir sesler (önce kullanıcının klonladıkları; voice verilirse kitaplıkta arar); use = engine ve/veya voice adıyla sese geç (voice=\"klon\": kullanıcının klon sesi); speed = konuşma hızı (0.6-1.5, faster, slower, normal); timbre = J.A.R.V.I.S. tınısı (voice: jarvis | oda | kapalı). engine: cartesia, fish, pc (PC'deki ses), device (cihazın sesi), model (Canlı Mod'da modelin kendi sesi). where=\"live\" yalnız Canlı Mod'da konuşan sesi seçer. Değişiklik hemen geçerlidir: yanıtını yeni sesinle verirsin.",
     S({ action: P("string", "yapılacak iş", { enum: ["status", "list", "use", "speed", "timbre"] }), engine: P("string", "ses motoru (boş: seçili olan)", { enum: ["cartesia", "fish", "pc", "edge", "device", "model"] }), voice: P("string", "ses adı, 'klon' ya da arama sözü"), speed: P("string", "hız: sayı, faster, slower, normal"), where: P("string", "live: yalnız Canlı Mod sesi", { enum: ["live"] }) }, ["action"]),
     (a, ctx) => new Promise((ok, no) => {

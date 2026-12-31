@@ -80,48 +80,49 @@ export const formOf = (w, h) => (w < 1500 ? "slim" : w / Math.max(1, h) > 2.25 ?
 /** Zemindeki iki monitörün ayrım çizgisi (0-1). Sağ monitör her masaüstünde ve her sahnede aynıdır, yalnız sol monitör değişir (filmdeki gibi). */
 export const splitOf = (form) => ({ ultra: 0.5005, wide: 0.5955, slim: 0.5735 })[form] ?? 0.5955;
 
+/** Sol ve sağ ekranın yatay yeri (yüzde): [sol baş, sol en, sağ baş, sağ en]. */
+const HALF = { ultra: [0.15, 49.7, 50.25, 49.6], wide: [0.2, 59.1, 59.75, 40.05], slim: [0.2, 56.9, 57.55, 42.25] };
 /**
  * Jarvis OS düzeni: pencere kimliği → { rect: [x, y, w, h] (yüzde), vd: masaüstü (0: hepsinde), z: katman }. w, h: çalışma alanı (piksel).
- * Sağ monitör (vd 0) filmin dikte ekranıdır ve hep aynı kalır: kömür gri GÜNÜNÜZ, basamaklı İŞLEMLER, mavi KOMUTA, İLETİŞİM, SAATLER, SİSTEM,
- * dalgalı TELEMETRİ ve sohbetin altında arada bir beliren küre (orb).
- * Sol monitör masaüstüne göre değişir: 1 ANA (halka radar, PROJE, DÜNYA, AKIŞ, OLAYLAR, arkada kablolu küçük pencereler) · 2 PROJE ATÖLYESİ ·
- * 3 PROJELER · 4 VERİ. Pencereler farklı boydadır ve üst üste biner; sohbetin üstüne hiçbir pencere gelmez.
+ * Yerler filmin iki monitöründen ölçüldü (1:24-1:39). Sağ ekran (vd 0) hep aynı kalır: iki küçük halka penceresi, dikte (sohbet), açılır listeli mavi
+ * pencere, küre kutusu, çizelge, dalga bandı, beyaz sütunlar ve basamaklar. Sol ekran masaüstüne göre değişir: 1 ANA (radar, PROJE, DÜNYA, AKIŞ,
+ * arkada kablolu bilgisayarlar) · 2 PROJE ATÖLYESİ · 3 PROJELER · 4 VERİ. Pencereler farklı boydadır ve üst üste biner; sohbeti hiçbiri örtmez.
  */
 export function deskLayout(w = 1920, h = 1000, form = formOf(w, h)) {
-  const r1 = (v) => Math.round(v * 10) / 10, px = (v) => (v / Math.max(320, h)) * 100, o = {}; let z = 0;
-  // yazılış sırası = katman sırası (sonra gelen önde)
-  const put = (id, x, y, ww, hh, vd = 1) => { o[id] = { rect: [x, y, ww, hh].map(r1), vd, z: ++z }; }, end = 99.4, sysH = Math.min(26, Math.max(17.4, px(190))), gunH = Math.min(24, Math.max(13, px(142)));
+  const r1 = (v) => Math.round(v * 10) / 10, px = (v) => v / Math.max(320, h), o = {}, S = HALF[form] || HALF.wide; let z = 0;
+  // yazılış sırası = katman sırası (sonra gelen önde); L: sol ekran, R: sağ ekran; yerler ekranın oranı: sol, üst, sağ, alt (0-1)
+  const put = (id, x, y, ww, hh, vd) => { o[id] = { rect: [x, y, ww, hh].map(r1), vd, z: ++z }; }, L = (id, x0, y0, x1, y1, vd = 1) => put(id, S[0] + x0 * S[1], y0 * 100, (x1 - x0) * S[1], (y1 - y0) * 100, vd), R = (id, x0, y0, x1, y1) => put(id, S[2] + x0 * S[3], y0 * 100, (x1 - x0) * S[3], (y1 - y0) * 100, 0), shut = (...l) => l.forEach((id) => { o[id].shut = true; });
+  L("net", 0, 0, 1, 1);
   if (form === "ultra") {
-    put("net", 0.2, 0.3, 49.6, 99.2); put("dizin1", 15.6, 1.2, 11, 26); put("yakin1", 16.4, 25.6, 9.4, 25); put("olay", 38.2, 47.6, 11.3, 51.4); put("term", 25.4, 78, 14.4, 21.4); put("akis", 26.6, 48.6, 13.2, 33); put("radar", 3.2, 10.6, 14.2, 39); put("proje", 24.4, 2.2, 25.2, 46.2); put("dunya", 7.4, 52.6, 20.4, 39.6);
-    put("code", 50.4, gunH - 0.6, 11.4, 29, 0); put("proc", 60.4, gunH - 0.6, 15.4, 27.4, 0); put("komut", 50.4, 39.4, 22.6, 60, 0); put("gun", 50.4, 0.5, 25.4, gunH, 0); put("graphs", 80.4, 58.2, 19.2, end - 58.2, 0); put("saat", 71.4, 58.4, 10.6, 21.6, 0); put("sys", 72.6, end - sysH, 8.4, sysH, 0); put("orb", 83.4, 60.2, 10.4, 27, 0);
-    put("comms", 76.2, 1.6, 23.4, 56.2, 0);
-    put("atolye", 0.3, 0, 49.3, 99.6, 2); put("dizin", 38.4, 68.6, 11.2, 30.6, 2); put("gorunus", 0.6, 2, 12.4, 31, 2); put("parca", 0.8, 63.6, 14, end - 63.6, 2); put("yakin", 0.5, 32, 11.4, 32.6, 2); put("hucre", 39, 1.4, 10.4, 27, 2);
-    put("galeri", 9.8, 0.2, 39.8, end - 0.2, 3); put("sutun", 0.5, 1.6, 9.6, end - 1.6, 3); put("gorus", 0.7, 64, 11.6, end - 64, 3);
-    put("nodes", 0.5, 1.4, 15.6, 47, 4); put("core", 32, 78.6, 17.4, end - 78.6, 4); put("screen", 15.6, 2.4, 33.8, 47, 4); put("globe", 7.4, 47.6, 25.4, end - 47.6, 4); put("activity", 31.4, 48, 18, 31.4, 4); put("modes", 1, 52, 13, px(126), 4); put("quick", 0.8, end - px(98), 20, px(98), 4); put("game", 12, 26, 26, 52, 4);
+    L("akis", 0.655, 0.272, 0.832, 0.642); L("dizi", 0.8315, 0.008, 0.9985, 0.702); L("radar", 0.081, 0.06, 0.35, 0.425); L("dunya", 0.19, 0.358, 0.645, 0.712); L("proje", 0.419, 0.008, 0.815, 0.355);
+    R("gun", 0.004, 0.006, 0.52, 0.154); R("proc", 0.004, 0.154, 0.52, 0.336); R("hal1", 0.137, 0.085, 0.314, 0.31); R("hal2", 0.327, 0.085, 0.504, 0.31); R("komut", 0.004, 0.34, 0.497, 0.992); R("graphs", 0.643, 0.535, 0.985, 0.972); R("sys", 0.504, 0.79, 0.634, 0.975); R("saat", 0.447, 0.556, 0.632, 0.776); R("orb", 0.665, 0.522, 0.905, 0.802);
+    R("comms", 0.533, 0.03, 0.994, 0.516);
+    L("atolye", 0, 0, 1, 1, 2); L("dizin", 0.77, 0.69, 1, 0.995, 2); L("gorunus", 0.01, 0.02, 0.26, 0.33, 2); L("parca", 0.012, 0.64, 0.29, 0.99, 2); L("yakin", 0.008, 0.32, 0.236, 0.65, 2); L("hucre", 0.78, 0.015, 0.99, 0.285, 2);
+    L("galeri", 0.19, 0, 1, 0.995, 3); L("sutun", 0.008, 0.016, 0.2, 0.995, 3); L("gorus", 0.012, 0.64, 0.245, 0.99, 3);
+    L("nodes", 0.008, 0.014, 0.315, 0.485, 4); L("screen", 0.3, 0.024, 0.735, 0.485, 4); L("code", 0.725, 0.014, 0.992, 0.47, 4); L("globe", 0.008, 0.475, 0.44, 0.99, 4); L("term", 0.425, 0.49, 0.735, 0.79, 4); L("core", 0.425, 0.775, 0.735, 0.99, 4); L("olay", 0.725, 0.455, 0.992, 0.76, 4); L("activity", 0.72, 0.75, 0.992, 0.99, 4);
+    L("dizin1", 0.33, 0.06, 0.55, 0.36, 4); L("modes", 0.02, 0.52, 0.28, 0.52 + px(126), 4); L("quick", 0.016, 0.99 - px(98), 0.42, 0.99, 4); L("game", 0.24, 0.26, 0.76, 0.78, 4); shut("dizin1", "activity");
   } else if (form === "wide") {
-    put("net", 0.3, 0.3, 59, 99.2); put("code", 14.8, 0.8, 14.6, 41); put("yakin1", 18.4, 37.4, 10.4, 21); put("akis", 31, 47.4, 16, 27); put("olay", 45.8, 46.4, 13.6, 52.8); put("komut", 0.5, 45.2, 25.8, 54); put("radar", 0.9, 5.6, 16, 38.4); put("proje", 26.6, 2, 32.8, 47); put("dunya", 24.4, 61, 21.6, 38);
-    put("gun", 59.8, 0.4, 39.8, gunH, 0); put("proc", 59.9, 61.2, 18, 20, 0); put("graphs", 77.2, 62, 22.4, end - 62, 0); put("sys", 59.9, end - sysH, 11.6, sysH, 0); put("saat", 69.8, 77.4, 13, 22, 0); put("orb", 80.4, 63.6, 13.6, 28, 0);
-    put("comms", 61.2, gunH - 1.4, 38.3, 63 - gunH, 0);
-    put("atolye", 0.3, 0, 58.9, 99.6, 2); put("dizin", 44, 73, 15.2, 26.2, 2); put("gorunus", 0.6, 2, 16.4, 30, 2); put("parca", 0.8, 64.6, 19, end - 64.6, 2); put("yakin", 0.5, 31, 14.6, 34.6, 2); put("hucre", 45.6, 1.6, 13.4, 27, 2);
-    put("galeri", 0.3, 0.2, 59, end - 0.2, 3);
-    put("nodes", 0.5, 1.4, 20, 45, 4); put("core", 37.6, 78, 21.6, end - 78, 4); put("screen", 20, 2.4, 39.2, 45, 4); put("globe", 0.6, 45.6, 31, end - 45.6, 4); put("term", 30.8, 46.6, 28.4, 32.4, 4); put("activity", 18, 78, 20.4, end - 78, 4); put("dizin1", 38, 30, 21, 40, 4); put("modes", 1, 52, 17, px(126), 4); put("quick", 0.8, end - px(98), 26, px(98), 4); put("game", 12, 26, 34, 52, 4);
+    L("akis", 0.565, 0.442, 0.93, 0.775); L("radar", 0.07, 0.072, 0.37, 0.424); L("dunya", 0.2, 0.515, 0.7, 0.81); L("proje", 0.405, 0.034, 0.955, 0.437);
+    R("gun", 0.004, 0.004, 0.996, 0.118); R("proc", 0.004, 0.118, 0.996, 0.212); R("komut", 0.004, 0.554, 0.61, 0.992); R("sys", 0.62, 0.554, 0.99, 0.716); R("graphs", 0.6, 0.724, 0.992, 0.992); R("orb", 0.6, 0.56, 0.975, 0.8);
+    R("comms", 0.004, 0.216, 0.995, 0.55);
+    L("atolye", 0, 0, 1, 1, 2); L("dizin", 0.74, 0.73, 1, 0.99, 2); L("gorunus", 0.01, 0.02, 0.285, 0.32, 2); L("parca", 0.012, 0.65, 0.335, 0.99, 2); L("yakin", 0.008, 0.31, 0.255, 0.66, 2); L("hucre", 0.765, 0.016, 0.99, 0.285, 2);
+    L("galeri", 0, 0, 1, 0.995, 3);
+    L("nodes", 0.008, 0.014, 0.35, 0.46, 4); L("screen", 0.335, 0.024, 0.72, 0.46, 4); L("saat", 0.705, 0.014, 0.992, 0.27, 4); L("hal1", 0.705, 0.26, 0.85, 0.5, 4); L("hal2", 0.85, 0.26, 0.992, 0.5, 4); L("globe", 0.008, 0.45, 0.42, 0.99, 4); L("term", 0.405, 0.465, 0.715, 0.735, 4); L("code", 0.405, 0.72, 0.715, 0.99, 4); L("olay", 0.7, 0.505, 0.992, 0.99, 4);
+    L("activity", 0.3, 0.7, 0.66, 0.99, 4); L("core", 0.62, 0.78, 0.99, 0.99, 4); L("dizin1", 0.36, 0.08, 0.7, 0.44, 4); L("modes", 0.02, 0.5, 0.3, 0.5 + px(126), 4); L("quick", 0.012, 0.99 - px(98), 0.45, 0.99, 4); L("game", 0.2, 0.26, 0.78, 0.78, 4); shut("activity", "core", "dizin1");
   } else {
-    put("net", 0.3, 0.3, 56.8, 99.2); put("dunya", 26, 53.4, 31.2, 46); put("komut", 0.5, 43.4, 27.4, 56); put("radar", 0.9, 2.6, 19.6, 43); put("proje", 19.4, 1.4, 37.8, 53);
-    put("gun", 57.6, 0.4, 42, Math.min(24, Math.max(15, px(116))), 0); put("proc", 57.7, 74, 22, 25.4, 0); put("sys", 78, 73.4, 21.6, 26, 0); put("orb", 71.6, 73.6, 14.8, 25.8, 0);
-    put("comms", 58.2, o.gun.rect[3] - 1, 41.3, 75.4 - o.gun.rect[3], 0);
-    put("atolye", 0.3, 0, 56.8, 99.6, 2); put("gorunus", 0.6, 2, 19, 34, 2); put("parca", 0.8, 66, 25, end - 66, 2); put("yakin", 0.6, 34.6, 17.6, 33, 2);
-    put("galeri", 0.3, 0.2, 56.8, end - 0.2, 3);
-    put("nodes", 0.6, 1.2, 21, 44, 4); put("screen", 20.6, 1.6, 36.4, 45, 4); put("globe", 0.6, 45.6, 30, end - 45.6, 4); put("code", 29.4, 46, 27.6, 27, 4); put("term", 29.4, 72.4, 27.6, end - 72.4, 4); put("graphs", 20, 30, 34, 40, 4); put("core", 30, 60, 26, px(140), 4); put("activity", 24, 40, 32, 30, 4); put("modes", 1, 50, 24, px(126), 4); put("quick", 0.8, end - px(96), 28, px(96), 4); put("game", 12, 28, 34, 46, 4);
-    for (const id of ["graphs", "core", "activity"]) o[id].shut = true;   // küçük ekranda istenince açılır
+    L("radar", 0.05, 0.052, 0.36, 0.43); L("dunya", 0.255, 0.545, 0.955, 0.93); L("proje", 0.375, 0.03, 0.985, 0.54);
+    R("komut", 0.004, 0.516, 0.655, 0.99); R("sys", 0.665, 0.516, 0.99, 0.72); R("graphs", 0.63, 0.728, 0.992, 0.99); R("orb", 0.64, 0.53, 0.985, 0.86);
+    R("comms", 0.004, 0.006, 0.995, 0.51);
+    L("atolye", 0, 0, 1, 1, 2); L("gorunus", 0.01, 0.02, 0.345, 0.36, 2); L("parca", 0.012, 0.66, 0.45, 0.99, 2); L("yakin", 0.01, 0.345, 0.32, 0.675, 2);
+    L("galeri", 0, 0, 1, 0.995, 3);
+    L("nodes", 0.008, 0.012, 0.375, 0.46, 4); L("screen", 0.36, 0.016, 0.992, 0.465, 4); L("globe", 0.008, 0.455, 0.52, 0.99, 4); L("code", 0.505, 0.46, 0.992, 0.73, 4); L("term", 0.505, 0.72, 0.992, 0.99, 4);
+    L("gun", 0.02, 0.06, 0.36, 0.42, 4); L("proc", 0.4, 0.1, 0.8, 0.46, 4); L("core", 0.52, 0.6, 0.98, 0.6 + px(140), 4); L("activity", 0.42, 0.4, 0.98, 0.7, 4); L("modes", 0.02, 0.5, 0.44, 0.5 + px(126), 4); L("quick", 0.012, 0.99 - px(96), 0.5, 0.99, 4); L("game", 0.2, 0.28, 0.8, 0.74, 4);
+    shut("gun", "proc", "core", "activity");   // küçük ekranda istenince açılır
   }
   return o;
 }
-/** Arkadaki pencere ağının yerleri (net penceresinin oranı): küçük pencereler [x, y, genişlik], toplayıcı ve yelpaze kabloların uçları [x, y, sarkma]. */
-export const netSpots = (form) => ({
-  ultra: { spots: [[0.022, 0.56, 0.112], [0.012, 0.16, 0.05], [0.345, 0.3, 0.075], [0.345, 0.02, 0.07], [0.022, 0.79, 0.09]], hub: [0.4, 0.505], fan: [[0.2, 0.93, 40], [0.5, 0.52, 60], [0.7, 0.62, 44], [0.3, 0.97, 24]] },
-  wide: { spots: [[0.43, 0.79, 0.1], [0.292, 0.41, 0.1], [0.012, 0.015, 0.07], [0.3, 0.015, 0.09]], hub: [0.44, 0.49], fan: [[0.16, 0.475, 31], [0.55, 0.56, 24], [0.47, 0.6, 52]] },
-  slim: { spots: [[0.02, 0.72, 0.13], [0.24, 0.8, 0.11]], hub: [0.4, 0.555], fan: [[0.16, 0.47, 31], [0.5, 0.56, 24]] },
-}[form] || null);
+/** Arkadaki ağda kabloların çıktığı yer (net penceresinin oranı): sol alttaki büyük bilgisayarın fişi. */
+export const netSpots = (form) => (HALF[form] ? { hub: [0.069, 0.69] } : null);
 
 /** Projenin parçalar sahnesi (film 1:36-1:50): bütün pencereler aynı projenin başka bir yanını gösterir, siyah çerçeveleriyle üst üste biner. */
 const PARTS = {
@@ -138,27 +139,27 @@ const PARTS = {
  */
 export function sceneRects(name, form = "wide", big = false) {
   if (form === true) form = "wide"; else if (form === false) form = "slim"; if (name === "ana") return {};
-  const R = (x, y, w, h, o = {}) => ({ r: [x, y, w, h], ...o }), hero = { hero: true }, left = { ultra: ["net", "dizin1", "yakin1", "olay", "term", "akis", "radar", "proje", "dunya"], wide: ["net", "code", "yakin1", "akis", "olay", "komut", "radar", "proje", "dunya"], slim: ["net", "dunya", "komut", "radar", "proje"] }[form] || [], rest = Object.fromEntries(left.map((id) => [id, null]));
+  const R = (x, y, w, h, o = {}) => ({ r: [x, y, w, h], ...o }), hero = { hero: true }, left = { ultra: ["net", "akis", "dizi", "radar", "dunya", "proje"], wide: ["net", "akis", "radar", "dunya", "proje"], slim: ["net", "radar", "dunya", "proje"] }[form] || [], rest = Object.fromEntries(left.map((id) => [id, null]));
   if (name === "sonuc") return Object.fromEntries(left.map((id) => [id, { dim: 0.34 }]));
   if (name === "proje" && !big && PARTS[form]) { const P = PARTS[form], o = Object.fromEntries(Object.entries(P).map(([id, r]) => [id, { r, ...(id === "net" ? { dim: 0.5 } : {}) }])); for (const id of Object.keys(P)) delete rest[id]; return { ...rest, ...o }; }
   const T = {
     ultra: {
       proje: { proje: R(0.3, 0, 49.5, 99.6, hero) },
       ses: { globe: R(0.4, 1, 49.2, 98.4, hero) },
-      ag: { net: R(0.3, 0, 49.3, 99.4, hero), akis: R(33.6, 1.8, 15.6, 33.6), olay: R(0.6, 1.6, 9.4, 46) },
+      ag: { net: R(0.15, 0, 49.7, 100, hero), code: null, term: null },
     },
     wide: {
       proje: { proje: R(0.3, 0, 59, 99.6, hero) },
       ses: { globe: R(0.4, 1, 58.8, 98.4, hero) },
-      ag: { net: R(0.3, 0, 58.9, 99.4, hero), akis: R(39.4, 1.8, 19.6, 32) },
+      ag: { net: R(0.2, 0, 59.1, 100, hero), code: null, term: null },
     },
     slim: {
       proje: { proje: R(0.3, 0, 56.8, 99.6, hero) },
       ses: { globe: R(0.4, 1, 56.6, 98.4, hero) },
-      ag: { net: R(0.3, 0, 56.8, 99.4, hero), akis: R(35, 1.6, 21.8, 33) },
+      ag: { net: R(0.2, 0, 56.9, 100, hero), code: null, term: null },
     },
   }[form]?.[name];
-  if (!T) return {}; for (const id of Object.keys(T)) delete rest[id]; return { ...rest, ...T };
+  if (!T) return {}; for (const id of Object.keys(T)) if (T[id]) delete rest[id]; return { ...rest, ...T };
 }
 /** Sonuç sahnesinde n panelin yeri (hep sol monitörde): tek panel ortada büyük, çoğalınca dağınık ve üst üste. form: formOf sonucu (true: "wide", false: "slim"). */
 export function stageRects(n, form = "wide") {

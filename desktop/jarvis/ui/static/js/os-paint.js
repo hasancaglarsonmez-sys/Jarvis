@@ -3,7 +3,7 @@
 
 /** [kimlik, ad, kök (ek almış hâlleri de yakalar), doğrusal RGB, metallik] */
 const LIST = [
-  ["altin", "ALTIN", "alt[ıi]n", [1, 0.66, 0.24], 1], ["gumus", "GÜMÜŞ", "g[üu]m[üu]ş", [0.93, 0.93, 0.9], 1], ["krom", "KROM", "krom", [0.62, 0.65, 0.68], 1], ["celik", "ÇELİK", "çeli[kğ]", [0.42, 0.45, 0.48], 1],
+  ["altin", "ALTIN", "alt[ıi]n", [1, 0.56, 0.19], 1], ["gumus", "GÜMÜŞ", "g[üu]m[üu]ş", [0.93, 0.93, 0.9], 1], ["krom", "KROM", "krom", [0.62, 0.65, 0.68], 1], ["celik", "ÇELİK", "çeli[kğ]", [0.42, 0.45, 0.48], 1],
   ["bakir", "BAKIR", "bak[ıi]r", [0.93, 0.43, 0.27], 1], ["bronz", "BRONZ", "bronz", [0.62, 0.35, 0.13], 1], ["titanyum", "TİTANYUM", "titanyum", [0.36, 0.33, 0.29], 1], ["karbon", "KARBON", "karbon", [0.016, 0.018, 0.021], 0.35],
   ["kirmizi", "KIRMIZI", "k[ıi]rm[ıi]z[ıi]|k[ıi]z[ıi]l", [0.56, 0.012, 0.014], 0.72], ["bordo", "BORDO", "bordo", [0.2, 0.006, 0.018], 0.6], ["turuncu", "TURUNCU", "turuncu", [0.95, 0.2, 0.015], 0.35], ["sari", "SARI", "sar[ıi]", [0.95, 0.6, 0.03], 0.3],
   ["yesil", "YEŞİL", "yeşil", [0.02, 0.33, 0.07], 0.45], ["lacivert", "LACİVERT", "laciver[td]", [0.006, 0.02, 0.13], 0.5], ["turkuaz", "TURKUAZ", "turkuaz", [0.02, 0.45, 0.47], 0.4], ["mavi", "MAVİ", "mavi", [0.014, 0.12, 0.62], 0.55],

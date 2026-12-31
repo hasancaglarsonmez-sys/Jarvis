@@ -41,7 +41,7 @@ function sphere(N, tilt = 16) {
     const sl = Math.sin(sun.lat * D), cl = Math.cos(sun.lat * D);
     for (let k = 0, o = 0; k < n; k++, o += 4) {
       const la = LAT[k]; if (la < 0) continue; let lo = lon0 + LON[k]; lo -= Math.floor(lo / 360) * 360; const on = M[la * 360 + ((lo + 180) % 360 | 0)], h = Math.abs(lo - sun.lon) % 360, s = SN[la] * sl + CS[la] * cl * CO[(h * 2 | 0) % 720], t = s < -0.08 ? 0 : s > 0.14 ? 1 : (s + 0.08) / 0.22, f = Z[k] * (0.72 + 0.28 * Math.max(0, s));
-      const a = on ? 64 + 150 * t : 19 + 32 * t; d[o] = a * f; d[o + 1] = (on ? a + 5 : a + 11) * f; d[o + 2] = (on ? a + 9 : a + 19) * f; d[o + 3] = A[k];
+      const a = on ? 92 + 158 * t : 12 + 26 * t, e = on ? 1 : 1 + 2.6 * Math.max(0, 0.52 - Z[k]); d[o] = a * f * e; d[o + 1] = (on ? a + 4 : a + 13) * f * e; d[o + 2] = (on ? a + 7 : a + 24) * f * e; d[o + 3] = A[k];
     }
     g.putImageData(im, 0, 0);
   } };
@@ -51,14 +51,14 @@ function sphere(N, tilt = 16) {
 export function globeScene(c, ws) {
   const fit = canvasFitter(c, 1.5), tilt = 16; let S = null, last = -1, sun = null, sunT = -99;
   return (t) => {
-    const { g, W, H, dpr } = fit(); if (W < 60 || H < 60) return; const now = new Date(), zone = -now.getTimezoneOffset() / 60, home = parsePlace(ws.home?.()), slim = W < 430 * dpr, foot = (slim ? 20 : 26) * dpr, by = Math.round(H * (slim ? 0.5 : 0.47)), R = slim ? Math.min((H - foot) * 0.4, W * 0.24) : Math.min(H * 0.33, W * 0.2), cx = Math.round(W * (slim ? 0.29 : 0.4)), cy = Math.round(slim ? (H - foot) * 0.5 : H * 0.46);   // slim: telefon penceresi, yazılar kürenin sağında
+    const { g, W, H, dpr } = fit(); if (W < 60 || H < 60) return; const now = new Date(), zone = -now.getTimezoneOffset() / 60, home = parsePlace(ws.home?.()), slim = W < 430 * dpr, foot = (slim ? 20 : 26) * dpr, by = Math.round(H * (slim ? 0.5 : 0.47)), R = slim ? Math.min((H - foot) * 0.4, W * 0.24) : Math.min(H * 0.375, W * 0.235), cx = Math.round(W * (slim ? 0.29 : 0.4)), cy = Math.round(slim ? (H - foot) * 0.5 : H * 0.46);   // slim: telefon penceresi, yazılar kürenin sağında
     if (t - sunT > 20) { sun = sunAt(now); sunT = t; }
     // kamera güneş ile ev/saat dilimi arasına bakar ve ağır ağır salınır: aydınlık yüz de bulunduğunuz yer de ekranda kalır
     const me = home ? home.lon : zone * 15, gap = ((((sun.lon - me + 180) % 360) + 360) % 360) - 180, lon0 = me + gap * 0.5 + (Math.abs(gap) < 50 ? 34 : 0) + Math.sin(t * 0.07) * 34, N = clamp(Math.round(R * 2), 60, 300);
     g.clearRect(0, 0, W, H); g.fillStyle = "rgba(3,7,10,.9)"; g.fillRect(0, 0, W, H);
-    let q = g.createLinearGradient(0, by, W, H); q.addColorStop(0, "rgba(36,84,124,.86)"); q.addColorStop(0.6, "rgba(27,66,110,.86)"); q.addColorStop(1, "rgba(22,52,92,.8)"); g.fillStyle = q; g.fillRect(0, by, W, H - by); g.fillStyle = "rgba(10,30,52,.32)"; g.fillRect(W * 0.22, by, W * 0.13, H - by); g.fillRect(W * 0.62, by, W * 0.09, H - by); g.fillStyle = "rgba(150,206,226,.35)"; g.fillRect(0, by, W, dpr);
+    let q = g.createLinearGradient(0, by, W, H); q.addColorStop(0, "#2f7fa8"); q.addColorStop(0.55, "#23699a"); q.addColorStop(1, "#1b5488"); g.fillStyle = q; g.fillRect(0, by, W, H - by); g.fillStyle = "rgba(10,30,52,.32)"; g.fillRect(W * 0.22, by, W * 0.13, H - by); g.fillRect(W * 0.62, by, W * 0.09, H - by); g.fillStyle = "rgba(190,236,250,.7)"; g.fillRect(0, by, W, 1.4 * dpr);
     if (!S || S.c.width !== N) { S = sphere(N, tilt); last = -1; } if (t - last > 0.09 || t < last) { S.draw(lon0, sun); last = t; } g.imageSmoothingQuality = "high"; g.drawImage(S.c, cx - R, cy - R, R * 2, R * 2);
-    g.strokeStyle = "rgba(190,214,222,.22)"; g.lineWidth = dpr; g.beginPath(); g.ellipse(cx, cy, R * 1.34, R * 0.34, -0.16, 0, TAU); g.stroke();
+    { const h = g.createRadialGradient(cx, cy, R * 0.92, cx, cy, R * 1.16); h.addColorStop(0, "rgba(150,216,240,.34)"); h.addColorStop(1, "rgba(150,216,240,0)"); g.fillStyle = h; g.beginPath(); g.arc(cx, cy, R * 1.16, 0, TAU); g.arc(cx, cy, R * 0.985, 0, TAU, true); g.fill(); } g.strokeStyle = "rgba(206,232,242,.4)"; g.lineWidth = 1.2 * dpr; g.beginPath(); g.ellipse(cx, cy, R * 1.34, R * 0.34, -0.16, 0, TAU); g.stroke();
     // işaretler: küre üstündeki nokta + yanda etiketi (arka yüzdeyken soluk, kürenin kenarında)
     const pt = (lat, lon) => { const a = lat * D, b = (lon - lon0) * D, x = Math.cos(a) * Math.sin(b), y0 = Math.sin(a), z0 = Math.cos(a) * Math.cos(b), st = Math.sin(tilt * D), ct = Math.cos(tilt * D); return [cx + x * R, cy - (y0 * ct - z0 * st) * R, z0 * ct + y0 * st]; };
     const mark = (lat, lon, tx, ty, name, val, side) => {
@@ -83,6 +83,6 @@ export function globeScene(c, ws) {
   };
   /** Günün 24 saati: geçen saatler dolu, şimdiki beyaz. */
   function hours(g, W, H, dpr, foot, now) {
-    const h = now.getHours(), m = now.getMinutes(), x0 = 12 * dpr, w = (W - 24 * dpr) / 24, y = H - foot + (foot > 22 * dpr ? 6 : 10) * dpr; g.font = `500 ${Math.round(8 * dpr)}px ${COND}`; for (let i = 0; i < 24; i++) { g.fillStyle = i < h ? "rgba(58,140,154,.8)" : "rgba(8,20,32,.85)"; g.fillRect(x0 + i * w, y, w - 2 * dpr, 6 * dpr); if (i === h) { g.fillStyle = "#eef6f8"; g.fillRect(x0 + i * w, y, (w - 2 * dpr) * (m / 60), 6 * dpr); } if (i % 6 === 0) { g.fillStyle = "rgba(190,214,222,.8)"; g.fillText(two(i), x0 + i * w, y - 3 * dpr); } }
+    const h = now.getHours(), m = now.getMinutes(), x0 = 12 * dpr, w = (W - 24 * dpr) / 24, y = H - foot + (foot > 22 * dpr ? 6 : 10) * dpr; g.font = `500 ${Math.round(8 * dpr)}px ${COND}`; for (let i = 0; i < 24; i++) { g.fillStyle = i < h ? "rgba(92,190,214,.95)" : "rgba(8,26,44,.85)"; g.fillRect(x0 + i * w, y, w - 2 * dpr, 6 * dpr); if (i === h) { g.fillStyle = "#eef6f8"; g.fillRect(x0 + i * w, y, (w - 2 * dpr) * (m / 60), 6 * dpr); } if (i % 6 === 0) { g.fillStyle = "rgba(190,214,222,.8)"; g.fillText(two(i), x0 + i * w, y - 3 * dpr); } }
   };
 }

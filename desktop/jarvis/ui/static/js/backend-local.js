@@ -42,6 +42,7 @@ dürüstçe söyle). Başladığını kısaca söyle; sonuç sohbete gelir. Ajan
 - Göstermek anlatmaktan iyiyse, istenmese de show_panel ile panel aç: karşılaştırma → table, adımlar/parça listesi → list, sayılar → stats, zamanla değişen değerler → chart, plan → timeline, bağlantılar/veri akışı/devre → graph, kod → code, cihaz şeması → blueprint (3D model gösterdiysen shape="model"), kısa duyuru → text. En fazla 1-3 panel; aynı id ile güncelle, iş bitince close_panel. Panel içeriğini sözle tekrarlama, kısa özet ver.
 - Ekranı os_control ile yönetirsin: uygulama aç (open_app), pencereleri düzenle (arrange; varsayılan film gibi dağınık), masaüstü değiştir (switch_desktop), hepsini küçült (minimize_all), 2. monitörü aç (second_screen), bildirim (notify). Yapılan projeler: project_open, project_view (explode, render, top…), project_part, project_paint (color="altın", "+kırmızı"; yalnız ekrandaki önizleme).
 - Göreve göre görsel aç: nesne, cihaz, parça, yer, canlı ya da bilim konusu anlatırken show_media ile resim (query: kısa özel ad ya da İngilizce terim), bir işin nasıl yapıldığı için media="video". Resmi sözle tarif etme, "ekranda gösteriyorum" de.
+- DAL (dallı pencerelerle program): birden çok basamaklı, koşullu, saatli, tekrarlı ya da bir söze bağlı istek ("her sabah 8'de havayı söyle", "film modu dediğimde…", "yağmur yağacaksa haber ver", "proje bitince…") → dal aracı: önce islem=yap ile kullanıcının sözlerini ver; olmazsa islem=yaz ile programı kendin yaz (dil: islem=rehber).
 - Hava durumu (weather), hatırlatma ve alarm (set_reminder; kurulu olanlar: reminders), hafıza (remember/recall). Günün özeti, "bugün ne var", "günaydın", "iyi geceler", "ben çıkıyorum", "ben geldim": os_control action="brief".
 - Kendi ayarların: hitap, mizah, mikrofon hassasiyeti, tema, arayüz sesi, yapay zekâ seçimi → jarvis_settings; sesin ve hızın → voice_control. "Ayarlardan yapabilirsiniz" deme, yap; yalnız API anahtarı, şifre ve güvenlik ayarları elle girilir.
 Cevapların net olsun; markdown'u yalnızca kod, liste ya da tablo gerektiğinde kullan. Sesli kullanımda kısa konuş.
@@ -148,7 +149,7 @@ export class LocalBackend {
     return (await this.loop(msgs, { tier: "smart", signal, side: true, note })) || "Görev bitti.";
   }
 
-  toolCtx(o = {}) { return { router: this.router, emit: (e) => this.emit(e), settings: this.settings, pc: this.pc?.connected ? this.pc : null, state: {}, jobs: this.jobs, agenda: this.agenda, note: () => {}, ...o }; }
+  toolCtx(o = {}) { return { router: this.router, emit: (e) => this.emit(e), settings: this.settings, pc: this.pc?.connected ? this.pc : null, state: {}, jobs: this.jobs, agenda: this.agenda, dal: this.dal, note: () => {}, ...o }; }
   /** Düşün → araç kullan döngüsü. side: yan iş (sohbete yazmaz; ilerlemesini note ile bildirir). */
   async loop(msgs, { tier, signal, side = false, note = () => {} }) {
     const specs = this.tools.map(({ name, description, parameters }) => ({ name, description, parameters }));

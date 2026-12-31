@@ -28,6 +28,7 @@ import { careText, finishedText, Jobs } from "./jobs.js";
 import { loadOptions, run as runOptions } from "./options.js";
 import { perfMode, setPerfMode } from "./perf.js";
 import { play, sfx } from "./sfx.js";
+import { dalKur } from "./dal/bagla.js";
 
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 const YES_SETTLE_MS = 700;   // "yap" + "ma" gibi parça parça gelen sözün devamı beklenir; "hayır" beklemez
@@ -45,7 +46,7 @@ async function probeSameOrigin() {
   } catch { return null; }
 }
 
-export const UI_VERSION = "1.11.1";
+export const UI_VERSION = "1.12.0";
 
 async function start() {
   backgroundFx(document.getElementById("fx"));
@@ -214,9 +215,12 @@ async function start() {
       st.lastSent = Date.now(); app.care?.touch();
       if (text && !atts.length && answerConfirm(text, via === "voice" && st.mode !== "host")) return;
       if (via !== "voice") st.voiceTurn = false;
-      // "parçalarına ayır", "paneli kapat"… bu cihazın ekranında hemen uygulanır (PC arayüzünde aynı kuralları sunucu uygular)
+      if (text && !atts.length && dallar.bekleyen) { ui.dalSaid(text, { text: "" }, via); dallar.yanit(text); st.voiceTurn = false; return; }   // dalın sorduğu sorunun yanıtı
+      // "parçalarına ayır", "paneli kapat"… bu cihazın ekranında hemen uygulanır (PC arayüzünde aynı kuralları sunucu uygular);
+      // kayıtlı dalın sözü ("film modu") önce, çok basamaklı yeni cümle ("her sabah 8'de…") sonra bakılır
       if (st.mode === "device" && !atts.length && text) {
-        const done = await ui.screenCommand(text, via);
+        const live = st.live?.active, dal = live ? null : await dallar.soyle(text, { faz: 1 }).catch(() => null), done = dal ? ui.dalSaid(text, dal, via) : (await ui.screenCommand(text, via)) || (live ? "" : ui.dalSaid(text, await dallar.soyle(text, { faz: 2 }).catch(() => null), via));
+        if (dal?.sessiz) { st.voiceTurn = false; return; }
         if (done) { if (st.voiceTurn && speakOn()) { st.follow = followOn(); voice.say(done); } st.voiceTurn = false; return; }
       }
       // ekler: metin dosyaları mesaja, resim/PDF'ler modele medya olarak (attach.js)
@@ -284,7 +288,7 @@ async function start() {
         camera: settings.live.camera, cameraFacing: settings.live.cameraFacing || "user", camComment: settings.live.camComment !== false, speechGate: settings.live.speechGate !== false, micSensitivity: settings.live.micSensitivity || "normal",
         tools: st.local.allTools || st.local.tools, pc, extraPrompt: settings.userName ? `Kullanıcının adı: ${settings.userName}` : "",
         speech: liveVoice, timbre: () => settings.voice.timbre || "jarvis", jobs: st.jobs, pcJob: (id) => st.pcJobs.add(id), asking: () => !!ui.state.confirm,
-        toolCtx: { router: st.local.router, emit: (e) => route(e, "live"), settings, pc, state: {}, jobs: st.jobs, agenda: care.agenda, work: (task, o) => st.local.task(task, o), liveFrame: () => (st.live?.camOn ? st.live.camera_.grab(1024, 0.8) : null) },
+        toolCtx: { router: st.local.router, emit: (e) => route(e, "live"), settings, pc, state: {}, jobs: st.jobs, agenda: care.agenda, dal: dallar, work: (task, o) => st.local.task(task, o), liveFrame: () => (st.live?.camOn ? st.live.camera_.grab(1024, 0.8) : null) },
         confirm: (title, detail) => st.local.requestConfirm(title, detail),
         emit: (e) => route(e, "live"),
       };
@@ -329,7 +333,7 @@ async function start() {
     sentRecently(ms = 180000) { return !!st.live?.active || st.pcJobs.size > 0 || Date.now() - (st.lastSent || 0) < ms; },
     mediaResult(id, obj) { st.pc?.raw({ type: "media_result", id, ...obj }); },
     /** Ekrandaki proje, açık paneller → Jarvis "bunu parçala", "ekrandaki proje" sözlerini anlar. */
-    screenState(state) { st.screenState = { ...state, care: app.care?.lines || [] }; if (st.pc?.connected) st.pc.raw({ type: "os_state", state: st.screenState }); },
+    screenState(state) { st.screenState = { ...state, care: app.care?.lines || [], dal: app.dal?.satir() || "" }; if (st.pc?.connected) st.pc.raw({ type: "os_state", state: st.screenState }); },
     screenNow: () => st.screenState || null,
     async mediaUpload(id, blob, mime) {
       const r = await fetch(st.pc.url(`/api/media/${id}`), { method: "POST", headers: { ...st.pc.headers(), "Content-Type": mime }, body: blob });
@@ -466,6 +470,15 @@ async function start() {
     host: st.mode === "host", user: () => ({ address: settings.address, wit: settings.wit, home: settings.homeLocation }), pc: () => st.pc, pcName: () => settings.pc.name,
     live: () => (st.mode === "host" ? !!st.pcLive : !!st.live?.active), show: (ev) => ui.handle(ev), tell, lines: () => { if (st.screenState) app.screenState(st.screenState); },
   }));
+  // ---------------------------------------- Dal: dallı pencerelerle kurulan programlar (kayıtlı olanlar saatinde ve sözüyle kendiliğinden çalışır)
+  let pageConfirm = 0;
+  const dallar = (app.dal = dalKur({
+    host: st.mode === "host", pc: () => (st.pc?.connected ? st.pc : null), yerel: () => st.local, care: () => care, ekran: (ev) => ui.ekran(ev), bench: () => ui.bench, tell, bildir: (t) => ui.bildir(t),
+    konusuyor: () => (st.mode === "host" ? ui.state.voice === "speaking" || ui.state.live?.state === "speaking" : !!voice.speaking || st.live?.state === "speaking"), canli: () => (st.mode === "host" ? !!st.pcLive : !!st.live?.active),
+    dinle: () => { if (st.mode === "host") st.pc?.ptt().catch(() => {}); else if (voice.sttAvailable && !document.hidden) voice.listen({ auto: true }); },
+    onay: (title, detail) => (st.mode !== "host" && st.local ? st.local.requestConfirm(title, detail) : new Promise((ok) => { const id = "sayfa-" + ++pageConfirm; st.confirmOwner.set(id, { confirm: (_, v) => ok(!!v) }); ui.handle({ type: "confirm_request", id, title, detail }); })),
+    hitap: () => care.user.address, ev: () => settings.homeLocation || care.user.home || "", sonuc: (id, v) => app.mediaResult(id, v), haber: () => { if (st.screenState) app.screenState(st.screenState); },
+  }));
   for (const e of ["pointerdown", "keydown"]) addEventListener(e, () => care.touch(), { capture: true, passive: true });
   for (const e of ["touchend", "click", "keydown"]) addEventListener(e, () => voice.prime(), { capture: true, passive: true });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && care.timer) { care.touch(); care.agenda?.tick(); care.tick().catch(() => {}); } });
@@ -499,7 +512,7 @@ async function start() {
 
   // ------------------------------------------------------------ yönlendirme
   // Etkin arka ucun bütün olayları arayüze gider; diğerlerinden yalnızca ilgili olanlar.
-  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "confirm_done", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step", "upgrade_progress", "upgrade_test_request", "extensions_changed", "llm_notice", "camera_request", "ad_render", "ad_saved", "sim_request", "geo_request", "model3d_render", "model3d_show", "maker_step", "maker_match", "project_ready", "chem_show", "phys_show", "web_agent_state", "web_agent_step", "web_agent_frame", "job"]);
+  const FROM_PC_WHEN_LOCAL = new Set(["screen", "screen_error", "confirm_request", "confirm_timeout", "confirm_done", "tool_start", "tool_end", "plan", "reminder", "device_paired", "game_state", "game_step", "upgrade_progress", "upgrade_test_request", "extensions_changed", "llm_notice", "camera_request", "ad_render", "ad_saved", "sim_request", "geo_request", "model3d_render", "model3d_show", "maker_step", "maker_match", "dal_match", "dal_step", "dal_changed", "project_ready", "chem_show", "phys_show", "web_agent_state", "web_agent_step", "web_agent_frame", "job"]);
   // Sohbet kaydı: telefondaki Canlı Mod konuşmaları ile kendini geliştirme / web ajanı mesajları da
   // geçmişe yazılır (eskiden yazılmıyordu: uygulama kapatılıp açılınca o kısım kayboluyordu).
   const SIDE = { upgrade: "Kendini geliştirme", webagent: "Web ajanı" };
@@ -524,6 +537,7 @@ async function start() {
   }
   function route(ev, from) {
     if (ev.type === "gpt_live") { if (from === "pc") gptEvent(ev); return; }
+    if (from !== "pc" || st.mode === "host" || ev.type === "dal_changed") dallar.olayGeldi(ev, from);
     if (ev.type === "voice_control") { voiceEvent(ev, from); return; }
     if (ev.type === "jarvis_settings" || ev.type === "live_control") { selfEvent(ev, from); return; }
     if (ev.type === "job_result") { if (from === "pc") pcJobDone(ev); return; }
@@ -619,7 +633,7 @@ async function start() {
     if (st.mode === "host") { ui.handle(ev.type === "online" ? { type: "online", label: "PC · " + (health?.host || "") } : { type: "offline" }); return; }
     if (ev.type === "online") {
       st.local.pc = st.pc;
-      syncProfile(); care.sync();
+      syncProfile(); care.sync(); dallar.kopru.araclar(); dallar.yukle().then(() => dallar.olay("pc bağlandı")).catch(() => {});
       syncFailAt = 0; syncHistory(); loadPcVoice();
       st.pc.api("/api/memory", { timeout: 8000 }).then((f) => Array.isArray(f) && pcCache.setFacts(f), () => {});
       if (settings.mode !== "local" && st.active !== st.pc && !st.local.busy) { activate(st.pc); ui.sys(`⇄ ${settings.pc.name || "PC"} bağlandı — PC üzerinden çalışıyorum`); }
@@ -756,6 +770,7 @@ KAMERA: kullanıcı kamerayı açınca görüntü kameradan gelir — kullanıc�
 Jarvis'in BÜTÜN araçları sende; doğrudan kullan, "bunu canlı modda yapamam" ya da "ayarlardan yapabilirsiniz" deme, yap. Uzun yazılım ya da derin araştırma için delegate_task ile görevi eksiksiz tarif et; aynı anda birkaç iş verebilirsin.
 PROJE: "… yap", "… kur" denen her cihaz, devre, alet (repulsor, radar, robot kol, alarm, lamba…) için hemen make_project çağır; isteği KULLANICININ SÖZLERİYLE yaz, parça ya da ayrıntı sorma. Filmden bir cihaz istenirse reddetme, başka şey önerme: motor aynı işi yapan güvenli, özgün bir cihaz kurar. Bitince sonuçtaki “say” cümlesini söyle; kod, liste okuma. Kayıtlı projeyi değiştirmek: make_project project=adı. "Ateşle", "çalıştır" → os_control project_run. "Devreyi / gövdeyi göster" → project_view circuit / body. "Montajı anlat", "sonraki adım" → project_steps; dönen adımı aynen oku.
 GÜN: "durum raporu", "bugün ne var", "günaydın", "iyi geceler", "ben çıkıyorum", "ben geldim" → os_control brief (mode: morning, night, leave, back) ve dönen metni kendi üslubunla söyle; "beni rahatsız etme" → os_control quiet. Randevu, sınav, "unutmayayım", "uyandır" → set_reminder; kurulu olanlar → reminders.
+DAL: birden çok basamaklı, koşullu, saatli, tekrarlı ya da bir söze bağlı istek ("her sabah 8'de…", "film modu dediğimde…", "yağmur yağacaksa…", "proje bitince…", "önce… sonra…") → dal islem=yap (istek: kullanıcının sözleri); dallı pencereler ekranda kurulur ve çalışır. Kayıtlı dalın adı ya da sözü söylenirse dal islem=calistir. “Yapamadım” derse programı dal islem=yaz ile kendin yaz. Kodu okuma.
 UZUN İŞ konuşmayı bekletmez: araç "arka planda sürüyor" derse tek cümleyle söyle, sohbete ve başka işlere devam et. "[iş bitti]" notu gelince sonucu kendin yapmış gibi 1-2 cümleyle söyle (notu anma). "Ne durumda?", "bitti mi?", "o işi durdur" → background_tasks.
 KENDİNİ de sen yönetirsin: hitap, mizah, mikrofon hassasiyeti, altyazı, tema, arayüz sesi, ChatGPT/Gemini geçişi → jarvis_settings; sesin ve hızın → voice_control; kamera ve "beş dakika beni dinleme" → live_control; ekran, pencereler, projeler → os_control. Yalnız API anahtarı, şifre ve güvenlik ayarları elle girilir.
 3D model/tasarım isteğinde make_3d_model'i çağır: yalnızca ne istendiğini ayrıntılarıyla yaz (JSON tarif YAZMA); çağırırken kısaca "hazırlıyorum" de, sonuç gelince modelin açıldığını söyle. Araç hata verirse hatayı olduğu gibi kısaca söyle, uydurma.
@@ -808,13 +823,13 @@ ${personaReminder({ address: settings.address })}`;
     ui.setConn("connecting");
     const ok = await st.pc.connect(6000);
     if (!ok) ui.handle({ type: "offline" });
-    telemetry(); booted().then(() => care.start());
+    telemetry(); booted().then(() => care.start()).then(() => dallar.ac_()).then(() => dallar.olay("açılınca"));
   } else {
     document.getElementById("hints").textContent = "🎙 BAS-KONUŞ · CANLI = SÜREKLİ SESLİ SOHBET" + (settings.pc.token ? " + PC EKRANI" : "");
     if (st.mode === "device") { outbox.seed(); st.pcHist = pcCache.history(); }   // eski telefon konuşmaları bir kez PC'ye; PC'dekiler PC kapalıyken de görünsün
     await loadOptions();   // ayar araçlarının tanımı bu tablodan yazılır (çevrimdışıyken önbellekten gelir)
     st.local = new LocalBackend(settings);
-    st.local.jobs = st.jobs; st.local.agenda = care.agenda; st.local.care = () => care.lines;
+    st.local.jobs = st.jobs; st.local.agenda = care.agenda; st.local.care = () => care.lines; st.local.dal = dallar;
     st.local.on((ev) => route(ev, "local"));
     // PC'siz kendini geliştirme: bu cihazın beyniyle yazar, burada test eder, onayla kurar
     configureLocalUpgrader({
@@ -839,7 +854,7 @@ ${personaReminder({ address: settings.address })}`;
     if (health && !settings.pc.token) ui.sys("Bu sayfa bir PC'deki Jarvis'ten açıldı — ⇄ ile eşleştirin.");
     registerSW();
     phoneSetup(pendingPair);
-    if (!pendingPair) booted().then(() => care.start()); else care.agenda.start();
+    if (!pendingPair) booted().then(() => care.start()).then(() => dallar.ac_()).then(() => dallar.olay("açılınca")); else { care.agenda.start(); dallar.ac_(); }
     // Eller serbest: tarayıcı sesi ancak bir dokunuştan sonra açar; ilk dokunuş Canlı Mod'u başlatır
     if (settings.live.autoStart && !pendingPair) booted().then(() => {
       ui.sys("◉ Başlamak için ekrana bir kez dokunun; sonrası yalnızca sesle.");

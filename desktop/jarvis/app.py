@@ -194,7 +194,11 @@ class JarvisCore:
         """Uyandırma kelimesinden sonraki ilk söz: ekran komutuysa hemen yapılır, değilse Canlı Mod bu
         sözle açılır; konuşma artık uyandırma kelimesi gerekmeden sürer."""
         async def go():
-            if await self.agent.screen_command(text, "voice") is None:
+            for step in (lambda: self.agent.dal_command(text, "voice", 1), lambda: self.agent.screen_command(text, "voice"),
+                         lambda: self.agent.dal_command(text, "voice", 2)):
+                if await step() is not None:
+                    break
+            else:
                 await self.live.start(first=text)
         if self.loop:
             asyncio.run_coroutine_threadsafe(go(), self.loop)

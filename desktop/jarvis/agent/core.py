@@ -220,9 +220,11 @@ class Agent:
             await self.bus.emit("assistant_message", text=reply, session=session, final=True)
             return reply
         if not images and session == "default" and source != "live":
-            reply = await self.screen_command(text, source)
-            if reply is not None:
-                return reply
+            for step in (lambda: self.dal_command(text, source, 1), lambda: self.screen_command(text, source),
+                         lambda: self.dal_command(text, source, 2)):
+                reply = await step()
+                if reply is not None:
+                    return reply
         if self.busy:
             # Görev sürerken gelen mesaj, bir sonraki adımda modele iletilir
             self._inbox.append((text, list(images or [])))
@@ -248,6 +250,22 @@ class Agent:
         except asyncio.CancelledError:
             t.cancel()
             raise
+
+    async def dal_command(self, text: str, source: str, phase: int) -> Optional[str]:
+        """Dal (dallı pencerelerle program): kullanıcının başlatan sözü ("film modu") ya da çok basamaklı, saatli, koşullu
+        cümlesi yapay zekâya gitmeden pencerede kurulur ve çalışır. Söz dal değilse None. phase: 1 kayıtlı dallar, 2 yeni cümle."""
+        from ..tools import dal
+        r = await dal.direct(self, text, self._ctx("screen", source), phase)
+        if r is None:
+            return None
+        await self.bus.emit("user_message", text=text, source=source, session="screen", screen=True)
+        reply = str(r.get("text") or "")
+        if reply:
+            self.memory.add_message("default", "user", text)
+            self.memory.add_message("default", "assistant", reply)
+            await self.bus.emit("assistant_message", text=reply, session="screen", source=source, final=True, fast=True,
+                                ok=r.get("ok") is not False)
+        return reply
 
     async def screen_command(self, text: str, source: str) -> Optional[str]:
         """"Parçalarına ayır", "render al", "paneli sağa al"…: yapay zekâya gitmeden ve süren görevi

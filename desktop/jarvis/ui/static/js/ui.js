@@ -756,6 +756,7 @@ export function initUI(app) {
         if (ev.start && !mediaMine(ev)) break;
         import("./maker/run.js").then(async (m) => { if (ev.start || m.owns(ev.session)) app.mediaResult(ev.id, { step: await m.step(ev, { note: (t, f) => { sub("› " + t); bench.progress(f); }, draft: drawDraft }) }); }).catch((e) => app.mediaResult(ev.id, { error: e.message || String(e) }));
         break;
+      case "dal_match": case "dal_step": if (mediaMine(ev)) app.dal.istek(ev); break;
       case "maker_match": if (mediaMine(ev)) import("./maker/engine.js").then(async (m) => app.mediaResult(ev.id, { name: await m.direct(ev.text) })).catch((e) => app.mediaResult(ev.id, { error: e.message || String(e) })); break;
       case "project_note": sub("› " + ev.text); bench.progress(ev.f); break;
       case "project_draft": drawDraft(ev.project); break;
@@ -847,6 +848,13 @@ export function initUI(app) {
   }
 
   /** Söz bir ekran komutuysa ("parçalarına ayır", "paneli kapat") yapay zekâya gitmeden uygulanır → söylenecek yanıt; değilse "". */
+  /** Söz bir Dal programıysa (dal/dallar.js) sohbete yazılır → söylenecek yanıt; değilse "" */
+  function dalSaid(text, r, via = "ui") {
+    if (!r) return ""; handle({ type: "user_message", text, source: via === "voice" ? "voice" : "ui", screen: true }); if (r.text) handle({ type: "assistant_message", text: r.text, final: true, fast: true, session: "screen", ok: r.ok !== false }); return r.text || "";
+  }
+  /** Dal penceresinin ekran işi (projeyi aç, kapla, render…): osControl'un sessiz hâli; olmazsa sebebini fırlatır */
+  async function ekran(ev) { const t = await screen.run(ev); ws?.log("sys", "OS · " + (ev.action || "") + " · " + t); sendScreen(); return t; }
+  const bildir = (t) => { sysNotify(t); if (ws?.on) ws.notify({ title: "JARVIS", text: t, kind: "remind", quiet: true, ttl: 12000 }); else sys("✦ " + t); };
   async function screenCommand(text, via = "ui") {
     const r = await screen.say(text); if (!r) return ""; actNote("ekran · " + (ACTION_TR[r.cmd?.action] || r.cmd?.action || ""), r.text, r.ok);
     handle({ type: "user_message", text, source: via === "voice" ? "voice" : "ui", screen: true });
@@ -1740,7 +1748,7 @@ export function initUI(app) {
   }
 
   return {
-    handle, setTheme, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen, simOpen, screenCommand,
+    handle, setTheme, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen, simOpen, screenCommand, dalSaid, ekran, bildir, bench,
     setStepBtn, setSpeakBtn, core, state: S, ext, web,
     setPartial(t) { sub(t ? "“" + t + "”" : ""); },
     setVoice(v) { S.voice = v; refreshCore(); },

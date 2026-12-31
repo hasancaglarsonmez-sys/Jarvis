@@ -2,7 +2,7 @@
    krom başlık şeritleri, sık küçük yazı. Film teması (body.film) açıkken krom başlıklar kullanılır. */
 
 /* ============================================================ çalışma alanı */
-#ws-desk { --ws-top: 56px; --ws-bar: 34px; }
+#ws-desk { --ws-top: 56px; --ws-bar: 34px; --ws-dock: 34px; }
 #ws-wins { inset: var(--ws-top) 0 var(--ws-bar) 0 !important; }
 body.workshop #ws-dock { display: none; }
 

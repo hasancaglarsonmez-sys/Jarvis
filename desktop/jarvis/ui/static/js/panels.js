@@ -36,6 +36,7 @@ function canvasView(root, draw, { anim = false, intro = 900, fps = 30, decor = a
   const c = document.createElement("canvas");
   c.className = "pn-cv";
   root.appendChild(c);
+  c._k = () => Math.max(1, Math.min(1.7, c.clientHeight / 380, c.clientWidth / 560));   // büyük panelde yazı ve çizgiler de büyür
   const fit = canvasFitter(c);
   const t0 = performance.now();
   let lastKey = "";
@@ -100,14 +101,14 @@ R.chart = (root, p) => canvasView(root, (g, W, H, k) => {
   g.lineWidth = 1; g.textAlign = "right"; g.textBaseline = "middle";
   for (const t of ticks) {
     const y = Math.round(Y(t)) + 0.5;
-    g.strokeStyle = t === 0 ? "rgba(159,218,238,.45)" : "rgba(92,200,228,.12)";
+    g.strokeStyle = t === 0 ? "rgba(214,242,252,.7)" : "rgba(176,226,244,.2)";
     g.beginPath(); g.moveTo(pad.l, y); g.lineTo(W - pad.r, y); g.stroke();
-    g.fillStyle = "#7fa3b2"; g.fillText(fmt(t), pad.l - 6, y);
+    g.fillStyle = "#c4e2ee"; g.fillText(fmt(t), pad.l - 6, y);
   }
   if (p.unit) { g.textAlign = "left"; g.fillStyle = "#9fdaee"; g.fillText(upper(p.unit), pad.l, pad.t - 12); }
   // etiketler
   const gw = pw / n, every = Math.max(1, Math.ceil((n * 46) / pw));
-  g.textAlign = "center"; g.textBaseline = "top"; g.fillStyle = "#8fb4c2";
+  g.textAlign = "center"; g.textBaseline = "top"; g.fillStyle = "#cfe8f2";
   for (let i = 0; i < n; i += every) g.fillText(String(p.labels[i]).slice(0, Math.max(3, Math.floor((gw * every) / 6))), pad.l + gw * (i + 0.5), H - pad.b + 8);
   const ys0 = Y(Math.max(lo, Math.min(0, hi)));
   if (p.chart === "bar") {
@@ -132,16 +133,16 @@ R.chart = (root, p) => canvasView(root, (g, W, H, k) => {
       for (const q of pts) { if (q) cur.push(q); else if (cur.length) { runs.push(cur); cur = []; } }
       if (cur.length) runs.push(cur);
       for (const run of runs) {
-        if (p.chart === "area" || S.length === 1) {
+        if (p.chart === "area" || si === 0) {
           const gr = g.createLinearGradient(0, pad.t, 0, pad.t + ph);
-          gr.addColorStop(0, rgba(col, p.chart === "area" ? 0.35 : 0.18)); gr.addColorStop(1, rgba(col, 0));
+          gr.addColorStop(0, rgba(col, p.chart === "area" ? 0.4 : 0.26)); gr.addColorStop(1, rgba(col, 0.02));
           g.fillStyle = gr; g.beginPath(); g.moveTo(run[0][0], ys0);
           for (const [x, y] of run) g.lineTo(x, y);
           g.lineTo(run.at(-1)[0], ys0); g.closePath(); g.fill();
         }
-        g.strokeStyle = col; g.lineWidth = 1.8; g.beginPath();
-        run.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke();
-        for (const [x, y] of run) { g.fillStyle = "#06141c"; g.beginPath(); g.arc(x, y, 3.2, 0, TAU); g.fill(); g.strokeStyle = col; g.lineWidth = 1.4; g.stroke(); }
+        g.save(); g.shadowColor = rgba(col, 0.8); g.shadowBlur = 9; g.strokeStyle = col; g.lineWidth = 2.4; g.beginPath();
+        run.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); g.restore();
+        for (const [x, y] of run) { g.fillStyle = "#fbfeff"; g.beginPath(); g.arc(x, y, 3, 0, TAU); g.fill(); g.strokeStyle = col; g.lineWidth = 1.4; g.stroke(); }
       }
     });
     g.restore();
