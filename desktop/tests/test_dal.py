@@ -97,7 +97,7 @@ def test_sentences_go_to_the_open_window(monkeypatch):
     screens = SimpleNamespace(get=lambda kind: {"dalli": True})
     go = lambda text, **k: asyncio.run(dal.direct(SimpleNamespace(screens=screens), text, None, **k))   # noqa: E731
     assert go("her sabah 8'de havayı söyle", phase=2)["text"] == "Kurdum, efendim."
-    assert hub.calls[-1] == ("dal_match", "host", {"text": "her sabah 8'de havayı söyle", "faz": 2})
+    assert hub.calls[-1] == ("dal_match", "host", {"text": "her sabah 8'de havayı söyle", "faz": 2, "kaynak": ""})
     hub.answer = {"al": False}
     assert go("merhaba") is None
     hub.answer = RuntimeError("pencere yanıt vermedi")

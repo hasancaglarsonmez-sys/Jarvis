@@ -54,7 +54,7 @@ class Job:
 
 
 TITLES = {
-    "delegate_task": "görev", "make_project": "proje", "make_3d_model": "3D model", "design_3d": "3D model",
+    "delegate_task": "görev", "make_project": "proje", "project_file": "atölye", "make_3d_model": "3D model", "design_3d": "3D model",
     "ad_create": "reklam filmi", "camera_snapshot": "kamera", "upgrade_self": "yeni özellik",
     "arduino_project": "devre projesi", "arduino_compile": "derleme", "arduino_upload": "karta yükleme",
     "arduino_library": "kütüphane kurulumu", "arduino_setup": "Arduino kurulumu", "simulate_project": "simülasyon",

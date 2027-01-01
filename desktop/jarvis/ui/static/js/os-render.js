@@ -179,8 +179,16 @@ function build3(T, data, { quality = 0.62 } = {}) {
   sc.geo = { solid: merge(solid), glass: merge(glass), edges: merge(edges), wire: wireGeo(T, sc.wires) };
   for (const q of [...solid, ...glass, ...edges]) q.geo.dispose();
   sc.tris = Math.round((sc.geo.solid?.attributes.position.count || 0) / 3);
-  // katı parçaların toplam hacmi (cm³), çizilen geometriden; ağırlık hesabı isteyince bir kez hesaplanır
-  let cm3 = 0; sc.cm3 = () => { const a = cm3 ? null : sc.geo.solid?.attributes.position.array; if (!a) return cm3; let v = 0; for (let i = 0; i < a.length; i += 9) v += a[i] * (a[i + 4] * a[i + 8] - a[i + 5] * a[i + 7]) + a[i + 1] * (a[i + 5] * a[i + 6] - a[i + 3] * a[i + 8]) + a[i + 2] * (a[i + 3] * a[i + 7] - a[i + 4] * a[i + 6]); return (cm3 = Math.abs(v) / 6 / (sc.unit || 1) ** 3 / 1000); };
+  // katı parçaların hacmi (cm³), çizilen geometriden ve parça parça; ağırlık hesabı isteyince bir kez hesaplanır
+  let P2 = null, P3 = null; sc.alanlar = () => {   // yüzey alanı (cm²): baskı süresi kestirimi
+    if (P2) return P2; const a = sc.geo.solid?.attributes.position.array, q = sc.geo.solid?.attributes.aInf?.array; P2 = new Float64Array(parts.length); if (!a || !q) return P2;
+    for (let i = 0; i < a.length; i += 9) { const ux = a[i + 3] - a[i], uy = a[i + 4] - a[i + 1], uz = a[i + 5] - a[i + 2], vx = a[i + 6] - a[i], vy = a[i + 7] - a[i + 1], vz = a[i + 8] - a[i + 2]; P2[q[i + 2]] += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2; }
+    for (let i = 0; i < P2.length; i++) P2[i] /= (sc.unit || 1) ** 2 * 100; return P2;
+  }; sc.cm3s = () => {
+    if (P3) return P3; const a = sc.geo.solid?.attributes.position.array, q = sc.geo.solid?.attributes.aInf?.array; P3 = new Float64Array(parts.length); if (!a || !q) return P3;
+    for (let i = 0; i < a.length; i += 9) P3[q[i + 2]] += a[i] * (a[i + 4] * a[i + 8] - a[i + 5] * a[i + 7]) + a[i + 1] * (a[i + 5] * a[i + 6] - a[i + 3] * a[i + 8]) + a[i + 2] * (a[i + 3] * a[i + 7] - a[i + 4] * a[i + 6]);
+    for (let i = 0; i < P3.length; i++) P3[i] = Math.abs(P3[i]) / 6 / (sc.unit || 1) ** 3 / 1000; return P3;
+  }; sc.cm3 = () => sc.cm3s().reduce((n, v) => n + v, 0);
   sc.dispose = () => { for (const g of Object.values(sc.geo)) g?.dispose(); };
   // kablolar da kadraja girsin
   for (const w of sc.wires) for (const p of [w.path[7], w.path[14]]) boxes.push({ group: -1, part: -1, min: p, max: p, exp: w.eb.map((v, i) => (v + w.ea[i]) / 2) });
@@ -390,6 +398,8 @@ class Engine {
     q.imageSmoothingQuality = "high"; q.drawImage(this.canvas, x, this.canvas.height - H + y, w, h, 0, 0, cw, ch); g.save(); g.globalCompositeOperation = "lighter"; g.imageSmoothingQuality = "high"; g.beginPath(); g.rect(x, y, w, h); g.clip();
     for (const [d, b] of [[0, 0.5], [k * w * 0.05, 0.25], [-k * w * 0.05, 0.25]]) { g.globalAlpha = a * b; g.drawImage(c, 0, 0, cw, ch, x + d, y + d * 0.6, w, h); } g.restore();
   }
+  /** Büyük bir resimden sonra tuval eski boyuna döner (her kare boşuna büyük yüzey çözmesin). */
+  boyut(w, h) { this.r.setSize(Math.max(64, w), Math.max(64, h), false); }
   /** Son çizimi 2D bağlama kopyalar (yalnız çizilen bölge). */
   blit(g, W, H, dx = 0, dy = 0) { const [x, y, w, h] = this.clip || [0, 0, W, H]; if (w > 0 && h > 0) g.drawImage(this.canvas, x, this.canvas.height - H + y, w, h, x + dx, y + dy, w, h); }
 }

@@ -232,7 +232,7 @@ async def direct(agent, text: str, ctx, phase: int = 0) -> Optional[dict]:
     if hub is None or not agent.screens.get(kind).get("dalli"):   # açık pencere Dal'ı bilmiyorsa (eski sürüm) beklenmez
         return None
     try:
-        r = await hub.request("dal_match", MATCH_S, prefer=kind, text=text, faz=phase)
+        r = await hub.request("dal_match", MATCH_S, prefer=kind, text=text, faz=phase, kaynak=getattr(ctx, "source", "") or "")
     except RuntimeError:
         return None
     return r if isinstance(r, dict) and r.get("al") else None

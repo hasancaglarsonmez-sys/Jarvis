@@ -9,7 +9,7 @@ const bekle = (ms) => new Promise((r) => setTimeout(r, ms));
 function cihazKimligi(store = globalThis.localStorage) { try { let k = store.getItem("jarvis.dal.cihaz"); if (!k) store.setItem("jarvis.dal.cihaz", (k = "tel-" + Math.random().toString(36).slice(2, 8))); return k; } catch { return "tel"; } }
 
 /**
- * o: köprünün istedikleri (kopru.js) + { care(), canli() → Canlı Mod açık mı, dinle() → mikrofonu aç, sonuc(id, veri), haber() → ekran durumu değişti }
+ * o: köprünün istedikleri (kopru.js) + { akis() → proje akışı (akis-bagla.js), care(), canli() → Canlı Mod açık mı, dinle() → mikrofonu aç, sonuc(id, veri), haber() → ekran durumu değişti }
  */
 export function dalKur(o) {
   const h = kopruKur(o), pc = () => o.pc(), cihaz = o.host ? "pc" : cihazKimligi();
@@ -32,6 +32,8 @@ export function dalKur(o) {
     async istek(ev) {
       try {
         if (o.host && ev.id) { if (document.hidden) await bekle(140); else if (!document.hasFocus()) await bekle(35); if (!(await pc().api("/api/dal", { method: "POST", body: { action: "al", id: "istek", tetik: ev.id, an: 1 }, timeout: 4000 })).ok) return; }
+        if (ev.type === "proje_step") { o.sonuc(ev.id, await o.akis().arac(ev)); return; }
+        if (ev.type === "dal_match" && ev.faz === 1) { const r = await o.akis?.()?.soyle(ev.text, { sesli: ev.kaynak === "voice" }).catch((e) => { console.warn("Proje akışı:", e); return null; }); if (r) { o.sonuc(ev.id, { al: true, ok: r.ok !== false, text: r.text || "" }); return; } }   // proje konuşması: not, malzeme, render, boya, üretim
         if (!d.hazir) await d.yukle().catch(() => {}); if (ev.type === "dal_match") { const r = await d.soyle(ev.text, ev.faz === 3 ? { faz: 2, tek: true } : { faz: ev.faz || 0 }); o.sonuc(ev.id, r ? { al: true, ok: r.ok !== false, text: r.text || "" } : { al: false }); return; }
         o.sonuc(ev.id, await d.arac(ev));
       } catch (e) { o.sonuc(ev.id, ev.type === "dal_match" ? { al: false } : { ok: false, text: e.message || String(e) }); }

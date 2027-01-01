@@ -380,7 +380,7 @@ export function initUI(app) {
     projects: () => app.projects(), read: (p, f) => app.readProjectFile(p, f),
     // "ateşle" sesi telefonda da çalar; mikrofon açıkken yankı yapmasın diye kısılır
     sound: (n, x) => { if (n === "fire") { fireSound({ c: x.c, f: x.f, k: x.k, dots: x.dots.length, loud: (sfx.hot?.() || 0) >= 2 ? 0.35 : 1 }); navigator.vibrate?.([700, 60, 90, 40, 700]); } else if (ws?.on) play(n); },
-    onChange: (b, why) => { if (why === "fire") return; if (why === "project") { ws?.s2Project(); if (ws?.on) ws.code?.fresh(); director.stage(); } deck?.changed(why); screenChanged(); },
+    onChange: (b, why) => { if (why === "fire") return; if (why === "project") app.akis?.projeDegisti(); if (why === "project") { ws?.s2Project(); if (ws?.on) ws.code?.fresh(); director.stage(); } deck?.changed(why); screenChanged(); },
   });
   bench.onCmd = (a, arg) => ws?.s2Send({ t: "view", a, arg });
   // TELEFON SAHNESİ: Jarvis OS kapalıyken (telefon, dar pencere) aynı pencereler sohbetin üstünde durur
@@ -423,6 +423,11 @@ export function initUI(app) {
     const d = app.dal, p = bench.prj, m = malzemeBul(ad); if (!d || !m || !p || p.sample || document.hidden || !(ws?.on ? ws.dal : deck?.dal) || sade(ad).replace(/\b(rengi|kaplama|renk)\b/g, "").trim() !== sade(m.soz)) return "";
     d.calistir({ ad: m.ad, kod: malzemeDali(p.name.replace(/["“”{}]/g, "'"), m) }, { elle: true }).then((r) => { if (!r.ok && !r.durduruldu) bildir(r.text); }); return `${m.ad} bağlanıyor efendim.`;
   }
+  /** Proje akışının (js/akis.js) ekranı: çizim öne gelir; görünmüyorsa film odaları atlanır, iş yine yapılır */
+  const proje = {
+    sahne() { director?.settle(true); if (ws?.on) { if (ws.vd !== 1) ws.setDesk(1); scenes.on("project"); } else if (deck?.on()) { if (document.body.dataset.tab !== "chat") setTab("chat"); deck.scene(); } },
+    gorunur: () => !document.hidden && (ws?.on ? ws.ready && !ws.wins.get("proje")?.hidden : !!deck?.on()), dalAcik: () => !document.hidden && !!(ws?.on ? ws.ready && ws.dal : deck?.dal), panel: (p) => panels.show(p), zeka: () => beyin > 0,
+  };
   /** Dallar ekranını açar: Jarvis OS'ta sol monitör, yoksa tam ekran sayfa */
   function dalAc() {
     if (!app.dal) return; if (ws?.on) { ws.dalAc(); return; } if (dalSayfa) return; const host = document.createElement("div"); host.id = "dal-sayfa"; host.setAttribute("role", "dialog"); host.setAttribute("aria-label", "Dallar");
@@ -587,8 +592,9 @@ export function initUI(app) {
   $("#confirm-no").onclick = () => { if (S.confirm) app.confirm(S.confirm.id, false); hideConfirm(); };
 
   // -------------------------------------------------------- sağlayıcılar
+  let beyin = 0;   // kullanılabilir yapay zekâ sayısı
   function renderProviders(list = [], last = "", lastModel = "") {
-    const on = list.filter((p) => p.configured);
+    const on = list.filter((p) => p.configured); beyin = on.length;
     const label = (p) => p.cooldown ? `bekleme ${p.cooldown}s` : !p.configured ? (p.account ? "kurulu değil" : "anahtar yok")
       : p.account ? "hesap" : (p.model || p.models?.fast || "") + (p.free_only ? " · ücretsiz" : "");
     $("#providers").innerHTML = list.map((p) => `<div class="prov" title="${esc(p.switch || "")}"><span class="dot ${p.cooldown ? "cool" : p.configured ? "on" : ""}"></span>${esc(p.name)}<span class="m">${esc(label(p))}</span></div>`).join("") || '<div class="muted">Sağlayıcı yok</div>';
@@ -809,7 +815,7 @@ export function initUI(app) {
         if (ev.start && !mediaMine(ev)) break;
         import("./maker/run.js").then(async (m) => { if (ev.start || m.owns(ev.session)) app.mediaResult(ev.id, { step: await m.step(ev, { note: (t, f) => { sub("› " + t); bench.progress(f); }, draft: drawDraft }) }); }).catch((e) => app.mediaResult(ev.id, { error: e.message || String(e) }));
         break;
-      case "dal_match": case "dal_step": if (mediaMine(ev)) app.dal.istek(ev); break;
+      case "dal_match": case "dal_step": case "proje_step": if (mediaMine(ev)) app.dal.istek(ev); break;
       case "maker_match": if (mediaMine(ev)) import("./maker/engine.js").then(async (m) => app.mediaResult(ev.id, { name: await m.direct(ev.text) })).catch((e) => app.mediaResult(ev.id, { error: e.message || String(e) })); break;
       case "project_note": sub("› " + ev.text); bench.progress(ev.f); break;
       case "project_draft": drawDraft(ev.project); break;
@@ -1801,7 +1807,7 @@ export function initUI(app) {
   }
 
   return {
-    handle, setTheme, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen, simOpen, screenCommand, dalSaid, dalBagla, dalAc, ekran, bildir, bench,
+    handle, setTheme, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen, simOpen, screenCommand, dalSaid, dalBagla, dalAc, ekran, bildir, bench, proje,
     setStepBtn, setSpeakBtn, core, state: S, ext, web,
     setPartial(t) { sub(t ? "“" + t + "”" : ""); },
     setVoice(v) { S.voice = v; refreshCore(); },
@@ -1829,7 +1835,7 @@ export async function localProjects() {
   }
   for (const g of groups.values()) {
     const pj = g.files.find((f) => f.name === "project.json");
-    if (pj) { try { Object.assign(g, (({ name, board, description }) => ({ name, board, description }))(JSON.parse(await fs.read(pj.path)))); } catch { /* */ } }
+    if (pj) { try { const m = JSON.parse(await fs.read(pj.path)); Object.assign(g, { name: m.name || g.name, board: m.board, description: m.description, fire: !!m.effect, ...(m.bos && !m.components ? { bos: true } : {}) }); } catch { /* */ } }
   }
   return [...groups.values()];
 }

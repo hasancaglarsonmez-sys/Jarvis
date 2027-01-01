@@ -353,6 +353,13 @@ export async function renderPreview(input, { mode = "solid", width = 1024, heigh
   return res;
 }
 
+/** Baskı dosyaları: tasarımın baskı grupları ayrı ayrı (grup yoksa tek parça) → { ad: ArrayBuffer }. Ekran kartı gerekmez. adim(ad, i, n) her dosyadan önce beklenir. */
+export async function stlGruplari(input, adim = () => {}) {
+  const T = await loadThree(), { spec } = parseSpec(input), model = buildModel(T, spec), N = printGroups(spec), out = {}; model.root.updateMatrixWorld(true);
+  for (let i = 0; i < Math.max(1, N.length); i++) { const ad = N[i] || "govde"; await adim(ad, i + 1, Math.max(1, N.length)); out[ad] = toSTL(T, model, { print: N[i] || "", spec }); }
+  for (const m of model.meshes) m.geometry?.dispose?.(); return out;
+}
+
 // ---------------------------------------------------------- pencere (UI)
 /**
  * 3D tasarım penceresi. ev: { spec, name?, path?, warnings? }

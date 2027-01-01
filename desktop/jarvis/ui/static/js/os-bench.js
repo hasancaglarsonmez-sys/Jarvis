@@ -11,6 +11,7 @@ import { FireFx } from "./os-fire.js";
 import { MATERIALS } from "./model3d/spec.js";
 import { layoutGraph } from "./panel-spec.js";
 import { PAINTS, parsePaint, mixCoat, paintNames } from "./os-paint.js";
+import { katEkle, katla, tart } from "./madde.js";
 import { guides } from "./os-vitrin.js";
 import { TAU, COND, MONO, INK, clamp, lerp, cutTo, eyeMark, ruler, segBar, plate, settings } from "./os-draw.js";
 
@@ -18,6 +19,8 @@ const up = (s) => String(s ?? "").toLocaleUpperCase("tr");
 const ease = (t) => t * t * (3 - 2 * t);
 const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const fold = (s) => String(s || "").toLocaleLowerCase("tr").replace(/ı/g, "i").replace(/ş/g, "s").replace(/ğ/g, "g").replace(/ü/g, "u").replace(/ö/g, "o").replace(/ç/g, "c").replace(/[^a-z0-9]+/g, " ").trim();
+/** Proje akışının yazdıkları (js/akis.js): bunlar değişince proje yeniden kurulmaz */
+const KENDI = /^(?:jarvis\.json|notlar\.md|(?:render|uretim)\/)/;
 const POWER = /^(gnd|vcc|vdd|v\+|v-|vin|vbus|[35]v|3v3|3\.3v)(\.\d+)?$/i;
 const PHASES = { build: ["KURULUYOR", 4.6], line: ["ÇİZİM", 12], burst: ["PATLATILMIŞ", 13], real: ["RENDER", 11], rest: ["ÇİZİM", 7] };
 const NEXT = { build: "line", line: "burst", burst: "real", real: "rest", rest: "line" };
@@ -31,9 +34,11 @@ export class Bench {
     this.phase = "build"; this.t = 0; this.time = 0; this.manual = null; this.hold = 0; this.work = null; this.auto = true; this.laps = 0;
     this.v = { build: 0, wire: 0, ex: 0, real: 0, yaw: 0.6, pitch: 0.44, zoom: 1 };
     this.user = { yaw: 0, pitch: 0, zoom: 1, spin: false, focus: 0 };
-    this.hot = null; this.cache = new Map(); this.thumbs = new Map(); this.fits = new Map(); this.hits = new WeakMap(); this.jobs = []; this.loading = 0;
+    this.hot = null; this.cache = new Map(); this.thumbs = new Map(); this.kayitlar = new Map(); this.oda = null; this.sabit = 0; this.fits = new Map(); this.hits = new WeakMap(); this.jobs = []; this.loading = 0;
   }
   get kind() { return this.prj?.kind || ""; }
+  /** Açık projenin konuşma kaydı (notlar, sürümler; js/akis.js) ya da null */
+  get kayit() { return this.kayitlar.get(this.prj?.src?.path || this.list[this.i]?.path) || null; }
   /** Yazılacak gerçek kod dosyaları: açık projeninki; onda kod yoksa (3D tasarım) kodu olan başka projenin. */
   codeFiles() {
     const of = (p) => (p && !p.sample ? p.code.filter((c) => c.text.trim()).map((c) => ({ title: c.name, lang: c.lang, text: c.text, project: p.name })) : []), own = of(this.prj); if (own.length) return own;
@@ -49,7 +54,7 @@ export class Bench {
     let list = [];
     try { list = (await this.projects()) || []; } catch { list = this.list; }
     list = list.filter((p) => (p.files || []).length && p.path !== "(kök)");
-    const sig = (p) => p.path + "|" + (p.files || []).length, old = new Map(this.list.map((p) => [p.path, sig(p)]));
+    const sig = (p) => p.path + "|" + (p.files || []).filter((f) => !KENDI.test(f.name)).length, old = new Map(this.list.map((p) => [p.path, sig(p)]));
     const fresh = this.list.length || prefer ? list.find((p) => old.get(p.path) !== sig(p)) : null, cur = this.list[this.i]?.path;
     this.list = list;
     let i = prefer ? list.findIndex((p) => p.path === prefer) : -1;
@@ -67,8 +72,9 @@ export class Bench {
   async load(p) {
     if (!p) return { prj: sampleProject(), sc: null };
     const c = this.cache.get(p.path); if (c) { this.cache.delete(p.path); this.cache.set(p.path, c); return c; }
-    const prj = await loadProject(p, (f) => this.read(p, f)), out = { prj, sc: null };
-    this.pair(out); this.cache.set(p.path, out);
+    const prj = await loadProject(p, (f) => this.read(p, f)), out = { prj, sc: null }, df = (p.files || []).find((f) => f.name === "jarvis.json");
+    if (df) { try { out.kat = JSON.parse(await this.read(p, df))?.kat; } catch { /* kayıt okunamadı */ } if (!Array.isArray(out.kat)) out.kat = null; }   // proje dosyasındaki kaplama: proje hep son hâliyle açılır
+    this.pair(out); if (out.kat && out.alt) { out.alt.kat = out.kat; out.kat = null; } this.cache.set(p.path, out);
     for (const [k, v] of this.cache) { if (this.cache.size <= 5) break; if (v.prj !== this.prj && v.alt?.prj !== this.prj && v !== out) { v.sc?.dispose?.(); v.alt?.sc?.dispose?.(); this.cache.delete(k); } }
     return out;
   }
@@ -83,7 +89,7 @@ export class Bench {
     if (c.sc || !(c.prj.circuit || c.prj.spec)) return c.sc;
     const e = await engine();
     try { c.sc = e ? e.build(c.prj) : build2(c.prj); } catch (err) { console.warn("Proje sahnesi kurulamadı:", c.prj.name, err); c.sc = null; try { c.sc = build2(c.prj); } catch { /* yalnız yazılı gösterilir */ } }
-    return c.sc;
+    if (c.sc && c.kat?.length && !c.coat) c.coat = katla(c.sc.parts, c.kat, (ad) => this.findPart(ad, c.sc)?.hot || null); return c.sc;
   }
   async select(i, { fresh = true, by = "" } = {}) {
     const p = this.list[i] || null, n = ++this.loading;
@@ -94,6 +100,7 @@ export class Bench {
     return this.prj;
   }
   show(c, i, { fresh = true, by = "" } = {}) {
+    this.odaKapat();
     const old = this.draftC; if (old && old !== c) { old.sc?.dispose?.(); this.draftC = null; }
     this.settled = true; this.fx = null; this.i = i; this.prj = c.prj; this.sc = c.sc; this.at = c; this.coat = c.coat ? { from: null, to: c.coat, at: -99 } : null; this.key++; this.fits.clear(); this.hot = null; this.laps = 0;
     this.user = { yaw: 0, pitch: 0, zoom: 1, spin: false, focus: 0 }; this.manual = null; this.hold = by ? 60 : 0;
@@ -147,6 +154,7 @@ export class Bench {
       if (n < 0 || !this.list[n]) return say(`“${arg}” adlı bir proje bulamadım, efendim.`, false);
       await this.select(n, { by: "user" }); return say(`${name()} ekranda. ${this.summary()}`);
     }
+    if (a !== "list" && !(a === "paint" && arg?.akis)) this.odaKapat();
     if (!["next", "prev", "show", "open", "list", "fire", "body", "circuit"].includes(a)) this.onCmd?.(a, arg);   // 2. monitördeki sahne de aynısını yapar
     if (a === "explode") { man({ ex: 1 }); return say("Parçalarına ayırıyorum."); }
     if (a === "body" || a === "circuit") { const has = await this.face(a); return has ? say(a === "body" ? `${name()} gövdesi ekranda. ${this.summary()}` : `${name()} devresi ekranda. ${this.summary()}`) : say(a === "body" ? "Bu projenin 3D gövdesi yok, efendim." : "Bu projenin devresi yok, efendim.", false); }
@@ -168,13 +176,52 @@ export class Bench {
       if (o.part && !it) return say(`Bu projede “${o.part}” parçasını bulamadım, efendim.`, false);
       if (!q) return say(o.color ? `“${String(o.color).slice(0, 30)}” rengini bilmiyorum, efendim.` : "Hangi renge boyayayım, efendim?", false);
       const old = this.coat?.to || null, now = mixCoat(this.sc.parts, old, q, it?.hot || null); if (!now && !old) { man({ real: 1 }); return say("Zaten kendi renginde, efendim."); }
-      this.coat = { from: old, to: now, at: this.time }; if (this.at) this.at.coat = now; this.hot = null; this.user.focus = 0; man({ real: 1, ex: this.manual?.ex }); this.sound("build");
+      this.coat = { from: old, to: now, at: this.time }; if (this.at) { this.at.coat = now; this.at.kat = katEkle(this.at.kat, String(o.color), it?.name || ""); } this.hot = null; this.user.focus = 0; man({ real: o.lines ? 0 : 1, ex: o.lines ? 0 : this.manual?.ex }); this.sound("build");   // lines: kaplama işlenir ama çizim teknik kalır, render ayrıca alınır
       const n = paintNames(q); return say(q.real ? (it ? `${it.name} kendi renginde.` : "Kendi renklerine döndü.") : it ? `${it.name} ${n.toLocaleLowerCase("tr")} renginde. Yalnız ekrandaki önizleme değişti.` : q.add ? `${n} ekledim. Yalnız ekrandaki önizleme değişti.` : `${n} renginde gösteriyorum. Yalnız ekrandaki önizleme değişti.`);
     }
     if (a === "reset") { this.manual = null; this.hold = 0; this.hot = null; this.user = { yaw: 0, pitch: 0, zoom: 1, spin: false, focus: 0 }; this.go("line"); return say("Görünümü sıfırladım."); }
     if (a === "list") { if (!this.list.length) await this.refresh(); return say(this.list.length ? `${this.list.length} proje var: ${this.list.slice(0, 6).map((p) => p.name).join(", ")}.` : "Henüz kayıtlı proje yok, efendim.", !!this.list.length); }
     return say("Bu komutu tanımadım, efendim.", false);
   }
+  // ------------------------------------------------- film odaları (proje akışı: js/akis.js; çizimleri os-oda.js)
+  /** Gövdesi olan yüz: projenin 3D gövdesi ya da 3D tasarımın kendisi; yoksa null */
+  bedenC() { const f = (c) => !!c && (c.prj.face === "body" || (c.prj.kind === "model" && !!c.prj.spec)); return f(this.at) ? this.at : f(this.at?.alt) ? this.at.alt : null; }
+  /** Gövdenin gerçek parçaları: [{ ad, cm3, alan, malzeme, baski }] (sahnesi kuruluysa) */
+  parcalar() { const c = this.bedenC(), sc = c?.sc; if (!sc || sc.flat) return []; const v = sc.cm3s(), a = sc.alanlar(), P = new Map((c.prj.spec?.parts || []).map((p) => [p.id, p])); return sc.parts.map((q) => ({ ad: q.label || q.name, cm3: v[q.index] || 0, alan: a[q.index] || 0, malzeme: q.lit ? "led" : q.material || "plastic", baski: P.get(q.id)?.print || "" })); }
+  /** { cm3, gram, mpa } — Dal penceresi (yapılandır) için */
+  govde() { const L = this.parcalar(); return L.length ? tart(L, this.bedenC()?.kat) : null; }
+  /** Film odası: çizim o sahneye geçer, sure saniye sonra ({}) ya da başka bir iş araya girince ({ kesildi: true }) biter; sonucu bir süre ekranda kalır. */
+  odaAc(ad, o = {}) {
+    this.odaKapat(); const sure = o.sure ?? { not: 2.4, render: 8.2, yerlestir: 5.2, boya: 5.4, galeri: 6.4, uret: 600 }[ad] ?? 6, q = { ad, o, sure, t0: this.time, t: 0, f: 0, bitti: false }; this.fx = null; this.hot = null; Object.assign(this.user, { yaw: 0, pitch: 0, zoom: 1, spin: false, focus: 0 }); this.v.build = this.v.wire = 1;
+    this.manual = { ex: 0, real: ad === "not" ? 0 : 1 }; this.hold = (ad === "not" ? 26 : Math.min(60, sure) + 55); this.oda = q; this.onChange(this, "oda"); this.onCmd?.("oda", { ad, sure });
+    return new Promise((ok) => { const son = setTimeout(() => q.bitir({}), sure * 1000 + 2500); q.bitir = (x = {}) => { if (q.bitti) return; q.bitti = true; clearTimeout(son); ok(x); }; });
+  }
+  odaKapat() { const q = this.oda; if (!q) return; this.oda = null; q.bitir({ kesildi: true }); this.onChange(this, "oda"); }
+  /** Proje akışı sürerken sıradaki projeye kendiliğinden geçilmez */
+  tut(ms = 12 * 60e3) { this.sabit = performance.now() + ms; }
+  /**
+   * Render: gövde, kaplamasıyla, ekran dışında büyük bir resme geçiş geçiş çizilir; her geçiş bir pikselden az kayıktır, üst üste bindikçe kenarlar
+   * pürüzsüzleşir. → { n, i, cv, adim(): bir geçiş daha (bittiyse false), son(): PNG/JPEG (Blob) } | null. İlerleme gerçektir: i / n.
+   */
+  resimAc({ w = 2400, h = 1800, n = 16, ad = "", alt = "", tur = "image/png" } = {}) {
+    const c = this.bedenC() || this.at, sc = c?.sc, E = engineNow(); if (!sc || sc.flat || !E || (sc.T && E.T !== sc.T)) return null;
+    const yap = () => { const x = document.createElement("canvas"); x.width = w; x.height = h; return [x, x.getContext("2d")]; }, [cv, g] = yap(), [ust, t] = yap(), k = h / 1800, was = [E.canvas.width, E.canvas.height];
+    const cam = { yaw: 0.66, pitch: 0.24, fov: 20, t: sc.center(0) }; Object.assign(cam, fitCam(sc, cam, w, h, [w * 0.12, h * 0.07, w * 0.76, h * 0.74])); const yer = Math.min(h * 0.88, cam.oy + h / 2 + (cam.rect ? (cam.rect[3] - cam.rect[1]) / 2 : h * 0.37) + 4);
+    const zemin = (() => {   // stüdyo: koyu petrol duvar, ışıklı zemin halkası, gövdenin gölgesi
+      const [z, q] = yap(); let s = q.createLinearGradient(0, 0, w * 0.16, h); for (const [a, r] of [[0, "#07131d"], [0.5, "#17485f"], [0.8, "#0d2a3b"], [1, "#050d15"]]) s.addColorStop(a, r); q.fillStyle = s; q.fillRect(0, 0, w, h);
+      q.save(); q.translate(w / 2, yer); q.scale(1, 0.2); s = q.createRadialGradient(0, 0, 0, 0, 0, w * 0.4); for (const [a, r] of [[0, "rgba(200,244,255,.6)"], [0.45, "rgba(90,190,226,.34)"], [1, "rgba(90,190,226,0)"]]) s.addColorStop(a, r); q.fillStyle = s; q.beginPath(); q.arc(0, 0, w * 0.4, 0, TAU); q.fill(); q.lineWidth = 7 * k; for (const [r, a] of [[0.27, 0.75], [0.33, 0.34], [0.385, 0.2]]) { q.strokeStyle = `rgba(214,246,255,${a})`; q.beginPath(); q.arc(0, 0, w * r, 0, TAU); q.stroke(); }
+      s = q.createRadialGradient(0, 0, 0, 0, 0, w * 0.2); s.addColorStop(0, "rgba(2,8,13,.8)"); s.addColorStop(1, "rgba(2,8,13,0)"); q.fillStyle = s; q.beginPath(); q.arc(0, 0, w * 0.2, 0, TAU); q.fill(); q.restore(); return z;
+    })();
+    const halton = (i, b) => { let f = 1, r = 0; for (; i > 0; i = Math.floor(i / b)) { f /= b; r += f * (i % b); } return r - 0.5; }, kapla = c.coat ? { from: null, to: c.coat, sweep: 1 } : null;
+    const q = { n, i: 0, cv, adim: () => {
+      if (q.i >= n) return false; t.globalCompositeOperation = "source-over"; t.drawImage(zemin, 0, 0); this.paint(t, w, h, { ...cam, ox: cam.ox + halton(q.i + 1, 2), oy: cam.oy + halton(q.i + 1, 3) }, { sc, mode: "real", time: 0, spin: 0, glow: 0, paint: kapla }); q.i++; g.globalAlpha = 1 / q.i; g.drawImage(ust, 0, 0); g.globalAlpha = 1; return q.i < n;
+    }, birak: () => E.boyut(...was), son: () => {
+      q.birak(); if (ad) { g.fillStyle = "rgba(240,248,252,.95)"; g.fillRect(w * 0.055, h * 0.905, 8 * k, 88 * k); g.font = `600 ${Math.round(72 * k)}px ${COND}`; g.fillText(up(ad), w * 0.055 + 30 * k, h * 0.905 + 50 * k, w * 0.7); g.font = `500 ${Math.round(33 * k)}px ${COND}`; g.fillStyle = "rgba(206,230,240,.88)"; g.fillText(alt, w * 0.055 + 30 * k, h * 0.905 + 88 * k, w * 0.84); }
+      return new Promise((ok) => cv.toBlob(ok, tur, 0.9));
+    } }; return q;
+  }
+  /** Kaydedilmiş kaplama basamakları ekrana döner ("v1'e dön") */
+  kaplaKat(kat) { const c = this.bedenC() || this.at; if (!c?.sc || c.sc.flat) return false; const old = c.coat || null, now = katla(c.sc.parts, kat, (ad) => this.findPart(ad, c.sc)?.hot || null); c.kat = (kat || []).slice(); c.coat = now; this.odaKapat(); if (this.at === c) { this.coat = old || now ? { from: old, to: now, at: this.time } : null; this.hot = null; this.user.focus = 0; this.manual = { ex: 0, real: 1 }; this.hold = 40; this.onChange(this, "view"); } return true; }
   /** "Ateşle": projenin kendi efekti ekranda oynar (şarj, atış, soğuma). */
   async fire() {
     await this.adopting?.catch?.(() => {}); const e = this.prj?.effect; if (!e) return { ok: false, none: true, text: "Bu projenin ateşleme efekti yok, efendim." };
@@ -197,8 +244,8 @@ export class Bench {
     const L = this.prj?.circuit?.layout, board = L?.items[0].id, nm = (q) => L.items.find((x) => x.id === q)?.name || q;
     return [...new Set(this.pinsOf(id).filter((p) => !POWER.test(p[0]) && !POWER.test(p[2])).map((p) => (p[1] === board ? p[2] : nm(p[1]))))].slice(0, 4).join(" · ");
   }
-  findPart(q) {
-    const f = fold(q).split(" ").filter((w) => w.length > 1), sc = this.sc; if (!f.length) return null;
+  findPart(q, sc = this.sc) {
+    const f = fold(q).split(" ").filter((w) => w.length > 1); if (!f.length) return null;
     const score = (s) => { const w = fold(s).split(" "); return f.reduce((n, x) => n + (w.some((y) => y === x || (x.length > 2 && (y.startsWith(x.slice(0, Math.max(3, x.length - 2))) || (y.length > 2 && x.startsWith(y))))) ? 1 : 0), 0) / f.length; };
     const best = (l, g) => l.reduce((m, x) => { const s = score(g(x)); return s > m.s ? { s, x } : m; }, { s: 0.45, x: null }).x;
     if (!sc) { const c = best(this.prj?.code || [], (x) => x.name); return c ? { name: c.name, info: `${c.text.split("\n").length} satır ${c.lang}.`, hot: { file: c.name } } : null; }
@@ -216,11 +263,12 @@ export class Bench {
     if (time <= this.time && this.time - time < 5) return; const dt = this.time ? clamp(time - this.time, 0, 0.1) : 0; this.pump();
     this.time = time; this.t += dt; const v = this.v, u = this.user, calm = still();
     if (this.hold > 0 && (this.hold -= dt) <= 0) { this.manual = null; this.hot = null; u.spin = false; u.focus = 0; u.zoom = 1; u.yaw = u.pitch = 0; this.go("line"); }
+    if (this.oda) { const q = this.oda; q.t = time - q.t0; q.f = clamp(q.t / q.sure, 0, 1); if (!q.bitti && (q.f >= 1 || calm)) q.bitir({}); if (!this.manual) this.odaKapat(); }
     const w = this.work, busyBuild = w && this.prj?.draft;
     if (!this.manual && !calm) {
       if (this.phase === "build" ? this.t > PHASES.build[1] : !w && this.t > PHASES[this.phase][1]) {
-        if (this.phase === "rest" && this.at?.alt && !this.laps && !this.hold && !busyBuild) { this.laps = 1; this.go("line"); this.face("", { by: "", fresh: true }); }   // aynı projenin öbür yüzü
-        else if (this.phase === "rest" && ++this.laps >= 1 && this.auto && this.list.length > 1 && !this.hold) { this.laps = 0; this.select((this.i + 1) % this.list.length); }
+        if (this.phase === "rest" && this.at?.alt && !this.laps && !this.hold && !busyBuild && !(this.sabit > performance.now())) { this.laps = 1; this.go("line"); this.face("", { by: "", fresh: true }); }   // aynı projenin öbür yüzü
+        else if (this.phase === "rest" && ++this.laps >= 1 && this.auto && this.list.length > 1 && !this.hold && !(this.sabit > performance.now())) { this.laps = 0; this.select((this.i + 1) % this.list.length); }
         else if (!busyBuild) this.go(this.sc ? NEXT[this.phase] : this.phase === "build" ? "line" : this.phase === "line" ? "rest" : "line");
       }
     }

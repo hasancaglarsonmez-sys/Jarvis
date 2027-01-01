@@ -72,6 +72,7 @@
 "pi_run",
 "pi_status",
 "press_keys",
+"project_file",
 "read_file",
 "read_screen_text",
 "recall",

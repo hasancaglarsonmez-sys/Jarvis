@@ -840,15 +840,40 @@ def create_app(core: "JarvisCore") -> FastAPI:
             await core.job_done(job)
 
     # ------------------------------------------------------------ projeler
+    def private(path: str) -> bool:
+        """Dosya "gizli" işaretli bir projede mi? (tools/proje_kayit.py) Böyle projeler yalnız bu bilgisayarda görünür."""
+        from ..tools import proje_kayit
+        root, p = core.cfg.workspace_dir.resolve(), (core.cfg.workspace_dir / path).resolve()
+        return any(proje_kayit.gizli(d) for d in (p, *p.parents) if root in d.parents)
+
     @app.get("/api/projects", dependencies=[Depends(auth)])
-    async def projects():
-        return await asyncio.to_thread(list_projects, core.cfg.workspace_dir)
+    async def projects(request: Request):
+        return await asyncio.to_thread(list_projects, core.cfg.workspace_dir, is_trusted_local(request))
+
+    @app.get("/api/projects/ortak", dependencies=[Depends(auth)])
+    async def shared_projects():
+        """Telefonda da durması istenen projeler, metin dosyalarıyla"""
+        from ..tools import proje_kayit
+        return {"items": await asyncio.to_thread(proje_kayit.ortaklar, core.cfg.workspace_dir)}
+
+    @app.post("/api/projects/kayit", dependencies=[Depends(auth)])
+    async def project_record(body: dict[str, Any], request: Request):
+        """Konuşarak yürütülen projenin dosyası: aç, oku, yaz, render sürümü, üretim çıktıları (js/akis.js)"""
+        from ..tools import proje_kayit
+        if not is_trusted_local(request) and any(private(str(body.get(k))) for k in ("yol", "temel") if body.get(k)):
+            raise HTTPException(404, "Proje yok")
+        try:
+            return await asyncio.to_thread(proje_kayit.yap, core.cfg.workspace_dir, body)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except OSError as e:
+            raise HTTPException(500, f"Dosya yazılamadı: {e.strerror or e}")
 
     @app.get("/api/projects/file", dependencies=[Depends(auth)])
-    async def project_file(path: str):
+    async def project_file(path: str, request: Request):
         root = core.cfg.workspace_dir.resolve()
         target = (root / path).resolve()
-        if root not in target.parents or not target.is_file():
+        if root not in target.parents or not target.is_file() or (not is_trusted_local(request) and private(path)):
             raise HTTPException(404, "Dosya yok")
         if target.stat().st_size > 2_000_000:
             raise HTTPException(413, "Dosya çok büyük")
@@ -1042,8 +1067,9 @@ def system_stats(core) -> dict:
     }
 
 
-def list_projects(workspace: Path) -> list[dict]:
-    """Çalışma klasöründeki projeler (arduino/<ad>/ ve diğer üst klasörler)."""
+def list_projects(workspace: Path, local: bool = True) -> list[dict]:
+    """Çalışma klasöründeki projeler (arduino/<ad>/ ve diğer üst klasörler). local: False ise "gizli" projeler listelenmez."""
+    from ..tools import proje_kayit
     out: list[dict] = []
     if not workspace.exists():
         return out
@@ -1055,6 +1081,8 @@ def list_projects(workspace: Path) -> list[dict]:
     dirs += [(d, "klasör") for d in workspace.iterdir()   # dallar/ proje değil, kayıtlı programlar (tools/dal.py)
              if d.is_dir() and d.name not in (*grouped, "dallar") and not d.name.startswith(".")]
     for d, kind in sorted(dirs, key=lambda x: -x[0].stat().st_mtime)[:60]:
+        if not local and proje_kayit.gizli(d):
+            continue
         meta: dict = {}
         pj = d / "project.json"
         if pj.is_file():
@@ -1064,7 +1092,7 @@ def list_projects(workspace: Path) -> list[dict]:
                 meta = {}
         files = []
         for f in sorted(d.rglob("*")):
-            if any(p.startswith(".") or p in ("build", "__pycache__", "node_modules")
+            if any(p.startswith(".") or p in ("build", "__pycache__", "node_modules", "uretim")
                    for p in f.relative_to(d).parts):
                 continue
             try:
@@ -1079,6 +1107,7 @@ def list_projects(workspace: Path) -> list[dict]:
         out.append({
             "name": meta.get("name") or d.name, "board": meta.get("board", ""), "kind": kind,
             "description": meta.get("description", ""), "fire": bool(meta.get("effect")),
+            **({"bos": True} if meta.get("bos") and not meta.get("components") else {}), **({"gizli": True} if proje_kayit.gizli(d) else {}),
             "path": d.relative_to(workspace).as_posix(),
             "mtime": max((f["mtime"] for f in files), default=int(d.stat().st_mtime)),
             "files": files,

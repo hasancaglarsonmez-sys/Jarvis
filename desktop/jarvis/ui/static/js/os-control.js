@@ -70,7 +70,7 @@ export function screenControl(d) {
       case "project_steps": return ready().then(() => steps(t || m));
       case "brief": if (!d.care?.()) fail("Günün özeti bu ekranda hazırlanamıyor, efendim."); return d.care().brief(/^(morning|night|leave|back)$/.test(m) ? m : "");
       case "quiet": if (!d.care?.()) fail("Bu ekranda ayarlanamıyor, efendim."); return d.care().hush(/^(off|kapal[ıi]|kapat)$/i.test(m) ? 0 : Math.min(1440, Math.max(5, Math.round(+ev.n || 60))));
-      case "project_paint": return ready().then(async () => { const q = !ev.dal && !t && d.malzeme?.(String(ev.color || m || "")); if (q) return q; const text = await cmd("paint", { color: String(ev.color || m || ""), part: t }); stage(); return text; });
+      case "project_paint": return ready().then(async () => { const q = !ev.dal && !t && d.malzeme?.(String(ev.color || m || "")); if (q) return q; const text = await cmd("paint", { color: String(ev.color || m || ""), part: t, ...(ev.lines ? { lines: true } : {}) }); if (!ev.lines) stage(); return text; });
       case "project_part": return ready().then(async () => { const text = await cmd("part", t); stage(); return text; });
       case "open_app":
         if (/^(projeler(im)?|proje galerisi|galeri)$/i.test(t)) return control({ action: "projects" });

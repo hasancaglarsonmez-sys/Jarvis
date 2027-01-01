@@ -14,8 +14,10 @@ export const MALZEME = [
   { ad: "Çelik", soz: "çelik", sinif: "AISI 304", y: 8, e: 1425, d: 515, i: 16.2, g: 193 }, { ad: "Alüminyum", soz: "alüminyum", sinif: "6061-T6", y: 2.7, e: 617, d: 310, i: 167, g: 69 }, { ad: "Bakır", soz: "bakır", sinif: "Cu-ETP", y: 8.96, e: 1085, d: 220, i: 398, g: 117 },
   { ad: "Bronz", soz: "bronz", sinif: "CuSn8", y: 8.8, e: 950, d: 380, i: 62, g: 110 }, { ad: "Pirinç", soz: "pirinç", sinif: "CuZn37", y: 8.44, e: 910, d: 330, i: 120, g: 110 }, { ad: "Krom", soz: "krom", sinif: "Cr", y: 7.19, e: 1907, d: 280, i: 94, g: 279 },
   { ad: "Karbon fiber", soz: "karbon", sinif: "epoksi, dokuma", y: 1.55, e: 0, d: 600, i: 5, g: 70 }, { ad: "Plastik", soz: "plastik", sinif: "PLA", y: 1.24, e: 155, d: 55, i: 0.13, g: 3.5 },
+  { ad: "Altın-titanyum", soz: "altın titanyum", sinif: "Ti-6Al-4V, TiN kaplı", y: 4.43, e: 1630, d: 950, i: 6.7, g: 114, birlesik: true },   // titanyum gövde, üstünde altın renkli sert titanyum nitrür
 ];
-export const malzemeBul = (s) => { const t = " " + sade(s) + " "; return MALZEME.filter((m) => t.includes(" " + sade(m.soz))).sort((a, b) => t.indexOf(" " + sade(a.soz)) - t.indexOf(" " + sade(b.soz)))[0] || null; };
+/** Sözde geçen ilk malzeme; aynı yerde iki ad varsa uzunu ("altın titanyum", altın değil) */
+export const malzemeBul = (s) => { const t = " " + sade(s).replace(/-/g, " ").replace(/\s+/g, " ") + " ", yer = (m) => t.indexOf(" " + sade(m.soz)); return MALZEME.filter((m) => yer(m) >= 0).sort((a, b) => yer(a) - yer(b) || b.soz.length - a.soz.length)[0] || null; };
 
 const hata = (s) => { throw new Error(s); };
 const URL_RE = /^(?:https?:\/\/|www\.)\S+$|^[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|io|dev|edu|gov|tr|co|app|ai|tv|me|info)(?:\/\S*)?$/i, YOL_RE = /[\\/]|\.[a-z0-9]{1,5}$/i;
@@ -163,6 +165,11 @@ T("kapla", "proje", "KAPLA", [["malzeme", "Malzeme ya da renk", "ad", { ist: tru
   const s = d.malzeme || yazi(c.girdi?.malzeme) || g0(c); if (!s) hata("Hangi malzeme? Önüne bir malzeme penceresi bağlayın"); const t = await c.h.ekran({ action: "project_paint", color: s, target: d.parça || "" }), m = malzemeBul(s), p = await c.h.proje(), kg = m && p?.hacim && !d.parça ? (p.hacim * m.y) / 1000 : 0;   // hacim cm³
   const a = kg ? (kg >= 1 ? `${sayiYaz(+kg.toFixed(2))} kilogram` : `${Math.round(kg * 1000)} gram`) : ""; return { yazi: `${p?.ad || "Proje"} ${kucuk(m?.ad || s)} oldu${a ? `; dolu dökülürse ${a} gelir` : ""}`, malzeme: m?.ad || s, ağırlık: a, proje: p?.ad || "", mesaj: t };
 }, { soz: ["boya", "malzemesini değiştir"], ver: { malzeme: "", ağırlık: "", proje: "" }, kanal: "proje", enaz: 2600 });
+T("yapılandır", "proje", "YAPILANDIR", [["malzeme", "Malzeme", "ad", { ist: true }], ["parça", "Yalnız bu parça", "ad", { ist: true }]], "Gövdenin malzemesini değiştirir; önceki ve yeni ağırlığını, dayanımını hesaplar. Çizim teknik kalır, render ayrıca alınır", "yapılandır titanyum", async (d, c) => {
+  const s = d.malzeme || yazi(c.girdi?.malzeme) || g0(c), m = malzemeBul(s); if (!m) hata(s ? `“${s}” malzemesi bilinmiyor (${MALZEME.map((x) => x.soz).join(", ")})` : "Hangi malzeme? Önüne bir malzeme penceresi bağlayın"); const p0 = await c.h.proje(); if (!p0) hata("Ekranda proje yok"); if (!p0.govde) hata(`${p0.ad} projesinde kaplanacak bir gövde yok`);
+  await c.h.ekran({ action: "project_paint", color: m.soz, target: d.parça || "", lines: true }); const kg = (g) => (g >= 1000 ? `${sayiYaz(+(g / 1000).toFixed(2))} kilogram` : `${Math.round(g)} gram`), yeni = p0.govde * m.y, once = p0.agirlik || 0, k = p0.dayanim ? m.d / p0.dayanim : 1;
+  return { yazi: d.parça ? `${d.parça} ${kucuk(m.ad)} oldu` : `${p0.ad} gövdesi ${kucuk(m.ad)}: ${kg(yeni)}${k >= 1.15 ? `, ${sayiYaz(+k.toFixed(k >= 10 ? 0 : 1))} kat dayanıklı` : ""}`, malzeme: m.ad, ağırlık: d.parça ? "" : kg(yeni), önce: once ? kg(once) : "", dayanım: `${m.d} MPa`, proje: p0.ad };
+}, { soz: ["yeniden yapılandır", "metali değiştir"], ver: { malzeme: "", ağırlık: "", önce: "", dayanım: "", proje: "" }, kanal: "proje", girer: "malzeme", enaz: 3000 });
 T("render", "proje", "RENDER", [], "Projenin gerçek görünümünü çizer", "render", gorunum("render"), { soz: ["render al", "gerçek görünüm"], kanal: "proje", enaz: 3200 });
 T("patlat", "proje", "PATLAT", [], "Projeyi parçalarına ayırır", "patlat", gorunum("explode"), { soz: ["parçala", "parçalarına ayır"], kanal: "proje", enaz: 2200 });
 T("birleştir", "proje", "BİRLEŞTİR", [], "Parçaları yeniden birleştirir", "birleştir", gorunum("assemble"), { soz: ["topla"], kanal: "proje", enaz: 2000 });

@@ -3,6 +3,7 @@
 
 /** [kimlik, ad, kök (ek almış hâlleri de yakalar), doğrusal RGB, metallik] */
 const LIST = [
+  ["altintitan", "ALTIN-TİTANYUM", "alt[ıi]n(?: |-)?titanyum", [1, 0.63, 0.26], 1],   // titanyum gövde, altın renkli titanyum nitrür kaplama
   ["altin", "ALTIN", "alt[ıi]n", [1, 0.56, 0.19], 1], ["gumus", "GÜMÜŞ", "g[üu]m[üu]ş", [0.93, 0.93, 0.9], 1], ["krom", "KROM", "krom", [0.62, 0.65, 0.68], 1], ["celik", "ÇELİK", "çeli[kğ]", [0.42, 0.45, 0.48], 1],
   ["bakir", "BAKIR", "bak[ıi]r", [0.93, 0.43, 0.27], 1], ["bronz", "BRONZ", "bronz", [0.62, 0.35, 0.13], 1], ["titanyum", "TİTANYUM", "titanyum", [0.36, 0.33, 0.29], 1], ["karbon", "KARBON", "karbon", [0.016, 0.018, 0.021], 0.35],
   ["aluminyum", "ALÜMİNYUM", "al[üu]minyum", [0.74, 0.76, 0.78], 1], ["pirinc", "PİRİNÇ", "pirin[çc]", [0.79, 0.55, 0.2], 1], ["plastik", "PLASTİK", "plasti[kğ]", [0.58, 0.6, 0.62], 0.04],
@@ -19,7 +20,8 @@ const REAL = /(?:^| )(?:gerçek|kendi|orijinal|asıl|eski|boyasız|sıfırla|kal
  */
 export function parsePaint(text) {
   const s = String(text ?? "").toLocaleLowerCase("tr").replace(/i̇/g, "i").replace(/\s+/g, " ").trim(); if (!s) return null;
-  const hit = PAINTS.map((p) => ({ p, at: s.replace(/^\+\s*/, "").search(p.re) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at).map((x) => x.p);
+  const hit = []; let q = s.replace(/^\+\s*/, ""); for (const p of PAINTS) { const m = p.re.exec(q); if (m) { hit.push({ p, at: m.index }); if (p === PAINTS[0]) q = q.slice(0, m.index) + " ".repeat(m[0].length) + q.slice(m.index + m[0].length); } }   // "altın titanyum" tek bir kaplamadır
+  hit.sort((a, b) => a.at - b.at).forEach((x, i) => (hit[i] = x.p));
   if (!hit.length) return REAL.test(s) ? { real: true } : null; return { colors: hit.slice(0, 2), add: ADD.test(s) && hit.length === 1 };
 }
 

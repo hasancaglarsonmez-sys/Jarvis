@@ -1,8 +1,8 @@
 // Telefonda arka plan işleri: uzun süren araç Canlı Mod konuşmasını bekletmez (PC'deki eşi: jarvis/agent/jobs.py).
 // İş birkaç saniyede bitmezse model "arka planda sürüyor" yanıtını alır, konuşma sürer; bitince sonucu söylenir.
 export const SLOW_WAIT_MS = 7000, QUICK_WAIT_MS = 45000, KEEP = 20;
-const SLOW = new Set(["delegate_task", "make_project", "make_3d_model", "design_3d", "ad_create", "arduino_project", "simulate_circuit", "pi_python", "pi_run", "pc_task", "read_url"]);
-const TITLES = { delegate_task: "görev", make_project: "proje", make_3d_model: "3D model", design_3d: "3D model", ad_create: "reklam filmi", arduino_project: "devre projesi", simulate_circuit: "simülasyon", pc_task: "PC görevi", web_search: "araştırma", read_url: "sayfa", pi_run: "Raspberry Pi", pi_python: "Raspberry Pi", save_file: "dosya" };
+const SLOW = new Set(["delegate_task", "make_project", "project_file", "make_3d_model", "design_3d", "ad_create", "arduino_project", "simulate_circuit", "pi_python", "pi_run", "pc_task", "read_url"]);
+const TITLES = { delegate_task: "görev", make_project: "proje", project_file: "atölye", make_3d_model: "3D model", design_3d: "3D model", ad_create: "reklam filmi", arduino_project: "devre projesi", simulate_circuit: "simülasyon", pc_task: "PC görevi", web_search: "araştırma", read_url: "sayfa", pi_run: "Raspberry Pi", pi_python: "Raspberry Pi", save_file: "dosya" };
 export const isSlow = (name) => SLOW.has(name);
 const cut = (s, n) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "…" : s; };
 export function titleOf(name, args = {}) {
