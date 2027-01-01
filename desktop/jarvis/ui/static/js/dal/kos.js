@@ -42,7 +42,8 @@ export class Kosu {
     // tetiği başka olan ayrı dal bu kez çalışmaz; tetiği olmayan parçalar her başlatışta çalışır
     const say = this.parcalar(), kapali = new Set(); for (const g of say) { const t = [...g].filter((id) => tetikMi(this.by.get(id).tur)); if (t.length && !t.some((id) => acik.has(id))) for (const id of g) kapali.add(id); }
     this.acik = acik; const S = new Set(this.p.dugum.map((n) => n.id).filter((id) => (this.yalniz ? this.yalniz.has(id) : !kapali.has(id))));
-    for (const k of this.K) if (!S.has(k.a)) { k.akim = false; if (this.hazir?.has(k.a)) { this.degerler.set(k.a, deger(this.hazir.get(k.a))); k.akim = k.veri; } }   // çalışmayan girişin paneldeki değeri okunabilir for (const id of S) this.durum.get(id).durum = "bekle";
+    for (const k of this.K) if (!S.has(k.a)) { k.akim = false; if (this.hazir?.has(k.a)) { this.degerler.set(k.a, deger(this.hazir.get(k.a))); k.akim = k.veri; } }   // çalışmayan girişin paneldeki değeri okunabilir
+    for (const id of S) this.durum.get(id).durum = "bekle";
     let coktu = null; try { await this.yurut(S); } catch (e) { coktu = e; }
     this.t1 = this.h.simdi(); const D = [...this.durum].filter(([, s]) => s.durum === "hata" && !s.tutuldu).map(([id, s]) => ({ id, satir: this.by.get(id).satir, yazi: `${this.by.get(id).id}: ${s.hata}` })), dur = this.ctrl.signal.aborted && !this.erken;
     if (coktu) D.push({ id: "", satir: 0, yazi: coktu.message }); for (const s of this.durum.values()) if (s.durum === "is" || s.durum === "bekle") { s.durum = dur ? "dur" : "atla"; s.t1 = this.t1; }
@@ -79,7 +80,7 @@ export class Kosu {
     if (this.tut?.has(id)) { const v = deger(this.tut.get(id)); this.degerler.set(id, v); this.isle(id, "tamam", { not: "", eski: true }); this.akit(id, t.dongu ? "bitince" : v.kapi || onKapi(n.tur), v); return; }
     let v = null, zaman = 0; this.isle(id, "is", { not: "" }); const bas = this.h.simdi(), get = (y) => this.al(y, id, girdi);
     try {
-      if (t.ara && !this.acik.has(id)) { await this.h.sayac?.(id); this.degerler.set(id, { yazi: "" }); this.isle(id, "tamam", { not: "" }); for (const k of this.cik.get(id)) k.akim = false; return; }   // sayaç kuruldu: ardındakiler süre dolunca
+      if (t.ara && !this.acik.has(id)) { await this.h.ara?.(id, girdi); this.degerler.set(id, { yazi: "" }); this.isle(id, "tamam", { not: "" }); for (const k of this.cik.get(id)) k.akim = false; return; }   // sayaç kuruldu, araç değeri aldı: ardındakiler süre dolunca ya da araç değer verince
       if (tetikMi(n.tur)) v = this.ilk ? { ...this.ilk } : { yazi: n.tur === "söz" ? n.d.sözler?.[0] || "" : "" };
       else if (t.dongu) v = await this.dongu(id, n, girdi, get);
       else if (t.son) { this.erken = true; v = { yazi: "" }; }

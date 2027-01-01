@@ -2,18 +2,17 @@
 // Jarvis OS penceresinde, telefonun sahne sayfasında, sohbet kartında, tam ekranda ve 2. monitörde aynı görünüm kullanılır.
 
 import { animate, canvasFitter, perfLevel } from "../perf.js";
-import { COND, TAU, clamp } from "../os-draw.js";
+import { clamp } from "../os-draw.js";
 import { play } from "../sfx.js";
+import { BEYAZ, CY, KIR, cizgiCiz, ibreCiz, iki, rgba, saat, sayacCiz, sayiKisa, sutunCiz } from "./cizim.js";
 import { sayiYaz, yazi } from "./deger.js";
 import { satirMetni } from "./hafiza.js";
 
-const CY = "#57d8ef", BEYAZ = "#f4fbff", KIR = "#ff6a5e", EN_AZ = 138, SATIR = 46, ARA = 7;
+const EN_AZ = 138, SATIR = 46, ARA = 7;
 /** Parçaların yeri: [sütun, satır]; 0 satır: içeriği kadar */
 const YER = { düğme: [1, 1], anahtar: [1, 1], ışık: [1, 1], renk: [1, 1], sürgü: [2, 1], kutu: [2, 1], seçim: [2, 1], çubuk: [2, 1], sayı: [1, 2], gösterge: [1, 3], sayaç: [1, 3], grafik: [2, 3], yazı: [2, 0], liste: [2, 0], tablo: [2, 0], resim: [2, 4], yapılacaklar: [2, 5], notlar: [2, 4] };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const md = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>"), buyuk = (s) => String(s ?? "").toLocaleUpperCase("tr"), iki = (n) => String(n).padStart(2, "0");
-const rgba = (h, a) => { const n = parseInt(String(h).slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
-const sayiKisa = (v) => (Math.abs(v) >= 1e6 ? sayiYaz(+(v / 1e6).toFixed(2)) + " Mn" : sayiYaz(+(Math.abs(v) >= 1000 ? v.toFixed(0) : Math.abs(v) >= 100 ? v.toFixed(1) : v.toFixed(2)))), saat = (t) => { const d = new Date(t); return `${iki(d.getHours())}:${iki(d.getMinutes())}:${iki(d.getSeconds())}`; };
+const md = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>"), buyuk = (s) => String(s ?? "").toLocaleUpperCase("tr");
 export const sureDk = (ms) => { const s = Math.ceil(ms / 1000), h = Math.floor(s / 3600); return (h ? h + ":" : "") + `${h ? iki(Math.floor(s / 60) % 60) : Math.floor(s / 60)}:${iki(s % 60)}`; };
 
 /** Parçanın ızgaradaki boyu (c: sütun sayısı, n: içerik satırı) */
@@ -35,49 +34,6 @@ export function panelBoy(m) {
   const P = m.bolum.flatMap((b) => b.parca), tahmin = (w) => (w.tur === "yazı" ? 2 : w.tur === "liste" || w.tur === "tablo" ? 5 : 0), baslik = m.bolum.filter((b) => b.ad).length; let en = null; const enAz = P.length > 1 ? 2 : YER[P[0]?.tur]?.[0] > 1 ? 3 : 2;
   for (let c = enAz; c <= Math.max(enAz, Math.min(6, P.reduce((t, w) => t + parcaYeri(w, 6, tahmin(w))[0], 0))); c++) { let israf = 0; const satir = m.bolum.reduce((t, b) => { const D = bolumDiz(b.parca, c, tahmin); b.parca.forEach((w, i) => { const [s, r] = parcaYeri(w, c, tahmin(w)), [, , en, boy] = D.yer[i]; israf += (en * boy - s * r) * (r === 1 && boy > 1 ? 1.5 : ESNER.has(w.tur) ? 0.3 : 0.8); }); return t + D.satir; }, 0), w = c * (EN_AZ + 14) + (c - 1) * ARA + 30, h = satir * (SATIR + ARA) + baslik * 27 + (m.bolum.length - 1) * 9 + 20 + 24 + 44, puan = Math.abs(Math.log(w / h / 1.35)) + Math.max(0, h - 760) / 260 + (israf / (satir * c)) * 2.2; if (!en || puan < en.puan - 1e-6) en = { puan, sutun: c, satir, baslik, w, h }; }
   return en || { sutun: 2, satir: 2, baslik: 0, w: 340, h: 220 };
-}
-
-// ---------------------------------------------------------------- tuval çizimleri (px: bir ekran noktası × ölçek)
-function yay(g, cx, cy, r, a, b, kal, renk) { if (!(r > 0)) return; g.strokeStyle = renk; g.lineWidth = kal; g.beginPath(); g.arc(cx, cy, r, a, b); g.stroke(); }
-function rakam(g, s, x, y, en, boy, renk = BEYAZ) { g.font = `700 ${boy}px ${COND}`; const w = g.measureText(s).width, k = w > en ? en / w : 1; if (k < 1) g.font = `700 ${boy * k}px ${COND}`; g.fillStyle = renk; g.fillText(s, x, y); return boy * k; }
-
-/** Yuvarlak gösterge: bölmeli halka, çentikler, uyarı yayı, ortada sayı */
-export function ibreCiz(g, W, H, px, { f = null, metin = "–", birim = "", uyari = false, sinir = null, renk = CY, uc = null, t = 0 } = {}) {
-  const A0 = TAU * 0.375, AT = TAU * 0.75, r = Math.min(W / 2 - 5 * px, (H - 5 * px) / 1.74), cx = W / 2, cy = 3 * px + r, ana = uyari ? KIR : renk, N = Math.max(26, Math.min(64, Math.round(r / px / 1.45))), ar = AT / N;
-  for (let i = 0; i <= 54; i++) { const a = A0 + (AT * i) / 54, b = i % 9 === 0, r1 = r - (b ? 5.2 : 3) * px; g.strokeStyle = b ? "rgba(214,240,250,.85)" : "rgba(150,196,214,.42)"; g.lineWidth = (b ? 1.5 : 1) * px; g.beginPath(); g.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); g.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); g.stroke(); }
-  if (sinir !== null) { const [s, q] = sinir; yay(g, cx, cy, r - 7.4 * px, A0 + AT * s, A0 + AT * q, 1.7 * px, "rgba(255,92,80,.85)"); }
-  const rk = r - 13.5 * px, kal = Math.min(9.5 * px, r * 0.15), n = f === null ? 0 : Math.round(clamp(f, 0, 1) * N);
-  for (let i = 0; i < N; i++) { const yan = i < n, k = n > 1 ? i / (n - 1) : 1; yay(g, cx, cy, rk, A0 + ar * i + ar * 0.12, A0 + ar * (i + 1) - ar * 0.12, kal, yan ? rgba(ana, 0.42 + 0.58 * k) : "rgba(104,158,184,.17)"); }
-  if (f !== null) { const a = A0 + AT * clamp(f, 0, 1); g.save(); g.shadowColor = rgba(ana, 0.9); g.shadowBlur = 11 * px; yay(g, cx, cy, rk - kal * 0.5 - 2.6 * px, A0, Math.max(A0 + 0.02, a), 1.5 * px, rgba(ana, 0.95)); yay(g, cx, cy, rk, a - 0.05, a, kal + 3 * px, BEYAZ); g.restore();
-    const ru = rk - kal * 0.5 - 5.5 * px; g.fillStyle = BEYAZ; g.beginPath(); g.moveTo(cx + Math.cos(a) * ru, cy + Math.sin(a) * ru); for (const q of [-0.09, 0.09]) g.lineTo(cx + Math.cos(a + q) * (ru - 7 * px), cy + Math.sin(a + q) * (ru - 7 * px)); g.fill(); }
-  const ri = rk - kal * 0.5 - 15 * px; if (ri > 14 * px) { g.save(); g.setLineDash([2 * px, 5 * px]); g.lineDashOffset = -t * 7 * px; yay(g, cx, cy, ri, 0, TAU, 1.1 * px, "rgba(142,196,216,.5)"); g.restore(); yay(g, cx, cy, ri, t * 0.5, t * 0.5 + 0.7, 1.7 * px, rgba(ana, 0.75)); }
-  g.textAlign = "center"; g.textBaseline = "alphabetic"; const fs = Math.max(14 * px, r * 0.56); if (uyari) { g.shadowColor = KIR; g.shadowBlur = 12 * px; } rakam(g, metin, cx, cy + fs * 0.3, Math.max(ri * 1.72, r * 0.9), fs, uyari ? "#ffd9d4" : BEYAZ); g.shadowBlur = 0;
-  if (birim) { g.font = `600 ${Math.max(9.5 * px, r * 0.17)}px ${COND}`; g.fillStyle = uyari ? KIR : "#a9dcec"; g.fillText(birim, cx, cy + fs * 0.3 + Math.max(12 * px, r * 0.21)); }
-  if (uc && r > 44 * px) { g.font = `600 ${8.6 * px}px ${COND}`; g.fillStyle = "rgba(186,216,228,.85)"; const y = cy + Math.sin(A0) * r + 2 * px; g.textAlign = "left"; g.fillText(uc[0], cx + Math.cos(A0) * r + 8 * px, y + 1 * px); g.textAlign = "right"; g.fillText(uc[1], cx - Math.cos(A0) * r - 8 * px, y + 1 * px); }
-}
-/** Geri sayım halkası */
-export function sayacCiz(g, W, H, px, { f = 1, metin = "0:00", durum = "dur", renk = CY, t = 0 } = {}) {
-  const r = Math.min(W / 2, H / 2) - 5 * px, cx = W / 2, cy = H / 2, son = f < 0.12 && durum === "calis", ana = son ? KIR : renk, N = 60, a0 = -TAU / 4, ar = TAU / N, n = Math.ceil(clamp(f, 0, 1) * N); for (let i = 0; i < N; i++) yay(g, cx, cy, r - 6 * px, a0 + ar * i + 0.018, a0 + ar * (i + 1) - 0.018, (i % 5 ? 7 : 10) * px, i < n ? rgba(ana, durum === "calis" ? 0.9 : 0.5) : "rgba(104,158,184,.17)");
-  yay(g, cx, cy, r, 0, TAU, 1 * px, "rgba(170,212,228,.5)"); const a = a0 + TAU * clamp(f, 0, 1); g.save(); g.shadowColor = ana; g.shadowBlur = 12 * px; yay(g, cx, cy, r - 6 * px, a - 0.05, a, 13 * px, BEYAZ); g.restore(); if (durum === "calis") { const q = t * TAU * 0.5; yay(g, cx, cy, r - 17 * px, q, q + 0.9, 1.6 * px, rgba(ana, 0.85)); yay(g, cx, cy, r - 17 * px, q + Math.PI, q + Math.PI + 0.9, 1.6 * px, rgba(ana, 0.85)); }
-  g.textAlign = "center"; g.textBaseline = "middle"; rakam(g, metin, cx, cy, r * 1.3, r * 0.56, durum === "ara" ? "#b9d3de" : BEYAZ);
-}
-/** Zamanla değişim: [an, sayı] çiftleri */
-export function cizgiCiz(g, W, H, px, { G = [], aralik = null, birim = "", renk = CY, now = 0, sinir = null, uyari = false, bak = -1 } = {}) {
-  const sol = W > 210 * px ? 30 * px : 6 * px, sag = 10 * px, ust = 9 * px, alt = 17 * px, w = W - sol - sag, h = H - ust - alt; if (G.length < 1) { g.font = `600 ${11 * px}px ${COND}`; g.fillStyle = "#86a9b8"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("değer bekleniyor", W / 2, H / 2); return; }
-  const V = G.map((x) => x[1]); let lo = Math.min(...V), hi = Math.max(...V); if (aralik) { lo = Math.min(...aralik); hi = Math.max(...aralik); } else { const e = (hi - lo) * 0.18 || Math.abs(hi) * 0.02 || 1; lo -= e; hi += e; } const t1 = Math.max(now, G.at(-1)[0]), sp = clamp(t1 - G[0][0], 60e3, 864e5), X = (t) => sol + w * (1 - (t1 - t) / sp), Y = (v) => ust + h * (1 - clamp((v - lo) / (hi - lo || 1), -0.02, 1.02)), ana = uyari ? KIR : renk;
-  g.lineWidth = Math.max(1, px * 0.9); g.font = `600 ${9.4 * px}px ${COND}`; g.textBaseline = "middle"; g.textAlign = "right"; const n = h > 84 * px ? 4 : 2; for (let i = 0; i <= n; i++) { const y = Math.round(ust + (h * i) / n) + 0.5; g.strokeStyle = i === n ? "rgba(206,234,244,.55)" : "rgba(140,190,210,.17)"; g.beginPath(); g.moveTo(sol, y); g.lineTo(W - sag, y); g.stroke(); if (sol > 20 * px) { g.fillStyle = "#b4d3df"; g.fillText(sayiKisa(hi - ((hi - lo) * i) / n), sol - 4 * px, y); } }
-  for (let i = 1; i < 8; i++) { const x = Math.round(sol + (w * i) / 8) + 0.5; g.strokeStyle = "rgba(140,190,210,.1)"; g.beginPath(); g.moveTo(x, ust); g.lineTo(x, ust + h); g.stroke(); }
-  if (sinir !== null && sinir > lo && sinir < hi) { g.save(); g.setLineDash([5 * px, 4 * px]); g.strokeStyle = "rgba(255,92,80,.8)"; g.beginPath(); g.moveTo(sol, Y(sinir)); g.lineTo(W - sag, Y(sinir)); g.stroke(); g.restore(); }
-  const yol = () => { let on = 0; g.beginPath(); for (const [t, v] of G) { const x = X(t); if (x < sol - 30 * px) continue; if (on && t - on > sp * 0.3) g.moveTo(x, Y(v)); else if (on) g.lineTo(x, Y(v)); else g.moveTo(Math.max(sol, x), Y(v)); on = t; } }; g.save(); g.beginPath(); g.rect(sol, 0, w + sag, H); g.clip(); const gr = g.createLinearGradient(0, ust, 0, ust + h); gr.addColorStop(0, rgba(ana, 0.42)); gr.addColorStop(1, rgba(ana, 0.02)); yol(); g.lineTo(X(G.at(-1)[0]), ust + h); g.lineTo(Math.max(sol, X(G[0][0])), ust + h); g.closePath(); g.fillStyle = gr; g.fill(); g.shadowColor = rgba(ana, 0.9); g.shadowBlur = 9 * px; g.strokeStyle = ana; g.lineWidth = 2.1 * px; g.lineJoin = "round"; yol(); g.stroke(); g.shadowBlur = 0; g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = 0.8 * px; yol(); g.stroke(); g.restore();
-  const [tz, vz] = G.at(-1), x = X(tz), y = Y(vz); g.fillStyle = BEYAZ; g.beginPath(); g.arc(x, y, 3 * px, 0, TAU); g.fill(); const q = (now / 1400) % 1; yay(g, x, y, (3 + q * 9) * px, 0, TAU, 1.2 * px, rgba(ana, (1 - q) * 0.8));
-  g.textBaseline = "alphabetic"; g.fillStyle = "#93b6c5"; g.textAlign = "left"; const ne = (ms) => (ms < 9e4 ? `${Math.round(ms / 1000)} sn önce` : ms < 54e5 ? `${Math.round(ms / 6e4)} dk önce` : `${Math.round(ms / 36e5)} sa önce`); g.fillText(ne(sp), sol, H - 4 * px); g.textAlign = "right"; g.fillText("şimdi", W - sag, H - 4 * px);
-  if (bak >= sol && bak <= W - sag) { let e = G[0]; for (const a of G) if (Math.abs(X(a[0]) - bak) < Math.abs(X(e[0]) - bak)) e = a; const ex = X(e[0]); g.strokeStyle = "rgba(255,255,255,.55)"; g.lineWidth = px; g.beginPath(); g.moveTo(ex, ust); g.lineTo(ex, ust + h); g.stroke(); const s = `${sayiKisa(e[1])}${birim ? " " + birim : ""} · ${saat(e[0])}`; g.font = `700 ${11 * px}px ${COND}`; const sw = g.measureText(s).width + 12 * px, sx = clamp(ex - sw / 2, sol, W - sag - sw); g.fillStyle = "rgba(8,30,44,.95)"; g.fillRect(sx, ust, sw, 17 * px); g.strokeStyle = rgba(ana, 0.8); g.strokeRect(sx, ust, sw, 17 * px); g.fillStyle = BEYAZ; g.textAlign = "center"; g.fillText(s, sx + sw / 2, ust + 12.5 * px); }
-}
-/** Adlı değerler: sütunlar */
-export function sutunCiz(g, W, H, px, { seri = [], birim = "", renk = CY, k = 1, sinir = null } = {}) {
-  const S = seri.filter((x) => Number.isFinite(x[1])).slice(0, 40), n = S.length; if (!n) return cizgiCiz(g, W, H, px, {}); const alt = 18 * px, ust = 17 * px, h = H - alt - ust, hi = Math.max(0, ...S.map((x) => x[1])), lo = Math.min(0, ...S.map((x) => x[1])), Y = (v) => ust + h * (1 - (v - lo) / (hi - lo || 1)), gw = (W - 12 * px) / n, sik = Math.max(1, Math.ceil((34 * px) / gw)); g.textAlign = "center";
-  for (let i = 0; i <= 3; i++) { const y = Math.round(ust + (h * i) / 3) + 0.5; g.strokeStyle = "rgba(140,190,210,.15)"; g.lineWidth = 1; g.beginPath(); g.moveTo(6 * px, y); g.lineTo(W - 6 * px, y); g.stroke(); }
-  S.forEach(([ad, v], i) => { const x = 6 * px + gw * i + gw * 0.14, w = gw * 0.72, y0 = Y(0), y = y0 + (Y(v) - y0) * k, ana = sinir?.(v) ? KIR : renk, gr = g.createLinearGradient(0, Math.min(y, y0), 0, Math.max(y, y0)); gr.addColorStop(v >= 0 ? 0 : 1, rgba(ana, 0.85)); gr.addColorStop(v >= 0 ? 1 : 0, rgba(ana, 0.16)); g.fillStyle = gr; g.fillRect(x, Math.min(y, y0), w, Math.abs(y - y0)); g.fillStyle = BEYAZ; g.fillRect(x, y - (v >= 0 ? 0 : 2 * px), w, 2 * px); if (i % sik) return; const en = gw * sik - 3 * px; g.font = `700 ${Math.min(11.5, 8 + gw / px / 14) * px}px ${COND}`; g.fillStyle = BEYAZ; g.textBaseline = "alphabetic"; g.fillText(sayiKisa(v) + (birim === "%" ? "%" : ""), x + w / 2, (v >= 0 ? y : y0) - 4 * px, en); g.font = `600 ${10 * px}px ${COND}`; g.fillStyle = "#c3dfea"; let s = String(ad); while (s.length > 2 && g.measureText(s).width > en) s = s.slice(0, -2) + "…"; g.fillText(s, x + w / 2, H - 5 * px); });
 }
 
 // ---------------------------------------------------------------- panel

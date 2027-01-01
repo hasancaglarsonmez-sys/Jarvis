@@ -54,7 +54,7 @@ export class Duzen {
   tak(a, k, b, yer = null) { const h = this.takilirMi(a, k, b); return h || this.yap((p) => { this.sabitle(p, yer); p.kablo.push({ a, k, b }); }); }
   cikar(kablo, yer = null) { return this.yap((p) => { this.sabitle(p, yer); p.kablo = p.kablo.filter((q) => !(q.a === kablo.a && q.k === kablo.k && q.b === kablo.b)); }); }
   alan(id, alan, deger, yer = null) {
-    return this.yap((p) => { this.sabitle(p, yer); const n = p.dugum.find((x) => x.id === id); if (!n) return "pencere yok"; const bos = deger === undefined || deger === null || (Array.isArray(deger) ? !deger.filter((x) => String(x).trim()).length : !String(deger).trim()); if (bos) delete n.d[alan]; else { const tip = TUR.get(n.tur)?.alan.find((x) => x.id === alan)?.tip; n.d[alan] = Array.isArray(deger) ? deger.map((x) => String(x).replace(/\s+/g, " ").trim()).filter(Boolean) : ["metin", "ad", "json"].includes(tip) ? String(deger).trim() : String(deger).replace(/\s+/g, " ").trim(); } }, `alan:${id}:${alan}`);
+    return this.yap((p) => { this.sabitle(p, yer); const n = p.dugum.find((x) => x.id === id); if (!n) return "pencere yok"; const bos = deger === undefined || deger === null || (Array.isArray(deger) ? !deger.filter((x) => String(x).trim()).length : !String(deger).trim()); if (bos) delete n.d[alan]; else { const tip = TUR.get(n.tur)?.alan.find((x) => x.id === alan)?.tip; n.d[alan] = Array.isArray(deger) ? deger.map((x) => String(x).replace(/\s+/g, " ").trim()).filter(Boolean) : ["metin", "ad", "json", "kod"].includes(tip) ? String(deger).trim() : String(deger).replace(/\s+/g, " ").trim(); } }, `alan:${id}:${alan}`);
   }
   /** Alanın yanlışı (yazarken gösterilir) */
   alanHata(id, alan) { const n = this.bul(id), a = TUR.get(n?.tur)?.alan.find((x) => x.id === alan); return a ? alanDenetle(a, n.d[alan]) : ""; }
@@ -62,14 +62,14 @@ export class Duzen {
   /** Pencerenin adı; onu anan {ad.değer} yazıları da değişir */
   adla(id, ad) {
     const y = String(ad || "").trim().replace(/\s+/g, "_"); if (!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(y)) return "ad harfle başlamalı, içinde boşluk olmamalı"; if (this.p.dugum.some((n) => n.id !== id && sade(n.id) === sade(y))) return `“${y}” adı kullanılıyor`;
-    return this.yap((p) => { for (const n of p.dugum) { if (n.id === id) { n.id = y; n.adli = true; } for (const a of TUR.get(n.tur)?.alan || []) { const v = n.d[a.id]; if (Array.isArray(v)) n.d[a.id] = v.map((x) => adYaz(x, id, y)); else if (typeof v === "string") n.d[a.id] = adYaz(v, id, y, a.tip === "ifade"); } } for (const k of p.kablo) { if (k.a === id) k.a = y; if (k.b === id) k.b = y; } for (const q of p.yorum || []) if (q.bag === id) q.bag = y; });
+    return this.yap((p) => { for (const n of p.dugum) { if (n.id === id) { n.id = y; n.adli = true; } for (const a of TUR.get(n.tur)?.alan || []) { if (a.tip === "kod") continue; const v = n.d[a.id]; if (Array.isArray(v)) n.d[a.id] = v.map((x) => adYaz(x, id, y)); else if (typeof v === "string") n.d[a.id] = adYaz(v, id, y, a.tip === "ifade"); } } for (const k of p.kablo) { if (k.a === id) k.a = y; if (k.b === id) k.b = y; } for (const q of p.yorum || []) if (q.bag === id) q.bag = y; });
   }
   dalAdi(ad) { const a = String(ad || "").trim().slice(0, 60); return a ? this.yap((p) => { p.ad = a; }, "ad") : "dalın adı boş olamaz"; }
   /** Başka bir programın basamaklarını sona ekler ("sonra ışığı kapat"): tetikleri alınmaz, ilk basamak son pencereye bağlanır → hata metni ya da "" */
   ekleParca(kod) {
     const q = oku(kod), N = q.dugum.filter((n) => TUR.get(n.tur) && !tetikMi(n.tur)); if (!N.length) return "Eklenecek basamak yok"; return this.yap((p) => {
       const uc = p.dugum.filter((n) => !TUR.get(n.tur)?.son && !p.kablo.some((k) => k.a === n.id && k.k !== "hata")).at(-1), ad = new Map(), IC = new Set(N.map((n) => n.id)); for (const n of p.dugum) { delete n.x; delete n.y; } for (const n of N) { const id = this.bosAd(p, n.tur); ad.set(n.id, id); p.dugum.push({ ...n, id, d: { ...n.d }, adli: false, ham: "", x: undefined, y: undefined }); }
-      for (const n of p.dugum.slice(-N.length)) for (const a of TUR.get(n.tur).alan) for (const [e, y] of ad) { const v = n.d[a.id]; if (Array.isArray(v)) n.d[a.id] = v.map((x) => adYaz(x, e, y)); else if (typeof v === "string") n.d[a.id] = adYaz(v, e, y, a.tip === "ifade"); }
+      for (const n of p.dugum.slice(-N.length)) for (const a of TUR.get(n.tur).alan) for (const [e, y] of ad) { if (a.tip === "kod") continue; const v = n.d[a.id]; if (Array.isArray(v)) n.d[a.id] = v.map((x) => adYaz(x, e, y)); else if (typeof v === "string") n.d[a.id] = adYaz(v, e, y, a.tip === "ifade"); }
       for (const k of q.kablo) if (IC.has(k.a) && IC.has(k.b)) p.kablo.push({ a: ad.get(k.a), k: k.k, b: ad.get(k.b) }); if (uc) for (const n of N) if (!q.kablo.some((k) => k.b === n.id && IC.has(k.a))) p.kablo.push({ a: uc.id, k: TUR.get(uc.tur).kapi.at(-1), b: ad.get(n.id) });
     });
   }
