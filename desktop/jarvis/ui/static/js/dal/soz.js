@@ -6,6 +6,7 @@ import { GUNLER, kucuk, sade, sure, sureYaz } from "./deger.js";
 import { alanYaz, malzemeBul } from "./dugum.js";
 import { parseWhen } from "../agenda.js";
 import { PAINTS, parsePaint } from "../os-paint.js";
+import { ham, parsePC } from "../pc-voice.js";
 
 const HB = "aeıioöuü", UY = { a: "ı", ı: "ı", e: "i", i: "i", o: "u", u: "u", ö: "ü", ü: "ü" }, two = (n) => String(n).padStart(2, "0"), up1 = (s) => (s ? s.charAt(0).toLocaleUpperCase("tr") + s.slice(1) : s);
 /** Sık kullanılan adların doğru yazılışı (konuşma tanıma küçük harfle yazabilir) */
@@ -120,8 +121,10 @@ const emir = (s) => s.replace(new RegExp(`(^|\\s)(${FIIL})(?:[ae]?bilir mis(?:in
 /** Bir yan cümle → { L: basamaklar, tek: bağımsız } | null */
 function yanCumle(s) {
   let x = emir(s.trim().replace(/[.!?]+$/, "").replace(NAZIK, "")).trim(); for (let d = true; d;) { d = false; for (const p of DUR) if (kucuk(x).startsWith(p) && x.length > p.length + 2) { x = x.slice(p.length); d = true; } } const k = kucuk(x); if (k.length !== x.length) return null;
-  for (const [re, fn, tek] of EYLEM) { const m = re.exec(k); if (!m) continue; const L = fn(m, (n) => { const at = m[n] === undefined ? -1 : k.indexOf(m[n]); return at < 0 ? "" : x.slice(at, at + m[n].length).trim(); }); if (L) return { L, tek: !!tek }; } return null;
+  for (const [re, fn, tek] of EYLEM) { const m = re.exec(k); if (!m) continue; const L = fn(m, (n) => { const at = m[n] === undefined ? -1 : k.indexOf(m[n]); return at < 0 ? "" : x.slice(at, at + m[n].length).trim(); }); if (L) return { L, tek: !!tek }; } const pc = pcSozu(x); return pc ? { L: [[`pc ${tirnak(up1(x))}`]], tek: false } : null;
 }
+/** Hazır bilgisayar komutu mu ("karanlık moda geç", "chrome'u sağ üste al")? Adı geçen program gerçekten program adına benzemeli. */
+function pcSozu(x) { const ad = (q) => adMi(ham(q, x)); return parsePC(x, { arka: () => true, pencere: ad, uygulama: ad, paket: ad, ses: (q) => /^(?:müzi|şark|oyun|video|film|tarayıcı)/.test(q) || ad(q) }); }
 const SIRA = /(?:^|\s)(?:ve |, ?)?(?:ondan sonra|daha sonra|en son(?:unda)?|son olarak|sonrasında|ardından|sonra|peşinden)(?:\s+da)?(?=\s)/iu;
 /** Yan cümlelere böler: [{ s, once: "ve" | "sonra" }]; tırnak içine dokunmaz */
 function bolumler(s) {

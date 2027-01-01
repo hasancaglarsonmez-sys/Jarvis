@@ -24,7 +24,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install fastapi "uvicorn[standard]" pydantic httpx websockets python-multipart PyYAML \
-            zeroconf psutil Pillow mss pyperclip paramiko pyserial numpy pytest pytest-asyncio
+            zeroconf psutil Pillow mss pyperclip paramiko pyserial numpy av pytest pytest-asyncio
       - name: Python testleri
         run: python -m pytest -q
       - uses: actions/setup-node@v4
@@ -61,7 +61,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
       - name: Python testleri (Windows)
-        run: python -m pytest -q
+        run: python -m pytest -q --ignore=tests/test_pc_windows.py
+      - name: PC kontrolü (gerçek pencere, tema, ses, ağ, mağaza)
+        run: python -m pytest -q -s tests/test_pc_windows.py
       - name: Araç kaydı yükleniyor mu
         run: python -c "from jarvis.config import Config; from jarvis.tools import load_all; r = load_all(Config()); print(len(r.specs()), 'araç')"
       - name: Telefon uygulaması adresi (GitHub Pages)

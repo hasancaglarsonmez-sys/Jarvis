@@ -19,6 +19,7 @@ mss>=9.0
 Pillow>=10.3
 psutil>=5.9
 pyperclip>=1.8
+av>=12                        # ekran kaydı (faster-whisper da kullanır)
 Send2Trash>=1.8
 playwright>=1.45
 

@@ -1,26 +1,17 @@
-"""Sistem kontrolleri: ses, parlaklık, medya, güç, pano, sistem bilgisi, hatırlatıcı, ayar sayfaları."""
+"""Pano, sistem bilgisi, saat ve Windows ayar sayfaları (ses, ekran, medya, güç, ağ: tools/pc/sistem.py)."""
 
 from __future__ import annotations
 
-import asyncio
 import datetime as dt
 import os
 import platform
 import subprocess
 import sys
 import time
-from typing import Literal
-
 from .registry import tool
 
 WIN = {"win32"}
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
-
-
-def _ps(cmd: str, timeout: int = 20) -> str:
-    out = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True,
-                         timeout=timeout, creationflags=NO_WINDOW)
-    return (out.stdout or b"").decode("utf-8", "replace").strip()
 
 
 def _endpoint_volume():
@@ -34,97 +25,6 @@ def _endpoint_volume():
     from pycaw.pycaw import IAudioEndpointVolume  # type: ignore
     iface = dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
     return cast(iface, POINTER(IAudioEndpointVolume))
-
-
-@tool("Ses seviyesi: action=get|set|up|down|mute|unmute. set için level 0-100; up/down için "
-      "step (vars. 10).", category="system", thread="computer", platforms=WIN)
-def system_volume(action: Literal["get", "set", "up", "down", "mute", "unmute"] = "get",
-                  level: int | None = None, step: int = 10) -> str:
-    try:
-        vol = _endpoint_volume()
-        cur = round(vol.GetMasterVolumeLevelScalar() * 100)
-        if action == "get":
-            muted = bool(vol.GetMute())
-            return f"Ses seviyesi %{cur}" + (" (sessiz)" if muted else "")
-        if action == "mute":
-            vol.SetMute(1, None)
-            return "Ses kapatıldı."
-        if action == "unmute":
-            vol.SetMute(0, None)
-            return f"Ses açıldı (%{cur})."
-        if action == "set":
-            new = max(0, min(100, int(level if level is not None else cur)))
-        elif action == "up":
-            new = min(100, cur + step)
-        else:
-            new = max(0, cur - step)
-        vol.SetMute(0, None)
-        vol.SetMasterVolumeLevelScalar(new / 100.0, None)
-        return f"Ses seviyesi %{new}."
-    except ImportError:
-        from .computer import win32
-        if action in ("mute", "unmute"):
-            win32.press_combo("volumemute")
-            return "Ses aç/kapa tuşu gönderildi."
-        if action in ("up", "down"):
-            win32.press_combo("volumeup" if action == "up" else "volumedown",
-                              max(1, step // 2))
-            return f"Ses {'artırıldı' if action == 'up' else 'azaltıldı'}."
-        return "Hassas ses kontrolü için 'pycaw' paketi gerekli."
-
-
-@tool("Ekran parlaklığını ayarlar/okur (dizüstü ekranlarda). level 0-100.",
-      category="system", thread="pool", platforms=WIN)
-def system_brightness(level: int | None = None) -> str:
-    if level is None:
-        cur = _ps("(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness)"
-                  ".CurrentBrightness")
-        return f"Parlaklık %{cur}" if cur else "Parlaklık okunamadı (harici monitör olabilir)."
-    level = max(0, min(100, int(level)))
-    _ps("(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods)"
-        f".WmiSetBrightness(1, {level})")
-    return f"Parlaklık %{level} yapıldı."
-
-
-@tool("Medya kontrolü (Spotify, YouTube vb. için): play_pause, next, previous, stop.",
-      category="system", thread="computer", platforms=WIN)
-def system_media(action: Literal["play_pause", "next", "previous", "stop"] = "play_pause") -> str:
-    from .computer import win32
-    key = {"play_pause": "playpause", "next": "nexttrack", "previous": "prevtrack",
-           "stop": "mediastop"}[action]
-    win32.press_combo(key)
-    return {"play_pause": "Oynat/duraklat.", "next": "Sonraki parça.",
-            "previous": "Önceki parça.", "stop": "Durduruldu."}[action]
-
-
-def _power_confirm(args):
-    a = args.get("action")
-    if a in ("shutdown", "restart", "logoff", "sleep", "hibernate"):
-        return f"Bilgisayar '{a}' yapılacak."
-    return None
-
-
-@tool("Güç işlemleri: lock (kilitle), sleep, hibernate, shutdown, restart, logoff, "
-      "cancel (planlı kapatmayı iptal).", category="system", thread="computer",
-      platforms=WIN, confirm_if=_power_confirm)
-def system_power(action: Literal["lock", "sleep", "hibernate", "shutdown", "restart", "logoff",
-                                 "cancel"], delay_seconds: int = 20) -> str:
-    if action == "lock":
-        from .computer import win32
-        win32.lock_workstation()
-        return "Ekran kilitlendi."
-    cmds = {
-        "shutdown": ["shutdown", "/s", "/t", str(delay_seconds)],
-        "restart": ["shutdown", "/r", "/t", str(delay_seconds)],
-        "logoff": ["shutdown", "/l"],
-        "cancel": ["shutdown", "/a"],
-        "hibernate": ["shutdown", "/h"],
-        "sleep": ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
-    }
-    subprocess.Popen(cmds[action], creationflags=NO_WINDOW)
-    if action in ("shutdown", "restart"):
-        return f"{delay_seconds} saniye içinde {action}. İptal için 'kapatmayı iptal et' deyin."
-    return f"{action} komutu verildi."
 
 
 @tool("Panodaki metni okur.", category="system", thread="computer")

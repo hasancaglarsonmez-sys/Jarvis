@@ -397,7 +397,7 @@ export function dayBoard(c, ws) {
 
 // ------------------------------------------------------------- YETENEKLER
 const CATS = [
-  ["PC", /^(act|look|find_elements|press_keys|keyboard|type_text|screen|save_screenshot|open_app|close_app|list_windows|window_action|installed_apps|workspace|open_url)/], ["KOD", /^(run_|code|write_file|read_file|save_file|edit_file|list_|search_files|create_project|git$|install_|open_in)/],
+  ["PC", /^(act|look|find_elements|press_keys|keyboard|type_text|screen|save_screenshot|open_app|close_app|list_windows|window_action|arrange_windows|click_text|undo_last|pc_command|app_manager|file_tasks|system_display|system_network|system_health|installed_apps|workspace|open_url)/], ["KOD", /^(run_|code|write_file|read_file|save_file|edit_file|list_|search_files|create_project|git$|install_|open_in)/],
   ["DEVRE", /^(make_project|arduino|serial|simulate|micropython)/], ["PI", /^pi_/], ["3D", /^(design_3d|make_3d|open_3d)/], ["WEB", /^(web|read_url|fetch_url|browser)/], ["YOL", /^(find_places|show_map|get_directions|start_nav|where_am|weather)/], ["OYUN", /^game/], ["MEDYA", /^(camera|ad_|show_media)/],
   ["EKRAN", /^(show_panel|close_panel|os_control|show_plan|update_plan|load_tools)/], ["HAFIZA", /^(remember|recall|forget|conversation|home_profile)/], ["SİSTEM", /./],
 ];

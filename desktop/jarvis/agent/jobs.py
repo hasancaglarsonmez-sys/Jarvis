@@ -21,6 +21,7 @@ SLOW_WAIT_S = 7.0        # uzun sürebilen araçta konuşma en çok bu kadar bek
 QUICK_WAIT_S = 45.0      # tıklama, arama gibi: sonucu sıradaki adım için gerekir
 KEEP = 30                # biten işlerden saklanan
 SLOW_CATEGORIES = {"code", "arduino", "circuit", "design", "live3d", "media", "pi", "upgrade", "project"}
+SLOW = {"delegate_task", "make_project", "app_manager", "file_tasks", "system_network", "screen_record", "pc_command"}      # kurulum, disk taraması, hız ölçümü
 NOW: contextvars.ContextVar[Optional["Job"]] = contextvars.ContextVar("jarvis_job", default=None)
 
 
@@ -59,6 +60,7 @@ TITLES = {
     "arduino_library": "kütüphane kurulumu", "arduino_setup": "Arduino kurulumu", "simulate_project": "simülasyon",
     "run_command": "komut", "run_code": "kod", "create_project": "kod projesi", "install_package": "kurulum",
     "git": "git", "write_file": "dosya", "edit_file": "dosya", "web_search": "araştırma", "fetch_url": "sayfa",
+    "app_manager": "uygulama", "file_tasks": "dosyalar", "system_network": "ağ", "system_health": "bilgisayar kontrolü", "screen_record": "ekran kaydı", "pc_command": "bilgisayar",
     "pi_run": "Raspberry Pi", "pi_python": "Raspberry Pi", "look": "ekrana bakıyor", "act": "ekranda çalışıyor",
 }
 
@@ -74,7 +76,7 @@ def title_of(name: str, args: Any = None) -> str:
 
 
 def is_slow(name: str, category: str = "") -> bool:
-    return name in ("delegate_task", "make_project") or category in SLOW_CATEGORIES
+    return name in SLOW or category in SLOW_CATEGORIES
 
 
 def progress(note: str):

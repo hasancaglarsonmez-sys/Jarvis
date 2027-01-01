@@ -26,6 +26,7 @@ import { malzemeDali } from "./dal/soz.js";
 import { sade } from "./dal/deger.js";
 import { labelText, whenText } from "./agenda.js";
 import { loadRules, hintLines } from "./os-voice.js";
+import { loadPC } from "./pc-voice.js";
 import { perfMode, setPerfMode } from "./perf.js";
 import { openSimulator } from "./sim/panel.js";
 import { simulate, formatSummary, pickSimFile } from "./sim/index.js";
@@ -447,7 +448,7 @@ export function initUI(app) {
       const go = (d) => simOpen({ name: p.name, kind: /\.py$/i.test(c.name) ? "pi" : "arduino", board: net?.board || p.board || p.src?.board || "uno", code: c.text, file: c.name, diagram: d, inputs: p.sim?.inputs || [], components: net?.comps, connections: net?.conns });
       const f = raw("diagram.json"); if (f) app.readProjectFile(p.src, f).then((t) => { let d = null; try { d = JSON.parse(t); } catch { /* şemasız */ } go(d); }).catch(() => go(null)); else go(null);
       return `${p.name} simülatörde çalışıyor.`; } });
-  loadRules().then(() => { if (ws) ws.hints = hintLines(); if (deck) deck.hints = hintLines(true); });
+  loadRules().then(() => { if (ws) ws.hints = hintLines(); if (deck) deck.hints = hintLines(true); loadPC(); });
   // ekran durumu Jarvis'e bildirilir: "bunu parçala", "ekrandaki proje", "paneli kapat" sözlerini anlasın
   let stateT = 0, stateS = "";
   function screenChanged() { clearTimeout(stateT); stateT = setTimeout(sendScreen, 350); }

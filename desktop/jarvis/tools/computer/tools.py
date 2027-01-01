@@ -480,33 +480,6 @@ def list_windows() -> str:
     return "\n".join(w.short() for w in win32.list_windows()) or "Açık pencere yok."
 
 
-@tool("Pencere işlemi: focus (öne getir), minimize, maximize, restore, close, snap_left, "
-      "snap_right, fullscreen (F11).", category="apps", thread="computer", platforms=WIN)
-def window_action(title: str, action: Literal["focus", "minimize", "maximize", "restore",
-                                              "close", "snap_left", "snap_right",
-                                              "fullscreen"] = "focus") -> str:
-    w = _find_window(title)
-    if not w:
-        return f"'{title}' penceresi bulunamadı."
-    if action == "close":
-        win32.close_window(w.hwnd)
-    elif action == "minimize":
-        win32.show_window(w.hwnd, win32.SW_MINIMIZE)
-    elif action == "maximize":
-        win32.show_window(w.hwnd, win32.SW_MAXIMIZE)
-    elif action == "restore":
-        win32.show_window(w.hwnd, win32.SW_RESTORE)
-    else:
-        win32.focus_window(w.hwnd)
-        if action == "snap_left":
-            win32.press_combo("win+left")
-        elif action == "snap_right":
-            win32.press_combo("win+right")
-        elif action == "fullscreen":
-            win32.press_combo("f11")
-    return f"{action}: {w.title}"
-
-
 @tool("Bir web adresini varsayılan tarayıcıda açar. Arama için: "
       "https://www.google.com/search?q=..., YouTube: https://www.youtube.com/results?search_query=...",
       category="apps", thread="computer")

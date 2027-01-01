@@ -220,11 +220,9 @@ class Agent:
             await self.bus.emit("assistant_message", text=reply, session=session, final=True)
             return reply
         if not images and session == "default" and source != "live":
-            for step in (lambda: self.dal_command(text, source, 1), lambda: self.screen_command(text, source),
-                         lambda: self.dal_command(text, source, 2)):
-                reply = await step()
-                if reply is not None:
-                    return reply
+            reply = await self.direct(text, source)
+            if reply is not None:
+                return reply
         if self.busy:
             # Görev sürerken gelen mesaj, bir sonraki adımda modele iletilir
             self._inbox.append((text, list(images or [])))
@@ -250,6 +248,37 @@ class Agent:
         except asyncio.CancelledError:
             t.cancel()
             raise
+
+    async def direct(self, text: str, source: str) -> Optional[str]:
+        """Yapay zekâya gitmeden yapılabilen söz: kayıtlı dal, öndeki program, Jarvis'in ekranı, yeni dal, bilgisayar. Hiçbiri değilse None."""
+        for step in (lambda: self.dal_command(text, source, 1), lambda: self.pc_command(text, source, 1), lambda: self.screen_command(text, source),
+                     lambda: self.dal_command(text, source, 2), lambda: self.pc_command(text, source, 2)):
+            reply = await step()
+            if reply is not None:
+                return reply
+        return None
+
+    async def pc_command(self, text: str, source: str, phase: int) -> Optional[str]:
+        """"Chrome'u sola al", "sesi kulaklığa ver", "10 dakika sonra bilgisayarı kapat": bilgisayarda hemen yapılır. phase 1: öndeki programla
+        ilgili sözler (Jarvis'in kendi pencereleri önde değilse), 2: kalanlar."""
+        from ..tools.pc import soz
+        L = await soz.hazirla(text, phase, source == "ios")
+        if not L:
+            return None
+        await self.bus.emit("user_message", text=text, source=source, session="screen", screen=True)
+        isi = soz.uygula(L, self._ctx("screen", source))
+        if self.jobs is None:
+            r = await isi
+        else:                          # kurulum, disk taraması… uzun sürerse bitince ayrıca söylenir (app.job_done)
+            title = jobs.title_of(L[0]["is"], L[0]["a"])
+            r, job = await self.jobs.run(title, isi, name=L[0]["is"], slow=jobs.is_slow(L[0]["is"], ""))
+            if job.running:
+                r = ToolResult(text=f"{title}: üzerinde çalışıyorum; bitince söylerim.")
+        reply = r.text.removeprefix("HATA: ")
+        self.memory.add_message("default", "user", text)
+        self.memory.add_message("default", "assistant", reply)
+        await self.bus.emit("assistant_message", text=reply, session="screen", source=source, final=True, fast=True, ok=r.ok)
+        return reply
 
     async def dal_command(self, text: str, source: str, phase: int) -> Optional[str]:
         """Dal (dallı pencerelerle program): kullanıcının başlatan sözü ("film modu") ya da çok basamaklı, saatli, koşullu

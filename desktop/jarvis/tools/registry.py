@@ -164,6 +164,10 @@ class Registry:
                 max_workers=1, thread_name_prefix="jarvis-computer", initializer=init)
         return self._computer_exec
 
+    async def on_computer(self, fn: Callable, *args) -> Any:
+        """İşlevi PC iş parçacığında çalıştırır (pencere, ses ve ekran arayüzleri tek iş parçacığı ister)."""
+        return await asyncio.get_running_loop().run_in_executor(self._computer_executor(), lambda: fn(*args))
+
     async def call(self, name: str, args: dict, ctx: Any = None) -> ToolResult:
         tool = self.tools.get(name)
         if tool is None or not tool.available():
@@ -222,6 +226,7 @@ READ_ONLY_TOOLS = {
     "current_time", "clipboard_get", "browser_snapshot", "browser_read", "browser_tabs",
     "browser_screenshot", "read_file", "list_dir", "search_files", "arduino_boards",
     "serial_read", "pi_status", "pi_discover", "save_screenshot", "game_look", "game_control",
+    "system_health", "pc_command",       # pc_command: içinde çağırdığı araç kendi onayını sorar
 }
 
 

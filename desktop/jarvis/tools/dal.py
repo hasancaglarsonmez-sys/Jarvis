@@ -177,6 +177,8 @@ class Store:
         if name == "system_power":
             w = _POWER.get(str(args.get("action")))
             return bool(w and re.search(rf"(?:^|[\s→>+=])güç\s+\"?{w}", code, re.M))
+        if name == "pc_command":
+            return f'pc "{str(args.get("text") or "").strip()}"' in code
         cmd = str(args.get("command") or "").strip()
         return name == "run_command" and len(cmd) > 1 and cmd in code.replace('\\"', '"').replace("\\\\", "\\")
 
@@ -188,6 +190,8 @@ def risky(code: str) -> str:
                    ("oturum", "oturumu kapatır")):
         if re.search(rf"(?:^|[\s→>+=])güç\s+\"?{w}", code, re.M):
             out.append(say)
+    from .pc.soz import sorar
+    out += [f"bilgisayara şunu yaptırır: {c}" for c in re.findall(r'(?:^|[\s→>+=])pc\s+"((?:[^"\\]|\\.)+)"', code, re.M) if sorar(c)][:4]
     out += [f"komut çalıştırır: {c}" for c in re.findall(r'(?:^|[\s→>+=])komut\s+"((?:[^"\\]|\\.)+)"', code, re.M)[:4]]
     return "; ".join(out)
 

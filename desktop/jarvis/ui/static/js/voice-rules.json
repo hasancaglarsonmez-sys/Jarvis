@@ -168,7 +168,8 @@
     "write_file": "{x} çalışma klasörü dışına yazılacak", "edit_file": "çalışma klasörü dışındaki {x} değiştirilecek", "move_path": "{x} taşınacak",
     "git": "kod uzak depoya gönderilecek", "close_app": "{x} zorla kapatılacak",
     "system_power.shutdown": "bilgisayar kapatılacak", "system_power.restart": "bilgisayar yeniden başlatılacak", "system_power.sleep": "bilgisayar uykuya alınacak",
-    "system_power.hibernate": "bilgisayar uykuya alınacak", "system_power.logoff": "oturum kapatılacak"
+    "system_power.hibernate": "bilgisayar uykuya alınacak", "system_power.logoff": "oturum kapatılacak",
+    "system_volume.mic_mute": "mikrofon kapatılacak, sizi duyamayacağım", "system_network.wifi_off": "kablosuz ağ kapatılacak, internet kesilebilir"
   },
   "help": [
     ["Projeler", ["Projelerimi göster", "Mesafe radarı projesini aç", "Sonraki proje", "Son projeyi göster"]],

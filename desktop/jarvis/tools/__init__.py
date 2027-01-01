@@ -15,6 +15,7 @@ def load_all(cfg=None) -> Registry:
                    voice_tools, web, web_agent)
     from .computer import tools as computer_tools  # noqa: F401
     from .computer import workspace  # noqa: F401
+    from .pc import araclar as pc_araclar, sistem as pc_sistem  # noqa: F401
     if cfg is not None:
         for mod in (files, arduino, raspberry, browser, computer_tools):
             try:

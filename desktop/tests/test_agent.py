@@ -152,11 +152,6 @@ async def test_fast_intents(tmp_path, monkeypatch):
     reg = Registry()
     calls = []
 
-    @reg.tool("ses", category="system")
-    def system_volume(action: str = "get", level: int = None, step: int = 10) -> str:
-        calls.append((action, level))
-        return f"ses {action} {level}"
-
     @reg.tool("url", category="apps")
     def open_url(url: str) -> str:
         calls.append(("url", url))
@@ -166,8 +161,13 @@ async def test_fast_intents(tmp_path, monkeypatch):
     monkeypatch.setattr(mod.sys, "platform", "win32")  # sadece kural eşleşmesini test ediyoruz
     fi2 = FastIntents(reg)
     monkeypatch.undo()
-    assert await fi2.try_handle("Sesi %35 yap", None) == "ses set 35"
-    assert await fi2.try_handle("sesi biraz kıs", None) == "ses down None"
+    from jarvis.tools.pc import soz                    # ses, pencere, ağ… sözleri: tests/test_pc.py
+
+    async def pc(text, ctx, faz=None):
+        from jarvis.tools.registry import ToolResult
+        return ToolResult(text="Ses yüzde 35.") if "sesi" in text.lower() else None
+    monkeypatch.setattr(soz, "yap", pc)
+    assert await fi2.try_handle("Sesi %35 yap", None) == "Ses yüzde 35."
     out = await fi2.try_handle("google'da arduino servo ara", None)
     assert "arduino servo" in out and calls[-1][1].endswith("arduino+servo")
     assert await fi2.try_handle("bir python oyunu yaz ve çalıştır", None) is None
