@@ -2,6 +2,7 @@
 Bilgisayarı etkileyen her deneme sonunda eski hâline döner; kapatma, kurma ve silme denenmez."""
 
 import asyncio
+import os
 import subprocess
 import sys
 import time
@@ -92,6 +93,7 @@ def test_klasorler_ve_arama():
         print(ad, dosya.klasor(ad))
         assert dosya.klasor(ad).is_absolute()
     assert dosya.korunan(dosya.Path(r"C:\Windows\System32")) and dosya.korunan(dosya.Path("C:\\"))
+    assert dosya.korunan(dosya.Path(os.environ["LOCALAPPDATA"]) / "Temp") and not dosya.korunan(dosya.klasor("indirilenler"))
     print(win.dizinde_ara("notepad", 3))
 
 

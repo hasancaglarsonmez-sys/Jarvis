@@ -350,6 +350,8 @@ def ev(tmp_path, monkeypatch):
     for a in ("İndirilenler", "Masaüstü"):
         (tmp_path / a).mkdir()
     monkeypatch.setattr(dosya, "klasor", lambda ad: tmp_path / {"indirilenler": "İndirilenler", "masaustu": "Masaüstü"}.get(ad, ad))
+    for k in ("LOCALAPPDATA", "APPDATA"):              # Windows'ta pytest'in geçici klasörü AppData içindedir; orası korunan yer
+        monkeypatch.setenv(k, str(tmp_path.parent / "program verisi"))
     ortak.GERI.temizle()
     return tmp_path
 
