@@ -24,7 +24,7 @@ export function tetikSozu(n) {
 export class Dallar {
   /**
    * h: cihaz köprüsü (kopru.js) · depo: { liste(), yaz(kayıt), sil(id), al(id, tetik, an) → bu an bana mı ait, izin(id)? } · cihaz: "pc" ya da telefonun kimliği
-   * soyle(text, { key }): Jarvis kendiliğinden söylesin · hitap() · bosta() → ms · pil() → { percent, plugged } | null · pcVar(): telefonda PC bağlı mı
+   * hazirlik(sahne, signal): ekran programı açıp dizene kadar bekletir · soyle(text, { key }): Jarvis kendiliğinden söylesin · hitap() · bosta() → ms · pil() → { percent, plugged } | null · pcVar(): telefonda PC bağlı mı
    */
   constructor(o) { this.o = o; this.h = o.h; this.cihaz = o.cihaz || "pc"; this.L = new Map(); this.calisan = new Map(); this.dinleyen = new Set(); this.sahne = null; this.sonGecici = null; this.bekleyen = null; this.atildi = {}; this.enBos = 0; this.bosAtti = new Set(); this.pil0 = null; this.pilAtti = new Set(); this.no = 0; this.hazir = false; }
   on(fn) { this.dinleyen.add(fn); return () => this.dinleyen.delete(fn); }
@@ -59,7 +59,7 @@ export class Dallar {
 
   // ------------------------------------------------------------ çalıştırma
   /** Ekranda göster (çalıştırmadan): x kimlik, ad ya da { kod, ad } */
-  goster(x) { const r = typeof x === "string" ? this.L.get(x) || this.bul(x) : x?.id ? this.L.get(x.id) || x : x; if (!r) return null; const p = r.p || oku(r.kod || ""); this.sahne = { id: r.id && this.L.has(r.id) ? r.id : "", ad: p.ad || r.ad || "Dal", kod: r.kod || yaz(p), p, kosu: this.calisan.get(r.id)?.kosu || null, t: this.simdi, neden: "goster" }; this.haber({ tur: "sahne" }); return this.sahne; }
+  goster(x, { ac = false } = {}) { const r = typeof x === "string" ? this.L.get(x) || this.bul(x) : x?.id ? this.L.get(x.id) || x : x; if (!r) return null; const p = r.p || oku(r.kod || ""); this.sahne = { id: r.id && this.L.has(r.id) ? r.id : "", ad: p.ad || r.ad || "Dal", kod: r.kod || yaz(p), p, kosu: this.calisan.get(r.id)?.kosu || null, t: this.simdi, neden: "goster" }; this.haber({ tur: "sahne", ac }); return this.sahne; }
   /**
    * Bir dalı çalıştırır → { ok, text, durduruldu }. x: kimlik/ad ya da { kod } (kayıtsız, bir kerelik).
    * tetik: başlatan pencerenin kimliği · girdi: verilen söz · elle: kullanıcı istedi (bitince/olmayınca söylenir) · signal: dışarıdan durdurma
@@ -68,10 +68,11 @@ export class Dallar {
     const r = typeof x === "string" ? this.L.get(x) || this.bul(x) : x; if (!r) return { ok: false, text: `“${x}” adında bir dal yok.` }; const kayitli = !!r.id && this.L.has(r.id), id = kayitli ? r.id : "~" + ++this.no, p = r.p || oku(r.kod || "");
     if (kayitli && this.calisan.has(id)) return { ok: false, text: `“${p.ad}” zaten çalışıyor.` }; if (derin > 6) return { ok: false, text: "Dallar birbirini çağırıp duruyor." }; const H = denetle(p).filter((h) => h.tur === "hata"); if (H.length) return { ok: false, text: hataYazi(H), hata: H };
     const kosu = new Kosu(p, { ...this.h, izinli: kayitli ? id : "", dal: (ad, g, o = {}) => this.calistir(ad, { girdi: g, elle: false, signal: o.signal, derin: derin + 1 }) }, { tetik, girdi, gorsel, derin, degis: (ev) => this.haber({ ...ev, tur: "kosu", olay: ev.tur, id, kosu }) }), dur = () => kosu.durdur(); signal?.addEventListener("abort", dur);
-    this.calisan.set(id, { kosu, r: kayitli ? r : { id, ad: p.ad, kod: r.kod || yaz(p), p } }); if (!kayitli) this.sonGecici = { kod: r.kod || yaz(p), ad: p.ad }; if (gorsel && !derin) this.sahne = { id: kayitli ? id : "", ad: p.ad, kod: r.kod || yaz(p), p, kosu, t: this.simdi, neden: elle ? "elle" : "tetik" }; this.haber({ tur: "basladi", id, ad: p.ad, elle, kosu, derin });
+    this.calisan.set(id, { kosu, r: kayitli ? r : { id, ad: p.ad, kod: r.kod || yaz(p), p } }); if (!kayitli) this.sonGecici = { kod: r.kod || yaz(p), ad: p.ad }; if (gorsel && !derin) this.sahne = { id: kayitli ? id : "", ad: p.ad, kod: r.kod || yaz(p), p, kosu, t: this.simdi, neden: elle ? "elle" : "tetik" }; this.haber({ tur: "basladi", id, ad: p.ad || "Dal", elle, kosu, derin });
+    if (gorsel && !derin) await this.o.hazirlik?.(this.sahne, kosu.signal)?.catch?.(() => {});   // pencereler açılıp kablolar takılsın
     let s; try { s = await kosu.baslat(); } finally { this.calisan.delete(id); signal?.removeEventListener("abort", dur); }
     if (kayitli && this.L.get(id)) { const k = this.L.get(id); k.son = this.simdi; k.sonuc = s.durduruldu ? "durduruldu" : s.ok ? "tamam" : "hata: " + s.text.slice(0, 160); k.kez = (k.kez || 0) + 1; await this.o.depo.yaz({ ...this.ham(k), yalnizSon: true }).catch(() => {}); }
-    this.haber({ tur: "bitti", id, ad: p.ad, sonuc: s, elle, kosu, derin }); if (!derin && !s.durduruldu) this.sonSoz(p, s, elle, kosu); return s;
+    this.haber({ tur: "bitti", id, ad: p.ad || "Dal", sonuc: s, elle, kosu, derin }); if (!derin && !s.durduruldu) this.sonSoz(p, s, elle, kosu); return s;
   }
   /** İş bitince ya da olmayınca kendiliğinden söylenen söz; dal zaten konuştuysa susar */
   sonSoz(p, s, elle, kosu) { const konustu = p.dugum.some((n) => n.tur === "söyle" && kosu.durum.get(n.id)?.durum === "tamam"); if (!s.ok) this.o.soyle?.(`“${p.ad}” dalı tamamlanamadı, ${this.hitap}: ${String(s.hata?.[0]?.yazi || s.text).replace(/^[^:]{1,24}: /, "").replace(/[.]+$/, "")}.`, { key: "dal-" + kimlikYap(p.ad) }); else if (elle && !konustu && kosu.t1 - kosu.t0 > 9000) this.o.soyle?.(`“${p.ad}” tamamlandı, ${this.hitap}.`, { key: "dal-" + kimlikYap(p.ad) }); }
@@ -125,12 +126,12 @@ export class Dallar {
       for (const s of this.sozler()) { const u = sozUyar(s.soz, text); if (u) { if (this.calisan.has(s.id)) return { ok: true, text: `“${s.ad}” zaten çalışıyor, ${A}.` }; this.calistir(s.id, { tetik: s.tetik, girdi: u.girdi }).catch(() => {}); return { ok: true, text: `“${s.ad}” başlıyor, ${A}.`, id: s.id }; } }
       const y = yonet(text, [...this.L.values()].map((r) => r.ad)); if (y) { const c = await this.yonetim(y); if (c) return c; }
     }
-    if (faz !== 1) { const c = cevir(text, { now: this.simdi, tek }); if (c) return this.uygula(c); } return null;
+    if (faz !== 1) { const c = cevir(text, { now: this.simdi, tek, projeVar: this.o.projeVar }); if (c) return this.uygula(c); } return null;
   }
   /** Cümleden kurulan program: başlatanı varsa kaydedilir, yoksa hemen çalışır */
   async uygula(c) {
     const A = this.hitap; if (c.kaydet) { const ayni = this.bul_(c.ad); if (ayni && ayni.kod !== c.kod && !tetikler(ayni.p).some((t) => t.tur === "söz")) c = { ...c, ad: this.bosAd(c.ad) }; const r = await this.kaydet(c.kod, { ad: c.ad }); if (!r.ok) return { ok: false, text: `Dalı kuramadım, ${A}: ${r.text}` }; this.goster(r.id); return { ok: true, id: r.id, text: `Kurdum, ${A}. “${r.ad}” dalı ${r.ne || c.ne || "adını söyleyince"} çalışacak.` }; }
-    this.calistir({ kod: c.kod }, {}).catch(() => {}); return { ok: true, text: c.ne ? `Anlaşıldı, ${A}; ${c.ne}.` : `Hemen, ${A}.` };
+    this.calistir({ kod: c.kod }, {}).catch(() => {}); return { ok: true, text: c.malzeme ? `${c.malzeme} bağlanıyor, ${A}.` : c.ne ? `Anlaşıldı, ${A}; ${c.ne}.` : `Hemen, ${A}.` };
   }
   async yonetim(y) {
     const A = this.hitap, r = y.ad ? this.bul(y.ad) : null; switch (y.is) {
@@ -139,8 +140,8 @@ export class Dallar {
       case "dur": { const L = this.dur(y.ad); return L.length ? { ok: true, text: `“${L.join("”, “")}” durdu, ${A}.` } : y.ad ? { ok: true, text: `“${r?.ad || y.ad}” şu an çalışmıyor, ${A}.` } : null; }
       case "sil": if (!r) return null; await this.sil(r.id); return { ok: true, text: `“${r.ad}” dalını sildim, ${A}.` };
       case "ac": case "kapa": if (!r) return null; if (!tetikler(r.p).length) return { ok: true, text: `“${r.ad}” zaten yalnız siz isteyince çalışıyor, ${A}.` }; await this.ac(r.id, y.is === "ac"); return { ok: true, text: y.is === "ac" ? `“${r.ad}” yeniden kendiliğinden çalışacak, ${A}.` : `“${r.ad}” artık kendiliğinden çalışmayacak, ${A}.` };
-      case "goster": if (!r) return null; this.goster(r.id); return { ok: true, id: r.id, text: `“${r.ad}” ekranda, ${A}.` };
-      case "yeni": this.goster({ kod: 'dal "Yeni dal"\n', ad: "Yeni dal" }); return { ok: true, text: `Boş bir dal açtım, ${A}. Ne yapmasını istersiniz?` };
+      case "goster": if (!r) return null; this.goster(r.id, { ac: true }); return { ok: true, id: r.id, text: `“${r.ad}” ekranda, ${A}.` };
+      case "yeni": this.goster({ kod: 'dal "Yeni dal"\n', ad: "Yeni dal" }, { ac: true }); return { ok: true, text: `Boş bir dal açtım, ${A}. Ne yapmasını istersiniz?` };
       case "kaydet": { const g = this.sonGecici; if (!g) return { ok: false, text: `Kaydedecek bir dal yok, ${A}; önce ne yapmamı istediğinizi söyleyin.` }; const s = await this.kaydet(g.kod, { ad: y.ad || this.bosAd(g.ad) }); return s.ok ? { ok: true, id: s.id, text: `“${s.ad}” adıyla kaydettim, ${A}. Adını söylemeniz yeterli.` } : { ok: false, text: `Kaydedemedim, ${A}: ${s.text}` }; }
     } return null;
   }
@@ -159,7 +160,7 @@ export class Dallar {
     if (islem === "listele") { const L = this.hepsi(); return { ok: true, text: L.length ? L.map((x) => `${x.ad}${x.acik ? "" : " (kapalı)"}: ${x.ne || "adı söylenince"}${x.calisiyor ? " · ŞU AN ÇALIŞIYOR" : x.sonuc ? ` · son: ${x.sonuc}` : ""}`).join("\n") : "Kayıtlı dal yok." }; }
     if (islem === "rehber") return { ok: true, text: rehber() }; if (islem === "dur") { const L = this.dur(ad); return { ok: true, text: L.length ? `Durduruldu: ${L.join(", ")}` : "Çalışan dal yok." }; } if (!r) return no(ad ? `“${ad}” adında dal yok. Kayıtlılar: ${[...this.L.values()].map((x) => x.ad).join(", ") || "yok"}` : "Hangi dal? ad yaz.");
     if (islem === "calistir") { const s = await this.calistir(r.id, { girdi: girdi || null, signal }); return { ok: s.ok, text: s.ok ? `“${r.ad}” çalıştı. Sonuç: ${s.text}` : `“${r.ad}” tamamlanamadı: ${s.text}` }; }
-    if (islem === "goster") { this.goster(r.id); return { ok: true, text: r.kod }; } if (islem === "sil") { await this.sil(r.id); return { ok: true, text: `“${r.ad}” silindi.` }; } if (islem === "ac" || islem === "kapat") { await this.ac(r.id, islem === "ac"); return { ok: true, text: `“${r.ad}” ${islem === "ac" ? "yeniden kendiliğinden çalışacak" : "artık kendiliğinden çalışmayacak"}.` }; }
+    if (islem === "goster") { this.goster(r.id, { ac: true }); return { ok: true, text: r.kod }; } if (islem === "sil") { await this.sil(r.id); return { ok: true, text: `“${r.ad}” silindi.` }; } if (islem === "ac" || islem === "kapat") { await this.ac(r.id, islem === "ac"); return { ok: true, text: `“${r.ad}” ${islem === "ac" ? "yeniden kendiliğinden çalışacak" : "artık kendiliğinden çalışmayacak"}.` }; }
     return no(`“${islem}” bilinmiyor; islem: yaz, calistir, dur, listele, goster, sil, ac, kapat, rehber`);
   }
 }

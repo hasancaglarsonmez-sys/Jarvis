@@ -25,7 +25,7 @@ Holografik arayüzlü, sesle ve yazıyla çalışan bir asistan. Bilgisayarı si
 - **Önce siz (v1.10):** Jarvis günün ilk açılışında ve uzun aradan sonra sizi karşılar: saat, hava, hatırlatmalar, yarım kalan montaj, bilgisayarın durumu (yalnız gerçek veriler). “Durum raporu”, “günaydın”, “iyi geceler”, “ben çıkıyorum”, “bir saat beni rahatsız etme” sözlerini yapay zekâyı beklemeden yapar. Uzun çalışınca mola, geç saat, azalan pil, yağmur ve yaklaşan randevu için kendiliğinden uyarır; *Ayarlar → Kişilik ve ev bilgilerim → Kendiliğinden konuşma* seçeneğinden azaltılır ya da kapatılır.
 - **Kalıcı hatırlatmalar (v1.10):** “Yarın 9'da dişçiyi hatırlat”, “her hafta içi 7.30'da uyandır”. PC ve telefon aynı listeyi kullanır; program kapanıp açılsa da silinmez, Canlı Mod'da söz arasında söylenir.
 - **İşe göre kurulan ekran (v1.10):** Proje, ses, bağlantı ya da sonuç öne çıkınca ilgili pencere bütün ekranı kaplar, iş bitince eski düzen geri gelir. **GÜNÜNÜZ** penceresi sıradaki işi, havayı ve kaldığınız yeri gösterir. Elle taşıdığınız pencereye dokunulmaz.
-- **Dal, Jarvis'in kodlama dili (v1.12):** Yapılacak işi söylersiniz, Jarvis onu birbirine bağlı pencerelere böler ve çalıştırır: “film modu dediğimde sesi 40 yap ve Netflix'i aç”, “her sabah 8'de havayı söyle, yağmur yağacaksa şemsiyemi hatırlat”, “proje bitince bana haber ver”. Kurduğu dal saklanır; saati gelince, olay olunca ya da adını söyleyince yapay zekâ gerekmeden yeniden çalışır. “Dallarım neler?”, “film modunu göster”, “film modunu sil” diyebilirsiniz. PC'de ve telefonda çalışır; dalları elle bağlayacağınız pencereli ekran sonraki sürümde geliyor.
+- **Dal, Jarvis'in kodlama dili (v1.13):** Yapılacak işi söylersiniz, Jarvis onu birbirine kabloyla bağlı pencerelere böler ve gözünüzün önünde çalıştırır. “Repulsor'u titanyum yap” deyince proje ve malzeme pencereleri açılır, kaplamaya bağlanır, render alınır, sonucu söyler. “Film modu dediğimde sesi 40 yap ve Netflix'i aç” ya da “her sabah 8'de havayı söyle” derseniz program saklanır; saati gelince, olay olunca ya da adı söylenince yapay zekâ gerekmeden çalışır. Pencereleri sürükleyebilir, kabloları elle takıp çıkarabilir, yanındaki kodu yazabilirsiniz. Telefonda DALLAR sayfası aynı işi yapar. Ayrıntı: [Dal dili](#dal-dili).
 - **Kendini toparlayan bağlantı (v1.10):** Google bir aracın tarifini kabul etmezse Jarvis yalnız onu ayıklar, Canlı Mod ve sohbet açık kalır. Kopan bağlantı yeniden denenir, sessiz kalan modelin yerine sıradaki geçer. Hiçbir servis yanıt vermezse sebepleri sade Türkçe yazılır (ör. “ChatGPT: kullanım sınırı doldu; 18:47 gibi yeniden açılır”).
 - **Arduino / ESP32 / Pico:** Kodu, **Wokwi** simülasyon şemasını, SVG bağlantı şemasını, malzeme listesini ve README'yi oluşturur. PC'de `arduino-cli` ile derleyip karta yükler, seri monitörü okur.
 - **Raspberry Pi:** Komut ve Python çalıştırır, GPIO (LED, servo, PWM) sürer, kameradan fotoğraf çeker.
@@ -91,6 +91,24 @@ Sağ üstteki **⚙ Ayarlar** → *Yapay zekâ*:
 | **Ctrl+Alt+T** | Terminal komut satırına geç |
 
 PC penceresini doğrudan tam ekran ATÖLYE ile açmak için: Ayarlar → Sunucu → *Tam ekran ATÖLYE ile aç* ya da `Jarvis.exe --atolye`.
+
+### Dal dili
+
+Her sözcük bir pencere, her `→` bir kablodur; metin ile ekrandaki dallı pencereler aynı programdır. Programlar çalışma klasöründeki `dallar/` içinde düz metin dosyası olarak durur.
+
+```
+dal "Günaydın"
+saat 08:00 hafta içi → hava → söyle "Günaydın efendim. {hava}"
+hava → eğer yağış > 40 → söyle "Şemsiyenizi alın."
+değilse → söyle "Hava güzel."
+```
+
+- **Kurallar:** ` + ` ile yan yana yazılan pencereler aynı anda çalışır (`aç Spotify + ses 30 → müzik çal`). Satır başında adı geçen pencereden kol çıkar; aynı türden ikinci pencereye ad verilir (`a = hava İzmir`). `{hava.derece}` gibi yerler değere döner. Koşuldan sonra `değilse`, döngüden sonra `bitince`, hata için `olmazsa` yazılır.
+- **Başlatanlar:** `saat` · `tarih` · `her` · `söz` · `açılınca` · `dönünce` · `boşta` · `olay` (proje bitti, pil azaldı, şarj takıldı, internet gitti…)
+- **Veri ve akıl:** `hava` · `ajanda` · `haber` · `ara` · `oku` · `pano` · `ekran` · `sistem` · `proje` · `malzeme` · `konum` · `sor` · `hesapla` · `düşün` · `özetle` · `çevir` · `karar` · `jarvis`
+- **Akış ve proje:** `eğer` · `bekle` · `tekrar` · `her biri` · `dur` · `yap` · `kapla` · `render` · `patlat` · `birleştir` · `döndür` · `ateşle` · `simüle` · `yükle` · `kart` · `pi`
+- **Eylemler:** `söyle` · `bildir` · `aç` · `kapat` · `pencere` · `ses` · `parlaklık` · `müzik` · `tuş` · `yaz` · `komut` · `kaydet` · `kopyala` · `hatırlat` · `göster` · `panel` · `harita` · `sahne` · `fotoğraf` · `güç` · `çalıştır` · `araç` (PC'deki bütün araçlar)
+- **Sözle:** “dallarım neler”, “film modunu göster”, “yeni dal”, “bunu akşam rutini diye kaydet”, “film modu dalını sil”. Siz başında değilken bilgisayarı kapatacak ya da komut çalıştıracak dal, kurulurken bir kez onay ister.
 
 **Canlı Mod ipucu:** Kulaklık kullanırsanız en hızlı ve doğal sohbeti alırsınız (Ayarlar → Canlı Mod → Ses çıkışı: Kulaklık). Hoparlörde Jarvis kendi sesini duymasın diye konuşurken yüksek sesle araya girmeniz gerekir. “Canlı modu kapat” demeniz yeterli.
 

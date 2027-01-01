@@ -46,7 +46,7 @@ async function probeSameOrigin() {
   } catch { return null; }
 }
 
-export const UI_VERSION = "1.12.0";
+export const UI_VERSION = "1.13.0";
 
 async function start() {
   backgroundFx(document.getElementById("fx"));
@@ -479,6 +479,7 @@ async function start() {
     onay: (title, detail) => (st.mode !== "host" && st.local ? st.local.requestConfirm(title, detail) : new Promise((ok) => { const id = "sayfa-" + ++pageConfirm; st.confirmOwner.set(id, { confirm: (_, v) => ok(!!v) }); ui.handle({ type: "confirm_request", id, title, detail }); })),
     hitap: () => care.user.address, ev: () => settings.homeLocation || care.user.home || "", sonuc: (id, v) => app.mediaResult(id, v), haber: () => { if (st.screenState) app.screenState(st.screenState); },
   }));
+  ui.dalBagla(dallar);
   for (const e of ["pointerdown", "keydown"]) addEventListener(e, () => care.touch(), { capture: true, passive: true });
   for (const e of ["touchend", "click", "keydown"]) addEventListener(e, () => voice.prime(), { capture: true, passive: true });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && care.timer) { care.touch(); care.agenda?.tick(); care.tick().catch(() => {}); } });

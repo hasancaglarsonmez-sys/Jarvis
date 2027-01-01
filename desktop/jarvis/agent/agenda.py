@@ -39,6 +39,13 @@ _DAY = re.compile(rf"{_S}(bugün|yarın|öbür gün|ertesi gün|(?:haftaya |ön�
 _HM = re.compile(rf"{_S}(?:{_PART} )?(?:saat )?(\d\d?)[:.](\d\d){_SUF}{_E}")
 _HALF = re.compile(rf"{_S}(?:{_PART} )?(?:saat )?(\d\d?|{_long([k for k, v in NUM.items() if 1 <= v <= 12])}) buçuk(?:ta|a)?{_E}")
 _HOUR = re.compile(rf"{_S}(?:{_PART} (?:saat )?(\d\d?)(?:'?(?:de|da|te|ta|e|a|ye|ya))?|saat (\d\d?)(?:'?(?:de|da|te|ta|e|a|ye|ya))?|(\d\d?)'?(?:de|da|te|ta)){_E}")
+# yazıyla saat ("yarın sekizde"); tek başına "bir", "onda", "ikide bir", "üçte biri" saat sayılmaz
+_HOURW = {"bir": 1, "iki": 2, "üç": 3, "dört": 4, "beş": 5, "altı": 6, "yedi": 7, "sekiz": 8, "dokuz": 9, "on": 10,
+          "on bir": 11, "on iki": 12, "on üç": 13, "on dört": 14, "on beş": 15, "on altı": 16, "on yedi": 17,
+          "on sekiz": 18, "on dokuz": 19, "yirmi": 20, "yirmi bir": 21, "yirmi iki": 22, "yirmi üç": 23}
+_HW, _HEK = "(" + _long(_HOURW) + ")", "'?(?:de|da|te|ta|ye|ya|e|a)"
+_WORD = re.compile(rf"{_S}(?:{_PART} (?:saat {_HW}(?:{_HEK})?|{_HW}(?:{_HEK}| ?$))|saat {_HW}(?:{_HEK})?|{_HW}'?(?:de|da|te|ta)){_E}"
+                   "(?! (?:bir|biri|birini|iki|ikisi|üç|üçü|dört))")
 _PART_RE = re.compile(rf"{_S}{_PART}{_E}")
 _EVERY = re.compile(rf"{_S}(her gün|hergün|hafta içi(?: her gün)?|her hafta|her ay|her (?:sabah|akşam|gece|öğlen)|her (?:{_DAYS})(?: günü)?){_E}")
 _HOURS = {"sabah": 8, "öğleden önce": 10, "öğle": 12, "öğlen": 12, "ikindi": 16, "öğleden sonra": 15, "akşamüstü": 18,
@@ -143,6 +150,9 @@ def parse_when(text: str, now: Optional[float] = None, morning: bool = False) ->
         sure = bool(m[1]) or h > 12
     elif (m := _HOUR.search(t)):
         part, h = m[1] or part, int(m[2] or m[3] or m[4])
+        sure = bool(m[1]) or h > 12
+    elif (m := _WORD.search(t)) and (not m[5] or m[5] not in ("bir", "iki", "on") or fixed or wd >= 0 or repeat):
+        part, h = m[1] or part, _HOURW[m[2] or m[3] or m[4] or m[5]]
         sure = bool(m[1]) or h > 12
     elif (m := _PART_RE.search(t)):
         h, sure, part = _HOURS[m[1]], True, ""

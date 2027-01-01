@@ -21,6 +21,7 @@ from .registry import ToolResult, tool
 log = logging.getLogger("jarvis.dal")
 
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,60}$")
+_ASCII = str.maketrans("ışğüöçİIŞĞÜÖÇ", "isguociisguoc")
 MAX_CODE, MAX_ITEMS = 40_000, 400
 STEP_S = 600.0            # çalışan dalın sonucu en çok bu kadar beklenir
 MATCH_S = 4.0             # "bu söz bir dal mı?" sorusu sohbeti geciktirmesin
@@ -63,7 +64,7 @@ class Store:
         out: dict[str, Path] = {}
         if self.root.is_dir():
             for f in sorted(self.root.glob("*.dal"))[:MAX_ITEMS]:
-                k = re.sub(r"[^a-z0-9]+", "-", f.stem.lower().translate(str.maketrans("ışğüöçİ", "isguoci"))).strip("-")
+                k = re.sub(r"[^a-z0-9]+", "-", f.stem.translate(_ASCII).lower()).strip("-")
                 if k and _ID.match(k) and k not in out:
                     out[k] = f
         return out

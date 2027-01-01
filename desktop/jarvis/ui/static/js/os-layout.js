@@ -3,6 +3,8 @@
 
 export const MAX_RECT = [0.3, 0.5, 99.4, 99];
 export const DESKS = 4;
+/** DAL penceresi hiçbir masaüstünde durmaz, kendi sahnesinde gelir. */
+export const DAL_VD = 5;
 
 export const SNAP = {
   left: [0.3, 0.5, 49.55, 99], right: [50.15, 0.5, 49.55, 99],
@@ -92,7 +94,7 @@ export function deskLayout(w = 1920, h = 1000, form = formOf(w, h)) {
   const r1 = (v) => Math.round(v * 10) / 10, px = (v) => v / Math.max(320, h), o = {}, S = HALF[form] || HALF.wide; let z = 0;
   // yazılış sırası = katman sırası (sonra gelen önde); L: sol ekran, R: sağ ekran; yerler ekranın oranı: sol, üst, sağ, alt (0-1)
   const put = (id, x, y, ww, hh, vd) => { o[id] = { rect: [x, y, ww, hh].map(r1), vd, z: ++z }; }, L = (id, x0, y0, x1, y1, vd = 1) => put(id, S[0] + x0 * S[1], y0 * 100, (x1 - x0) * S[1], (y1 - y0) * 100, vd), R = (id, x0, y0, x1, y1) => put(id, S[2] + x0 * S[3], y0 * 100, (x1 - x0) * S[3], (y1 - y0) * 100, 0), shut = (...l) => l.forEach((id) => { o[id].shut = true; });
-  L("net", 0, 0, 1, 1);
+  L("net", 0, 0, 1, 1); L("dal", 0, 0, 1, 1, DAL_VD);
   if (form === "ultra") {
     L("akis", 0.655, 0.272, 0.832, 0.642); L("dizi", 0.8315, 0.008, 0.9985, 0.702); L("radar", 0.081, 0.06, 0.35, 0.425); L("dunya", 0.19, 0.358, 0.645, 0.712); L("proje", 0.419, 0.008, 0.815, 0.355);
     R("gun", 0.004, 0.006, 0.52, 0.154); R("proc", 0.004, 0.154, 0.52, 0.336); R("hal1", 0.137, 0.085, 0.314, 0.31); R("hal2", 0.327, 0.085, 0.504, 0.31); R("komut", 0.004, 0.34, 0.497, 0.992); R("graphs", 0.643, 0.535, 0.985, 0.972); R("sys", 0.504, 0.79, 0.634, 0.975); R("saat", 0.447, 0.556, 0.632, 0.776); R("orb", 0.665, 0.522, 0.905, 0.802);
@@ -134,7 +136,7 @@ const PARTS = {
 /**
  * İşe göre sahneler (os-scenes.js): pencere kimliği → { r: [x, y, w, h] (yoksa kendi yeri), dim, hero } ya da null (sahneden çekilir). Yalnız sol
  * monitör anılır; sağ monitörün pencereleri yerinde kalır. Yazılış sırası katman sırasıdır. Başka masaüstünün penceresi de gelebilir (SES, HÜCRELER…).
- *  proje: parçalar sahnesi (film 1:36: siyah çerçeveli üst üste pencereler; big: render ve boyamada tek büyük çizim) · ag: kablolu ağ (1:20) · ses: büyük SES · sonuc: paneller, arkası solar
+ *  proje: parçalar sahnesi (film 1:36: siyah çerçeveli üst üste pencereler; big: render ve boyamada tek büyük çizim) · ag: kablolu ağ (1:20) · dal: dallı pencerelerle program (1:20) · ses: büyük SES · sonuc: paneller, arkası solar
  * form: formOf sonucu (eski çağrılar için true: "wide", false: "slim").
  */
 export function sceneRects(name, form = "wide", big = false) {
@@ -147,16 +149,19 @@ export function sceneRects(name, form = "wide", big = false) {
       proje: { proje: R(0.3, 0, 49.5, 99.6, hero) },
       ses: { globe: R(0.4, 1, 49.2, 98.4, hero) },
       ag: { net: R(0.15, 0, 49.7, 100, hero), code: null, term: null },
+      dal: { dal: R(0.15, 0, 49.7, 100, hero) },
     },
     wide: {
       proje: { proje: R(0.3, 0, 59, 99.6, hero) },
       ses: { globe: R(0.4, 1, 58.8, 98.4, hero) },
       ag: { net: R(0.2, 0, 59.1, 100, hero), code: null, term: null },
+      dal: { dal: R(0.2, 0, 59.1, 100, hero) },
     },
     slim: {
       proje: { proje: R(0.3, 0, 56.8, 99.6, hero) },
       ses: { globe: R(0.4, 1, 56.6, 98.4, hero) },
       ag: { net: R(0.2, 0, 56.9, 100, hero), code: null, term: null },
+      dal: { dal: R(0.2, 0, 56.9, 100, hero) },
     },
   }[form]?.[name];
   if (!T) return {}; for (const id of Object.keys(T)) if (T[id]) delete rest[id]; return { ...rest, ...T };

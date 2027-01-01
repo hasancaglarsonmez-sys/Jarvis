@@ -88,14 +88,14 @@ export class Kosu {
     } finally { if (zaman > 0 || typeof zaman === "object") clearTimeout(zaman); this.signal.removeEventListener("abort", kes); }
   }
   /** Çıkış kablolarını sonuçlandırır: seçilen kapıdakilere akım verilir. */
-  akit(id, kapi, v) { const t = this.h.simdi(), G = this.govde.get(id); for (const k of this.cik.get(id)) { if (G && k.k === "her") continue; k.akim = k.veri ? kapi !== "hata" : k.k === kapi; k.t = t; if (k.akim && !k.veri) k.deger = v; this.bildir({ tur: "kablo", k }); } }
+  akit(id, kapi, v) { const t = this.h.simdi(), G = this.govde.get(id); this.durum.get(id).yol = kapi; for (const k of this.cik.get(id)) { if (G && k.k === "her") continue; k.akim = k.veri ? kapi !== "hata" : k.k === kapi; k.t = t; if (k.akim && !k.veri) k.deger = v; this.bildir({ tur: "kablo", k }); } }
 
   async dongu(id, n, girdi, get) {
     const t = TUR.get(n.tur), G = this.govde.get(id), L = t.dongu === "sayi" ? Array.from({ length: Math.max(0, Math.min(EN_COK, Math.round(+alanDoldur(n.tur, n.d, get, true).kaç.toString().replace(",", ".") || 0))) }, (_, i) => i + 1) : (Array.isArray(girdi?.liste) ? girdi.liste : yazi(girdi?.yazi).split(/\n+/).map((x) => x.replace(/^\s*(?:[-•*]|\d+[.)])\s+/, "").trim()).filter(Boolean)).slice(0, EN_COK), s = this.durum.get(id), out = [];
     const uclar = [...G].filter((x) => !this.cik.get(x).some((k) => !k.veri && G.has(k.b))), yer = { id, G, öğe: "", sıra: 0 }; this.donguler.push(yer);
     try {
       for (const [i, o] of L.entries()) {
-        if (this.signal.aborted) break; yer.öğe = o; yer.sıra = i + 1; s.not = `${i + 1} / ${L.length}`; this.bildir({ tur: "not", id, s });
+        if (this.signal.aborted) break; yer.öğe = o; yer.sıra = i + 1; s.not = `${i + 1} / ${L.length}`; s.kac = i + 1; s.yol = "her"; this.bildir({ tur: "not", id, s });
         for (const x of G) { this.durum.get(x).durum = "bekle"; this.degerler.delete(x); for (const k of this.cik.get(x)) k.akim = undefined; } for (const k of this.cik.get(id)) if (k.k === "her" || (k.veri && G.has(k.b))) { k.akim = true; k.t = this.h.simdi(); k.deger = { ...(t.dongu === "liste" ? {} : girdi || {}), yazi: t.dongu === "liste" ? o : girdi?.yazi ?? o, öğe: o, sıra: i + 1 }; }
         await this.yurut(G); const y = uclar.map((x) => (this.durum.get(x).durum === "tamam" ? yazi(this.degerler.get(x)?.yazi) : "")).filter(Boolean).at(-1); if (y) out.push(y);
       }

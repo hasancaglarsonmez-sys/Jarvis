@@ -9,6 +9,8 @@ const N = "(\\d+(?:[.,]\\d+)?|" + Object.keys(NUM).sort((a, b) => b.length - a.l
 const S = "(?<![a-zçğıöşü0-9])", E = "(?![a-zçğıöşü0-9])", SUF = "(?:'?(?:de|da|te|ta|e|a|ye|ya))?";
 const UNIT = { sn: 1e3, saniye: 1e3, dk: MIN, dakika: MIN, sa: 36e5, saat: 36e5, gün: DAY, hafta: 7 * DAY };
 const PART = "(sabah|öğleden sonra|öğleden önce|öğlen|öğle|ikindi|akşamüstü|akşam|gece)(?:leyin|a|e)?";
+const SAAT = { bir: 1, iki: 2, üç: 3, dört: 4, beş: 5, altı: 6, yedi: 7, sekiz: 8, dokuz: 9, on: 10, "on bir": 11, "on iki": 12, "on üç": 13, "on dört": 14, "on beş": 15, "on altı": 16, "on yedi": 17, "on sekiz": 18, "on dokuz": 19, yirmi: 20, "yirmi bir": 21, "yirmi iki": 22, "yirmi üç": 23 };
+const HW = "(" + Object.keys(SAAT).sort((a, b) => b.length - a.length).join("|") + ")", HEK = "'?(?:de|da|te|ta|ye|ya|e|a)", KESIR = "(?! (?:bir|biri|birini|iki|ikisi|üç|üçü|dört))";
 const RX = {
   span: new RegExp(`${S}${N}( buçuk)? ?(saniye|sn|dakika|dk|saat|sa|gün|hafta)(?: ${N} ?(dakika|dk))? (?:sonra(?:ya)?|içinde)${E}`),
   iso: /(\d{4})-(\d\d?)-(\d\d?)(?:[t ]+(\d\d?)[:.](\d\d)(?::\d\d)?)?/,
@@ -17,6 +19,8 @@ const RX = {
   hm: new RegExp(`${S}(?:${PART} )?(?:saat )?(\\d\\d?)[:.](\\d\\d)${SUF}${E}`),
   half: new RegExp(`${S}(?:${PART} )?(?:saat )?(\\d\\d?|${Object.keys(NUM).filter((k) => NUM[k] >= 1 && NUM[k] <= 12).sort((a, b) => b.length - a.length).join("|")}) buçuk(?:ta|a)?${E}`),
   hour: new RegExp(`${S}(?:${PART} (?:saat )?(\\d\\d?)(?:'?(?:de|da|te|ta|e|a|ye|ya))?|saat (\\d\\d?)(?:'?(?:de|da|te|ta|e|a|ye|ya))?|(\\d\\d?)'?(?:de|da|te|ta))${E}`),
+  // yazıyla saat; tek başına söz ("bir", "onda", "ikide bir", "üçte biri") saat sayılmaz: önünde gün/dilim/"saat" ya da belirgin ek gerekir
+  word: new RegExp(`${S}(?:${PART} (?:saat ${HW}(?:${HEK})?|${HW}(?:${HEK}| ?$))|saat ${HW}(?:${HEK})?|${HW}'?(?:de|da|te|ta))${E}${KESIR}`),
   part: new RegExp(`${S}${PART}${E}`),
   every: new RegExp(`${S}(her gün|hergün|hafta içi(?: her gün)?|her hafta|her ay|her (?:sabah|akşam|gece|öğlen)|her (?:pazartesi|salı|çarşamba|perşembe|cumartesi|cuma|pazar)(?: günü)?)${E}`),
 };
@@ -50,6 +54,7 @@ export function parseWhen(text, now = Date.now(), { morning = false } = {}) {
   if ((m = RX.hm.exec(t))) { part = m[1] || part; h = +m[2]; mi = +m[3]; sure = !!m[1] || h > 12 || m[2].length === 2; cut(m); }
   else if ((m = RX.half.exec(t))) { part = m[1] || part; h = num(m[2]); mi = 30; sure = !!m[1] || h > 12; cut(m); }
   else if ((m = RX.hour.exec(t))) { part = m[1] || part; h = +(m[2] ?? m[3] ?? m[4]); sure = !!m[1] || h > 12; cut(m); }
+  else if ((m = RX.word.exec(t)) && (!m[5] || !/^(?:bir|iki|on)$/.test(m[5]) || fixed || wd >= 0 || repeat)) { part = m[1] || part; h = SAAT[m[2] ?? m[3] ?? m[4] ?? m[5]]; sure = !!m[1] || h > 12; cut(m); }
   else if ((m = RX.part.exec(t))) { part = m[1]; h = HOURS[part]; sure = true; cut(m); part = ""; }
   if (part && h != null) { h = turn(h, part); sure = true; }
   if (h == null) { if (!fixed && wd < 0 && !repeat) return null; h = 9; sure = true; }

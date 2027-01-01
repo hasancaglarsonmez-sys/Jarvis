@@ -1029,8 +1029,8 @@ def list_projects(workspace: Path) -> list[dict]:
     for top, kind in grouped.items():
         if (workspace / top).is_dir():
             dirs += [(d, kind) for d in (workspace / top).iterdir() if d.is_dir() and not d.name.startswith(".")]
-    dirs += [(d, "klasör") for d in workspace.iterdir()
-             if d.is_dir() and d.name not in grouped and not d.name.startswith(".")]
+    dirs += [(d, "klasör") for d in workspace.iterdir()   # dallar/ proje değil, kayıtlı programlar (tools/dal.py)
+             if d.is_dir() and d.name not in (*grouped, "dallar") and not d.name.startswith(".")]
     for d, kind in sorted(dirs, key=lambda x: -x[0].stat().st_mtime)[:60]:
         meta: dict = {}
         pj = d / "project.json"

@@ -17,8 +17,13 @@ import { spectralSphere, dictation, filmTheme, setFilmTheme } from "./film.js";
 import { Bench, BENCH_TOOLS } from "./os-bench.js";
 import { Director, toolLabel, autoMode, setAutoMode } from "./os-director.js";
 import { screenControl, ACTION_TR } from "./os-control.js";
+import { findProject } from "./os-projects.js";
 import { Deck } from "./os-deck.js";
 import { SceneDirector } from "./os-scenes.js";
+import { Pano } from "./dal/pano.js";
+import { TUR, malzemeBul } from "./dal/dugum.js";
+import { malzemeDali } from "./dal/soz.js";
+import { sade } from "./dal/deger.js";
 import { labelText, whenText } from "./agenda.js";
 import { loadRules, hintLines } from "./os-voice.js";
 import { perfMode, setPerfMode } from "./perf.js";
@@ -395,17 +400,48 @@ export function initUI(app) {
   let touchAt = performance.now(); if (typeof document !== "undefined") for (const k of ["pointermove", "pointerdown", "keydown", "wheel"]) addEventListener(k, () => { touchAt = performance.now(); }, { passive: true, capture: true });
   const scenes = new SceneDirector({
     set: (name, o) => (ws?.on ? ws.scene(name, o) : deck?.on() ? deck.stage?.(name, o) ?? false : false),
-    ctx: () => ({ ok: !document.hidden && (ws?.on ? ws.ready && ws.vd === 1 && !ws.desk?.querySelector(".ws-app:not(.hidden)") : !!deck?.on()), live: !!S.live?.active, busy: working(), panels: panels.open().filter((e) => !e.idle && !e.s2).length, away: performance.now() - touchAt }),
+    ctx: () => ({ dal: dalDurumu(), ok: !document.hidden && (ws?.on ? ws.ready && ws.vd === 1 && !ws.desk?.querySelector(".ws-app:not(.hidden)") : !!deck?.on()), live: !!S.live?.active, busy: working(), panels: panels.open().filter((e) => !e.idle && !e.s2).length, away: performance.now() - touchAt }),
   });
   if (ws) {
     ws.scenes = scenes; let day = null, dayT = 0;   // GÜNÜNÜZ penceresi ve ağdaki kutu: sıradaki iş, hava, kaldığınız yer
     ws.day = () => { const t = Date.now(), c = app.care; if (!c || t - dayT < 2000) return day; dayT = t; const f = c.facts(), n = (f.agenda || []).filter((x) => x.at > t && x.kind !== "brief").sort((a, b) => a.at - b.at)[0]; return (day = { next: n ? { at: n.at, text: labelText(n.text), when: whenText(n.at, t) } : null, weather: f.weather, project: f.project, last: bench.prj && !bench.prj.sample ? bench.prj.name : "" }); };
   }
+  // ------------------------------------------------------- DAL: dallı pencerelerle programlar. Jarvis OS'ta sahne, telefonda ve klasik görünümde tam ekran sayfa
+  const DAL_PROJE = new Set(["kapla", "render", "patlat", "birleştir", "döndür", "ateşle", "simüle", "yap"]); let dalSayfa = null;
+  const dalSecenek = () => ({ resim: () => { bench.tick(performance.now() / 1000); return bench.mini(176, 148); }, projeler: () => bench.list.filter((p) => !p.sample).map((p) => p.name), sozle: (t) => app.send(t, []) });
+  /** Sahne yönetmeni için: ekrandaki program çalışıyor mu, çalışan basamak projenin kendisinde mi */
+  function dalDurumu() {
+    const d = app.dal, P = ws?.dal; if (!d || !P) return null; const k = d.sahne?.kosu, on = !!k?.calisiyor; let proje = false;
+    if (on) { const D = [...k.durum], tur = (id) => TUR.get(k.by.get(id)?.tur)?.grup; proje = D.some(([id, s]) => s.durum === "is" && Date.now() - s.t0 > 700 && DAL_PROJE.has(k.by.get(id)?.tur)) || (D.some(([id, s]) => s.durum === "tamam" && DAL_PROJE.has(k.by.get(id)?.tur)) && D.every(([id, s]) => (s.durum !== "is" && s.durum !== "bekle") || tur(id) === "eylem")); }   // sonuç ekrandayken geriye yalnız söz kaldıysa proje önde kalır
+    return { calisan: on, proje, sayi: d.L.size, dokunus: Date.now() - P.dokunus };
+  }
+  /** "titanyum yap": filmdeki gibi malzeme projeye kabloyla bağlanır, kaplanır, render alınır. Renkler ve parça boyama hemen uygulanır. */
+  function dalMalzeme(ad) {
+    const d = app.dal, p = bench.prj, m = malzemeBul(ad); if (!d || !m || !p || p.sample || document.hidden || !(ws?.on ? ws.dal : deck?.dal) || sade(ad).replace(/\b(rengi|kaplama|renk)\b/g, "").trim() !== sade(m.soz)) return "";
+    d.calistir({ ad: m.ad, kod: malzemeDali(p.name.replace(/["“”{}]/g, "'"), m) }, { elle: true }).then((r) => { if (!r.ok && !r.durduruldu) bildir(r.text); }); return `${m.ad} bağlanıyor efendim.`;
+  }
+  /** Dallar ekranını açar: Jarvis OS'ta sol monitör, yoksa tam ekran sayfa */
+  function dalAc() {
+    if (!app.dal) return; if (ws?.on) { ws.dalAc(); return; } if (dalSayfa) return; const host = document.createElement("div"); host.id = "dal-sayfa"; host.setAttribute("role", "dialog"); host.setAttribute("aria-label", "Dallar");
+    dalSayfa = new Pano(app.dal, { ...dalSecenek(), kapat: dalKapat }); dalSayfa.host = host; host.append(dalSayfa.el); document.body.append(host); dalSayfa.baslat(); play("open");
+  }
+  function dalKapat() { if (ws?.on) { ws.scenes?.birakDal(); return; } if (!dalSayfa) return; const p = dalSayfa; dalSayfa = null; p.taslak(true); p.birak(); p.host.remove(); }
+  /** main.js: programlar hazır */
+  function dalBagla(d) {
+    if (ws) { ws.dallar = d; ws.dalO = { ...dalSecenek(), kapat: dalKapat }; if (ws.on) ws.dalKoy(); } deck?.dalBagla(d, dalAc, dalSecenek());
+    const gorunur = () => !document.hidden && (ws?.on ? ws.ready && ws.vd === 1 && !!ws.dal : !!dalSayfa);
+    d.o.projeVar = (ad) => { const p = bench.list[findProject(bench.list, ad)], w = String(ad).split(/\s+/).filter((x) => x.length > 2); return p && !p.sample && w.length && w.every((x) => findProject([p], x) >= 0) ? p.name : ""; };
+    d.o.hazirlik = (s, signal) => (gorunur() ? new Promise((ok) => { const t = setTimeout(ok, Math.min(1700, 500 + s.p.dugum.length * 165)); signal?.addEventListener("abort", () => { clearTimeout(t); ok(); }); }) : null);
+    d.on((ev) => {
+      if (ev.tur === "sahne" || ev.tur === "goster-liste") { if (ws?.on) { if (ws.vd !== 1) ws.setDesk(1); scenes.on("kur"); } else if (ev.tur !== "sahne" || ev.ac) { if (!app.isRemote() || app.sentRecently()) dalAc(); } else if (!dalSayfa) { deck?.dalGoster(true); deck?.dalGoster(false); } }   // telefonda yeni kurulan dal sahnede görünür; düzenleyici istenince açılır
+      else if (ev.tur === "basladi" && !ev.derin) { if (ws?.on) scenes.on(ev.elle ? "dal" : "tetik"); else if (!dalSayfa) deck?.dalGoster(true, ev.elle); ws?.log("cmd", `DAL · ${ev.ad}`); } else if (ev.tur === "bitti" && !ev.derin) { deck?.dalGoster(false); ws?.log(ev.sonuc.ok ? "ok" : "err", `DAL · ${ev.ad} · ${ev.sonuc.durduruldu ? "durduruldu" : ev.sonuc.ok ? "tamam" : ev.sonuc.text.split("\n")[0].slice(0, 90)}`); }
+    });
+  }
   const drawDraft = (p) => bench.draft(p).then(() => director.project(bench.prj)).catch((e) => console.warn("Taslak çizilemedi:", e));
   panels.onClosed = (id) => director.closed(id);
   // dikte bandı 2. monitörde de aynı anda akar
   if (ws) { const own = { ...band }; for (const k of Object.keys(own)) band[k] = (...a) => { own[k](...a); ws.s2Send({ t: "say", k, a }); }; }
-  const screen = screenControl({ ws, bench, panels, director, deck, files: () => openProjects(), tab: (t) => { if (document.body.dataset.tab !== t) setTab(t); }, handsFree: (on) => app.handsFree(on), voice: (o) => app.voiceRun(o), care: () => app.care, onGuide: () => screenChanged(), onStage: () => scenes.on("project"),
+  const screen = screenControl({ ws, bench, panels, director, deck, files: () => openProjects(), tab: (t) => { if (document.body.dataset.tab !== t) setTab(t); }, handsFree: (on) => app.handsFree(on), voice: (o) => app.voiceRun(o), care: () => app.care, onGuide: () => screenChanged(), malzeme: (ad) => dalMalzeme(ad), onStage: () => scenes.on("project"),
     // projenin kendi girdileriyle (düğme, algılayıcı) simülatör
     simulate: (p) => { const c = p.code?.find((x) => /\.ino$/i.test(x.name)) || p.code?.[0]; if (!c) throw new Error("Bu projede çalıştırılacak kod yok, efendim."); const raw = (f) => (p.src?.files || []).find((x) => x.name === f), net = p.circuit || p.net;
       const go = (d) => simOpen({ name: p.name, kind: /\.py$/i.test(c.name) ? "pi" : "arduino", board: net?.board || p.board || p.src?.board || "uno", code: c.text, file: c.name, diagram: d, inputs: p.sim?.inputs || [], components: net?.comps, connections: net?.conns });
@@ -451,6 +487,7 @@ export function initUI(app) {
       { id: "sim", title: "SİMÜLATÖR", icon: "⌁", open: () => simOpen({ name: "Örnek · LED", kind: "arduino", board: "uno", code: "void setup() {\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(13, HIGH);\n  delay(500);\n  digitalWrite(13, LOW);\n  delay(500);\n}\n" }) },
       { id: "web", title: "WEB AJANI", icon: "⊕", open: () => web.open() },
       { id: "projects", title: "PROJELER", icon: "⌬", open: () => { if (ws.on) { ws.setDesk(3); ws.show("galeri", true); } else openProjects(); } },
+      { id: "dal", title: "DALLAR", icon: "⎇", open: () => dalAc() },
       { id: "files", title: "PROJE DOSYALARI", icon: "≣", open: () => openProjects() },
       { id: "screen", title: "EKRAN", icon: "▣", open: () => ws.show("screen", true) },
       { id: "pair", title: "EŞLEŞTİR", icon: "⇄", open: () => openPair() },
@@ -853,7 +890,7 @@ export function initUI(app) {
     if (!r) return ""; handle({ type: "user_message", text, source: via === "voice" ? "voice" : "ui", screen: true }); if (r.text) handle({ type: "assistant_message", text: r.text, final: true, fast: true, session: "screen", ok: r.ok !== false }); return r.text || "";
   }
   /** Dal penceresinin ekran işi (projeyi aç, kapla, render…): osControl'un sessiz hâli; olmazsa sebebini fırlatır */
-  async function ekran(ev) { const t = await screen.run(ev); ws?.log("sys", "OS · " + (ev.action || "") + " · " + t); sendScreen(); return t; }
+  async function ekran(ev) { const t = await screen.run({ ...ev, dal: true }); ws?.log("sys", "OS · " + (ev.action || "") + " · " + t); sendScreen(); return t; }
   const bildir = (t) => { sysNotify(t); if (ws?.on) ws.notify({ title: "JARVIS", text: t, kind: "remind", quiet: true, ttl: 12000 }); else sys("✦ " + t); };
   async function screenCommand(text, via = "ui") {
     const r = await screen.say(text); if (!r) return ""; actNote("ekran · " + (ACTION_TR[r.cmd?.action] || r.cmd?.action || ""), r.text, r.ok);
@@ -1748,7 +1785,7 @@ export function initUI(app) {
   }
 
   return {
-    handle, setTheme, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen, simOpen, screenCommand, dalSaid, ekran, bildir, bench,
+    handle, setTheme, setConn, sys, addMsg, renderTelemetry, renderProviders, refreshCore, welcome, setTab, openPair, openSettings, toggleScreen, simOpen, screenCommand, dalSaid, dalBagla, dalAc, ekran, bildir, bench,
     setStepBtn, setSpeakBtn, core, state: S, ext, web,
     setPartial(t) { sub(t ? "“" + t + "”" : ""); },
     setVoice(v) { S.voice = v; refreshCore(); },

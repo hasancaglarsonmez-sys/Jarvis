@@ -84,15 +84,16 @@ export function yalinOlur(s) { const t = turBul(s); return !!t && !t.kalan && TU
 /** "saat = …" ad vermedir; "eğer x = 3", "ses = 3" ise türün kendi yazısıdır (bilinen tür + ifade alanı) */
 function turIleBaslar(s, ad) { const t = turBul(s.trim()); return !!t && TUR.get(t.tur).alan.some((a) => a.tip === "ifade") && sade(ad) !== sade(t.tur) ? sade(s.trim()).startsWith(sade(t.tur)) : false; }
 
-/** Pencerenin yazısında geçen başka pencereler → [{ a: kaynak kimliği, alan }] (noktalı kablolar) */
-export function baglar(p, n) {
-  const by = new Map(p.dugum.map((x) => [sade(x.id), x.id])), t = TUR.get(n.tur), out = [], kat = (y, kesin) => { const [a, ...r] = String(y).split("."), id = by.get(sade(a)); if (id && id !== n.id && !(HAZIR.includes(a.toLocaleLowerCase("tr")) && !p.dugum.some((x) => x.id === a && x.adli))) out.push({ a: id, alan: r.join(".") }); else if (kesin) out.push({ a: "", ad: a, alan: r.join(".") }); };
+const adlar = (p) => new Map(p.dugum.map((x) => [sade(x.id), x.id]));
+/** Pencerenin yazısında geçen başka pencereler → [{ a: kaynak kimliği, alan }] (noktalı kablolar). by: adlar(p), çok pencere için bir kez kurulur */
+export function baglar(p, n, by = adlar(p)) {
+  const t = TUR.get(n.tur), out = [], kat = (y, kesin) => { const [a, ...r] = String(y).split("."), id = by.get(sade(a)); if (id && id !== n.id && !(HAZIR.includes(a.toLocaleLowerCase("tr")) && !p.dugum.some((x) => x.id === a && x.adli))) out.push({ a: id, alan: r.join(".") }); else if (kesin) out.push({ a: "", ad: a, alan: r.join(".") }); };
   for (const a of t?.alan || []) { const v = n.d[a.id]; for (const s of Array.isArray(v) ? v : [v]) { if (s === undefined || s === "") continue; if (a.tip === "ifade") { try { for (const y of yollar(ifade(s))) kat(y.v, y.kesin); } catch { /* denetim söyler */ } } else if (a.tip !== "json") for (const y of tutucular(s)) kat(y, true); else for (const y of tutucular(s.replace(/\{\s*"/g, '"').replace(/\{\s*\}/g, ""))) kat(y, true); } }
   return out;
 }
 /** Bütün kablolar: sıra kabloları + yazıdaki {…} yerlerinden doğan veri kabloları (veri: true) */
 export function kablolar(p) {
-  const L = p.kablo.map((k) => ({ ...k, veri: false })); for (const n of p.dugum) for (const b of baglar(p, n)) if (b.a && !L.some((k) => k.b === n.id && k.a === b.a)) L.push({ a: b.a, k: "", b: n.id, veri: true, alan: b.alan }); return L;
+  const L = p.kablo.map((k) => ({ ...k, veri: false })), var_ = new Set(L.map((k) => `${k.a}|${k.b}`)), by = adlar(p); for (const n of p.dugum) for (const b of baglar(p, n, by)) { const k = `${b.a}|${n.id}`; if (b.a && !var_.has(k)) { var_.add(k); L.push({ a: b.a, k: "", b: n.id, veri: true, alan: b.alan }); } } return L;
 }
 const gelen = (p, id) => p.kablo.filter((k) => k.b === id), giden = (p, id) => p.kablo.filter((k) => k.a === id);
 /** Türün verdiği alanlardan biri mi: "hava.sıcaklık" → "derece" (öbür adlarıyla) */
@@ -100,12 +101,12 @@ export const alanAdi = (tur, ad) => { const v = TUR.get(tur)?.ver || {}, s = sad
 
 /** Çalıştırmadan önce bütün yanlışlar: satır numarası ve açık söz. tur: "hata" (çalışmaz) | "uyari" */
 export function denetle(p) {
-  const H = [...p.hata], by = new Map(p.dugum.map((n) => [n.id, n])), W = (n, yazi, tur = "hata") => H.push({ satir: n.satir || 0, yazi, id: n.id, tur });
+  const H = [...p.hata], by = new Map(p.dugum.map((n) => [n.id, n])), sadeler = adlar(p), W = (n, yazi, tur = "hata") => H.push({ satir: n.satir || 0, yazi, id: n.id, tur });
   for (const n of p.dugum) {
     const t = TUR.get(n.tur); if (!t) { W(n, `“${n.tur}” diye bir pencere yok`); continue; } const G = gelen(p, n.id);
     for (const a of t.alan) { if ((n.d[a.id] === undefined || n.d[a.id] === "") && t.girer === a.id && G.length) continue; const e = alanDenetle(a, n.d[a.id]); if (e) W(n, `${n.id}: ${e}`); }
     if (t.grup === "tetik" && G.length) W(n, `“${n.id}” dalı başlatır; önüne pencere bağlanmaz`);
-    for (const b of baglar(p, n)) {
+    for (const b of baglar(p, n, sadeler)) {
       if (b.a) { const s = by.get(b.a), v = TUR.get(s.tur); if (b.alan && Object.keys(v.ver).length && !alanAdi(s.tur, b.alan) && b.alan !== "yazi") { const q = yakin(b.alan, Object.keys(v.ver)); W(n, `${n.id}: “${b.a}” penceresinde “${b.alan}” değeri yok${q ? ` — “${q}” mi demek istediniz?` : ` (${Object.keys(v.ver).join(", ")})`}`, "uyari"); } continue; }
       const ad = b.ad.toLocaleLowerCase("tr"); if (HAZIR.includes(ad)) { if ((ad === "öğe" || ad === "sıra") && !dongude(p, n.id)) W(n, `${n.id}: {${b.ad}} yalnız tekrar ya da her biri içinde dolar`, "uyari"); continue; }
       if (G.some((k) => alanAdi(by.get(k.a)?.tur, b.ad)) || ustler(p, n.id).some((x) => alanAdi(by.get(x)?.tur, b.ad))) continue; const q = yakin(b.ad, [...by.keys(), ...HAZIR]); W(n, `${n.id}: “${b.ad}” adlı bir pencere ya da değer yok${q ? ` — “${q}” mi demek istediniz?` : ""}`);

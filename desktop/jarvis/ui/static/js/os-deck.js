@@ -12,6 +12,8 @@ import { globeScene } from "./os-globe.js";
 import { flowBoard, ground, linkNet, neural, steps, vitals, voiceScene } from "./os-stage.js";
 import { KINDS } from "./panel-spec.js";
 import { renderPanel } from "./panels.js";
+import { Pano } from "./dal/pano.js";
+import { dalTuval } from "./os-dal.js";
 import { animate, canvasFitter, perfLevel } from "./perf.js";
 import { play } from "./sfx.js";
 
@@ -23,12 +25,12 @@ export const isPhone = () => innerWidth <= 760 || (innerHeight <= 500 && innerWi
 // ---------------------------------------------------------------- pencereler
 /** Kimlikler ve kodlar PC'dekiyle aynıdır (workshop.js WINS). [kod, başlık, sekme adı] */
 export const PAGES = {
-  yakin: ["P-06", "YAKIN PLAN", "YAKIN PLAN"], parca: ["P-03", "PARÇALAR", "PARÇALAR"], gorunus: ["P-04", "GÖRÜNÜŞLER", "GÖRÜNÜŞ"], code: ["K-01", "KOD", "KOD"], net: ["B-01", "BAĞLANTI", "BAĞLANTI"], proc: ["R-01", "İŞLEMLER", "İŞLEMLER"],
+  dal: ["D-00", "DALLAR", "DALLAR"], yakin: ["P-06", "YAKIN PLAN", "YAKIN PLAN"], parca: ["P-03", "PARÇALAR", "PARÇALAR"], gorunus: ["P-04", "GÖRÜNÜŞLER", "GÖRÜNÜŞ"], code: ["K-01", "KOD", "KOD"], net: ["B-01", "BAĞLANTI", "BAĞLANTI"], proc: ["R-01", "İŞLEMLER", "İŞLEMLER"],
   term: ["T-01", "TERMİNAL", "TERMİNAL"], dizin: ["D-01", "DİZİN", "DİZİN"], graphs: ["S-02", "TELEMETRİ", "TELEMETRİ"], dunya: ["E-01", "DÜNYA", "DÜNYA"], nodes: ["N-01", "YETENEKLER", "YETENEK"],
 };
 /** Söylenen pencere adı → kimlik (PC'deki adlar da geçer). */
 const NAMES = [
-  ["yakin", /^(yak[ıi]n( plan)?|kamera ?yak[ıi]n|close ?up)$/i], ["parca", /^(parça(lar)?( listesi)?|bileşenler?)$/i], ["gorunus", /^(görünüş(ler)?|görünüm(ler)?)$/i], ["code", /^(kod(lar)?|kod penceresi|yazılan kod)$/i], ["net", /^(bağlantı(lar)?|ağ|bağlantı ağı)$/i],
+  ["dal", /^(dal(lar([ıi]m)?)?|dallı pencereler|program(lar([ıi]m)?)?)$/i], ["yakin", /^(yak[ıi]n( plan)?|kamera ?yak[ıi]n|close ?up)$/i], ["parca", /^(parça(lar)?( listesi)?|bileşenler?)$/i], ["gorunus", /^(görünüş(ler)?|görünüm(ler)?)$/i], ["code", /^(kod(lar)?|kod penceresi|yazılan kod)$/i], ["net", /^(bağlantı(lar)?|ağ|bağlantı ağı)$/i],
   ["proc", /^(işlem(ler)?|süreçler)$/i], ["term", /^(terminal|konsol|komut satırı|günlük)$/i], ["dizin", /^(dizin|klasörler|dosya listesi)$/i], ["graphs", /^(telemetri|ölçüm(ler)?|grafik(ler)?|sistem( durumu)?)$/i], ["dunya", /^(dünya|yerküre|küre|saat(ler)?)$/i], ["nodes", /^(yetenek(ler)?|araçlar)$/i],
 ];
 export const pageOf = (name) => { const n = String(name || "").trim().replace(/\s+(pencere(si)?|panel(i)?|ekran[ıi]?)$/i, ""); return PAGES[n] ? n : NAMES.find(([, re]) => re.test(n))?.[0] || ""; };
@@ -82,7 +84,7 @@ export function deckLayout(w, h, { front = "main", mode = "main", panels = [], r
 /** Yatayda kendi kayan içerik (geniş tablo, kod): kaydırma onundur. */
 const scroller = (el, stop) => { for (; el && el !== stop; el = el.parentElement) if (el.scrollWidth > el.clientWidth + 6 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true; return false; };
 /** Çizimin sıklığı: öndeyken ve arkadayken kaç karede bir (30 karelik saatte). */
-const EVERY = { main: [1, 5], globe: [2, 2], yakin: [2, 3], parca: [2, 4], gorunus: [3, 5], net: [1, 2], proc: [2, 3], graphs: [2, 4], dunya: [3, 3], nodes: [2, 4], code: [1, 1], dizin: [1, 1], term: [9, 9] };
+const EVERY = { main: [1, 5], dal: [1, 3], globe: [2, 2], yakin: [2, 3], parca: [2, 4], gorunus: [3, 5], net: [1, 2], proc: [2, 3], graphs: [2, 4], dunya: [3, 3], nodes: [2, 4], code: [1, 1], dizin: [1, 1], term: [9, 9] };
 
 export class Deck {
   /** host: #core-wrap · mic(): dinlemeyi aç/kapat · onClose(id): panel kapat düğmesi */
@@ -102,7 +104,7 @@ export class Deck {
   }
 
   build() {
-    const el = (this.el = document.createElement("div")), cv = `<canvas data-sharp="2.5"></canvas>`, dom = { code: 1, dizin: 1, term: 1 }; el.id = "deck";
+    const el = (this.el = document.createElement("div")), cv = `<canvas data-sharp="2.5"></canvas>`, dom = { code: 1, dizin: 1, term: 1, dal: 1 }; el.id = "deck";
     el.innerHTML = `<canvas id="dk-bg"></canvas><canvas id="dk-amb"></canvas><div id="dk-wins"><section class="dk dk-holo" data-id="main">${cv}</section>${[["globe", ["C-00", "SES"]], ...Object.entries(PAGES)].map(([id, [c, t]]) => `<section class="dk${id === "net" ? " dk-holo" : ""} off" data-id="${id}"><header><span>${c}</span><b>${t}</b></header>${dom[id] ? `<div class="dk-b">${id === "term" ? '<pre class="ws-log"></pre>' : ""}</div>` : cv}</section>`).join("")}<div id="dk-hint" aria-hidden="true"></div></div>
       <canvas id="dk-steps" data-sharp="2.5" aria-hidden="true"></canvas>
       <nav id="dk-bar"><div class="dk-tabs" role="tablist" aria-label="Pencereler"></div><button data-a="prev" aria-label="Önceki proje" title="Önceki proje">‹</button><button data-a="next" aria-label="Sonraki proje" title="Sonraki proje">›</button><button data-a="x" aria-label="Kapat" title="Kapat">✕</button><button data-a="size" aria-label="Sahneyi büyüt ya da küçült" title="Sahneyi büyüt / küçült">⤢</button></nav>`;
@@ -115,9 +117,20 @@ export class Deck {
       yakin: scene("yakin", (...a) => b.closeup(...a)), parca: scene("parca", (...a) => b.parts(...a)), gorunus: scene("gorunus", (...a) => b.views(...a)), globe: voiceScene(cvs("globe"), w), net: linkNet(cvs("net"), w), proc: flowBoard(cvs("proc"), w), graphs: vitals(cvs("graphs"), w), dunya: globeScene(cvs("dunya"), w), nodes: neural(cvs("nodes"), w),
       code: (t) => this.kod.tick(t), dizin: dirWindow(body("dizin"), w), term: () => { const L = w.lines, last = L.at(-1); if (last === seen && log.childElementCount) return; seen = last; log.innerHTML = logHtml(L, true, 80); log.parentNode.scrollTop = 1e9; },
     };
-    const bg = el.querySelector("#dk-bg"); new ResizeObserver(() => { const d = Math.min(1.5, devicePixelRatio || 1), W = el.clientWidth, H = el.clientHeight, g = bg.getContext("2d"); if (!W || !H) return; bg.width = W * d; bg.height = H * d; g.scale(d, d); ground(g, W, H, 6, { top: 0, bar: 0 }); this.place(); }).observe(el);
+    this.dalKur(); const bg = el.querySelector("#dk-bg"); new ResizeObserver(() => { const d = Math.min(1.5, devicePixelRatio || 1), W = el.clientWidth, H = el.clientHeight, g = bg.getContext("2d"); if (!W || !H) return; bg.width = W * d; bg.height = H * d; g.scale(d, d); ground(g, W, H, 6, { top: 0, bar: 0 }); this.place(); }).observe(el);
     const st = () => { if (this.on()) w?.setState?.(this.host.dataset.state || "idle"); }; new MutationObserver(st).observe(this.host, { attributes: true, attributeFilter: ["data-state"] }); st();
     this.bind();
+  }
+
+  /** DALLAR sayfası: çalışan ya da son açılan programın dallı pencereleri; öndeyken dokununca düzenleyici açılır. d: kayıtlı programlar, ac(): düzenleyici */
+  dalBagla(d, ac, o = {}) { this.dalO = { d, ac, o }; this.dalKur(); }
+  dalKur() {
+    if (this.dal || !this.dalO || !this.sec.dal) return; const { d, o } = this.dalO, P = (this.dal = new Pano(d, { salt: true, ...o })), ciz = dalTuval(P.c, P); P.c.dataset.sharp = "2.5"; this.sec.dal.querySelector(".dk-b").append(P.el); this.draw.dal = (t) => { if (o.resim) this.bench.tick(t); ciz(t); };
+  }
+  /** Bir program başlayınca sayfası öne gelir, bitince (dokunulmadıysa) proje sahnesine dönülür. */
+  dalGoster(on, elle = true) {
+    if (!this.on() || !this.dal) return; clearTimeout(this.dalT); const now = performance.now(); if (on) { if (!elle && now - this.touched < 15000) return; if (this.front === "main" || this.front === "dal") { this.dalBen = this.front === "main" || this.dalBen; if (this.mode !== "main") this.mode = "main"; this.go("dal"); } return; }
+    if (this.dalBen && this.front === "dal") { const t0 = now; this.dalT = setTimeout(() => { if (this.front === "dal" && this.touched < t0) this.scene(); this.dalBen = false; }, 7000); } else this.dalBen = false;
   }
 
   bind() {
@@ -129,6 +142,7 @@ export class Deck {
     this.wins.addEventListener("pointerup", (e) => {
       const q = s; s = null; if (!q) return; const dx = e.clientX - q.x, dy = e.clientY - q.y; this.touched = performance.now();
       if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.5) { if (!q.hold) this.step(dx < 0 ? 1 : -1); return; }
+      if (q.id === "dal" && this.front === "dal" && Math.hypot(dx, dy) <= 8) { this.dalO?.ac(); return; }
       if (Math.hypot(dx, dy) > 8 || !q.id || q.id === this.front || q.id === "main") return;
       if (q.id === "globe") { play("click"); this.mic(); } else this.go(q.id);
     });

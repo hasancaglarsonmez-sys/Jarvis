@@ -541,6 +541,11 @@ export class Bench {
     if (sc.groups.length > 1) return sc.groups.map((q) => ({ only: { group: q.group }, name: q.name + (q.value ? " " + q.value : ""), sub: q.board ? "KART" : this.linksOf(q.id), hot: { group: q.group } }));
     return sc.parts.filter((q) => q.anchor).slice(0, 24).map((q) => ({ only: { part: q.index }, name: (q.label || q.name) + (q.count > 1 ? ` ×${q.count}` : ""), sub: q.size ? q.size.map((s) => Math.round((s / sc.unit) * 10) / 10).join(" × ") + " mm" : "", hot: { part: q.index } }));
   }
+  /** Projenin küçük resmi (dallı pencerelerde): boyanmışsa gerçek görünümü, değilse çizgileri. */
+  mini(W, H) {
+    const sc = this.sc; if (!sc || sc.flat) return null; const real = !!this.coat?.to || this.manual?.real, im = this.thumb(`${this.key}|mini|${this.skinKey()}|${real ? 1 : 0}`, W, H, (x) => { const cam = { yaw: 0.6, pitch: 0.3, fov: 18, t: sc.center(0) }; Object.assign(cam, fitCam(sc, cam, W, H, [6, 6, W - 12, H - 12])); this.paint(x, W, H, cam, { sc, mode: real ? "real" : "line", ink: "white", dpr: 1, px: 1, clean: true, spin: 0, wire: real ? 1 : 0, paint: this.skin(1e9) }); });
+    if (im) this.miniSon = im; return im || this.miniSon || null;
+  }
   thumb(key, W, H, draw) {
     const k = `${key}|${W}x${H}`, t = this.thumbs.get(k); if (t) return t.c;
     if (!this.pending) this.pending = new Set(); if (this.pending.has(k)) return null; this.pending.add(k);

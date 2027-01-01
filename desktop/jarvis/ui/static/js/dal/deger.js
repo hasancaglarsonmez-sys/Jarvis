@@ -3,7 +3,9 @@
 export const kucuk = (s) => String(s ?? "").toLocaleLowerCase("tr").replace(/i̇/g, "i");
 const DUZ = { ı: "i", ğ: "g", ü: "u", ş: "s", ö: "o", ç: "c", â: "a", î: "i", û: "u" };
 /** "Yağış" = "yagis": sözcükler Türkçe harfle de harfsiz de tanınır. */
-export const sade = (s) => kucuk(s).replace(/[ığüşöçâîû]/g, (c) => DUZ[c]);
+const SADE = new Map(), sadele = (s) => kucuk(s).replace(/[ığüşöçâîû]/g, (c) => DUZ[c]);
+/** Aynı adlar her düzenlemede yüzlerce kez karşılaştırılır: kısa sözlerin sonucu saklanır */
+export function sade(s) { if (typeof s !== "string" || s.length > 48) return sadele(s); let v = SADE.get(s); if (v === undefined) { if (SADE.size > 4000) SADE.clear(); SADE.set(s, (v = sadele(s))); } return v; }
 const SAAT = /^(\d{1,2}):(\d{2})$/;
 /** Metindeki sayı: 12, "12,5", "%31", "18 °C", "1.250 TL". Sayı değilse null. */
 export function sayi(v) {

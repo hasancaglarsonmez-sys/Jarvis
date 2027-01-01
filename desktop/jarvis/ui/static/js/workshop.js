@@ -8,6 +8,8 @@ import { codeSource } from "./os-ambient.js";
 import { voiceScene, cableLayer, neural, skillStats } from "./os-stage.js";
 import { eventScene, orbScene, cellScene } from "./os-film.js";
 import { radarWin, chainWin, curveWin, earthWin, netWindow } from "./os-sol.js";
+import { dalSahne } from "./os-dal.js";
+import { Pano } from "./dal/pano.js";
 import { dayWin, jobWin, cmdWin, tableWin, histWin, waveWin, ringWin, dictWin } from "./os-sag.js";
 import { ground, topBand, steps } from "./os-zemin.js";
 import { RIM, frameA, frameB, frameC, frameR, frameD, frameW, frameM, frameH } from "./os-cerceve.js";
@@ -81,6 +83,7 @@ const WINS = {
   activity: { title: "AKTİVİTE", code: "A-01" },
   dunya:    { title: "DÜNYA", code: "E-01" },
   dizi:     { title: "ZİNCİR", code: "S-09" },
+  dal:      { title: "DALLAR", code: "D-00", holo: true },   // dallı pencerelerle programlar (js/dal): yalnız kendi sahnesinde görünür
   game:     { title: "OYUN MODU", code: "G-01", hidden: true },
 };
 // Pencerede açılan uygulamalar: kök öğe id → başlık, kapatma düğmesi
@@ -228,6 +231,7 @@ export class Workshop {
     this.t0 ||= performance.now(); draw("net", netWindow, 2); draw("proc", jobWin, 2); draw("sys", tableWin, 12); draw("graphs", waveWin, 1); draw("hal1", (c, ws) => ringWin(c, ws, 0), 3); draw("hal2", (c, ws) => ringWin(c, ws, 1), 3); draw("nodes", neural, 2); draw("dunya", earthWin, 2); draw("dizi", chainWin, 2); draw("gun", dayWin, 8);
     draw("radar", radarWin, 2); draw("olay", eventScene, 2); draw("komut", cmdWin, 2); draw("saat", histWin, 2); draw("akis", curveWin, 2); draw("hucre", cellScene, 3); draw("orb", orbScene);
     { const b = this.wins.get("comms")?.el.querySelector(".ws-body"), c = document.createElement("canvas"); c.className = "ws-bg"; c.setAttribute("aria-hidden", "true"); if (b) { b.prepend(c); this.anim("comms", dictWin(c, this), 2); } }
+    this.make("dal", () => {}); this.dalKoy();
     this.source = codeSource(() => this.bench);
     this.make("code", (body) => { this.code = codeWindow(body, this.source); this.anim("code", (t) => this.code?.tick(t)); });
     for (const id of ["dizin", "dizin1"]) this.make(id, (body) => { this.anim(id, dirWindow(body, this)); });
@@ -328,7 +332,7 @@ export class Workshop {
     this.on = false; this.scn = "ana";
     localStorage.setItem(ON_KEY, "0");
     this.loop?.stop(); this.loop = null; clearInterval(this.hexTimer); clearInterval(this.clockTimer); clearInterval(this.computeT); clearTimeout(this.bootT);
-    this.topC?.remove(); this.topC = null;
+    this.topC?.remove(); this.topC = null; this.dal?.birak(); this.dal = null;
     this.ready = false;
     this.obs?.disconnect(); this.appObs?.disconnect();
     removeEventListener("resize", this.onResize);
@@ -345,6 +349,12 @@ export class Workshop {
     this.onExit?.();
   }
 
+  /** DAL penceresinin içi: programlar hazır olunca (ui.js dalBagla) kurulur. */
+  dalKoy() {
+    const w = this.wins.get("dal"), b = w?.el.querySelector(".ws-body"); if (!b || this.dal || !this.dallar) return; const P = (this.dal = new Pano(this.dallar, { film: true, ...this.dalO })); b.append(P.el); w.paint = true; this.anim("dal", dalSahne(P.c, this));
+  }
+  /** Dallı pencereler ekrana gelir (1. masaüstünün sahnesi). */
+  dalAc() { if (this.vd !== 1) this.setDesk(1); this.scenes?.on("kur"); if (this.scn !== "dal") this.scene("dal"); if (this.scenes) this.scenes.cur = this.scn; return this.scn === "dal"; }
   /** Çalışma alanı: üst çubuğun altından görev çubuğunun üstüne. */
   fitArea() {
     document.body.style.setProperty("--k", chromeK().toFixed(3)); this.fu = filmU(); document.body.style.setProperty("--fu", this.fu.toFixed(4)); document.body.style.setProperty("--th", topH() + "px"); this.split = splitOf(formNow()); const top = Math.round(document.getElementById("top")?.getBoundingClientRect().bottom || 56);
@@ -551,6 +561,7 @@ export class Workshop {
   show(id, on = true) {
     const w = this.wins.get(id) && !this.wins.get(id).def.none ? this.wins.get(id) : this.wins.get({ sutun: "parca", gorus: "gorunus", yakin1: "yakin", dizin1: "dizin" }[id]);
     if (!w) return; id = w.id; if (w.def.auto) { this.orbPin(on); return; }
+    if (id === "dal") { if (on) this.dalAc(); else this.scenes?.birakDal(); return; }
     if (on && w.scn?.out && (!w.vd || w.vd === this.vd)) { this.own(w); w.el.classList.remove("ws-off", "ws-out"); this.place(w); this.build(w); }   // sahneden çekilmişti: kendi yerine gelir
     if (on && !this.onDesk(w)) this.setDesk(w.vd);   // başka masaüstündeki pencere: oraya geç
     if (!on) {
@@ -1200,7 +1211,7 @@ export class Workshop {
     const s = String(q ?? "").trim().toLocaleLowerCase("tr");
     if (!s) return this.wins.get(this.focused) || null;
     if (/^(son )?panel$/.test(s)) return this.lastPanel();
-    const alias = { radar: "radar", "halka radar": "radar", olaylar: "olay", olay: "olay", komuta: "komut", komutlar: "komut", saatler: "saat", yoğunluk: "saat", kod: "code", code: "code", hologram: "proje", proje: "proje", şema: "proje", göstergeler: "graphs", sohbet: "comms", chat: "comms", iletişim: "comms", terminal: "term", sistem: "sys", ekran: "screen", ses: "globe", küre: "orb", orb: "orb", küreyi: "orb", çekirdek: "globe", akış: "akis", hücreler: "hucre", hücre: "hucre", çekirdekler: "core", modlar: "modes", yetenekler: "nodes", "sinir ağı": "nodes", işlemler: "proc", bağlantı: "net", ağ: "net", telemetri: "graphs", aktivite: "activity", oyun: "game", "hızlı komut": "quick", "hızlı komutlar": "quick", gün: "gun", günüm: "gun", gününüz: "gun", bugün: "gun", atölye: "atolye", parçalar: "parca", görünüşler: "gorunus", "yakın plan": "yakin", yakınplan: "yakin", detay: "yakin", dünya: "dunya", yerküre: "dunya", dizin: "dizin", projeler: "galeri", galeri: "galeri" };
+    const alias = { radar: "radar", "halka radar": "radar", olaylar: "olay", olay: "olay", komuta: "komut", komutlar: "komut", saatler: "saat", yoğunluk: "saat", kod: "code", code: "code", hologram: "proje", proje: "proje", şema: "proje", göstergeler: "graphs", sohbet: "comms", chat: "comms", iletişim: "comms", terminal: "term", sistem: "sys", ekran: "screen", ses: "globe", küre: "orb", orb: "orb", küreyi: "orb", çekirdek: "globe", akış: "akis", hücreler: "hucre", hücre: "hucre", çekirdekler: "core", modlar: "modes", yetenekler: "nodes", "sinir ağı": "nodes", işlemler: "proc", bağlantı: "net", ağ: "net", dal: "dal", dallar: "dal", dallarım: "dal", "dallı pencereler": "dal", telemetri: "graphs", aktivite: "activity", oyun: "game", "hızlı komut": "quick", "hızlı komutlar": "quick", gün: "gun", günüm: "gun", gününüz: "gun", bugün: "gun", atölye: "atolye", parçalar: "parca", görünüşler: "gorunus", "yakın plan": "yakin", yakınplan: "yakin", detay: "yakin", dünya: "dunya", yerküre: "dunya", dizin: "dizin", projeler: "galeri", galeri: "galeri" };
     const id = alias[s] || s;
     if (this.wins.has(id)) return this.wins.get(id);
     if (this.wins.has("app-" + id)) return this.wins.get("app-" + id);
@@ -1246,7 +1257,7 @@ export class Workshop {
         if (!w) throw new Error(/^(son )?panel$/i.test(target) ? "Açık panel yok, efendim." : "pencere bulunamadı: " + (target || "(odaktaki)"));
         if (w.dyn) { w.touch = Date.now(); this.onPanelTouch?.(w.id); }
         if (a === "focus_window") { this.show(w.id, true); return "öne alındı: " + w.def.title; }
-        if (a === "maximize_window") { if (w.hidden) this.show(w.id, true); if (!w.max) this.toggleMax(w); return "büyütüldü: " + w.def.title; }
+        if (w.id === "dal") { this.show("dal", a === "maximize_window"); return (a === "maximize_window" ? "gösterildi: " : "kapatıldı: ") + w.def.title; } if (a === "maximize_window") { if (w.hidden) this.show(w.id, true); if (!w.max) this.toggleMax(w); return "büyütüldü: " + w.def.title; }
         if (a === "close_window" && w.dyn) { this.removeWindow(w.id, true); return "kapatıldı: " + w.def.title; }
         if (a === "close_window" && w.app) { const x = w.el.querySelector(APPS[w.el.id]?.close || "[data-a='close']"); if (x) x.click(); else w.el.remove(); return "kapatıldı: " + w.def.title; }
         this.show(w.id, false); return "küçültüldü: " + w.def.title;
@@ -1256,7 +1267,7 @@ export class Workshop {
         if (w.dyn) this.onPanelTouch?.(w.id); if (w.hidden) this.show(w.id, true); if (w.max) this.toggleMax(w); else if (w.dyn) { const [x, y, ww, hh] = w.rect; w.rect = [x + ww * 0.12, y + hh * 0.12, Math.max(16, ww * 0.76), Math.max(18, hh * 0.76)]; this.glide([w]); this.place(w); }
         return "eski boyutunda: " + w.def.title;
       }
-      case "snap_window": { needOs(); const w = this.findWin(target); if (!w) throw new Error("pencere bulunamadı: " + (target || "(odaktaki)")); this.moveSide(w, ev.mode); return "taşındı: " + w.def.title; }
+      case "snap_window": { needOs(); const w = this.findWin(target); if (!w) throw new Error("pencere bulunamadı: " + (target || "(odaktaki)")); if (w.id === "dal") throw new Error("Dallar ekranı yerinde durur, efendim."); this.moveSide(w, ev.mode); return "taşındı: " + w.def.title; }
       case "notes": needOs(); this.toggleNotes(true); return "bildirimler açık";
       case "minimize_all": needOs(); return this.minimizeAll() + " pencere";
       case "arrange": needOs(); return this.arrange(["focus", "reset", "tile", "collage"].includes(ev.mode) ? ev.mode : "collage") + " pencere düzenlendi";

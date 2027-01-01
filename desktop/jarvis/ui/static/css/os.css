@@ -115,7 +115,7 @@ body.film .ws-win.ws-holo, body.film.workshop .ws-win.ws-holo, body.film.worksho
 body.film.workshop .ws-win[data-id="orb"], body.film.workshop .ws-win[data-id="orb"].focus { padding: 0; background: none; box-shadow: none; } body.film.workshop .ws-win[data-id="orb"] > :is(.ws-head, .ws-foot, .ws-side, .ws-c, .ws-grip) { display: none !important; } body.film.workshop .ws-win[data-id="orb"] > .ws-body { outline: 0; cursor: grab; }
 body.film .ws-win.ws-holo, body.film.workshop .ws-win.ws-holo { padding: 0; } body.film .ws-win.ws-holo > .ws-body { outline: 0; }
 body.film.workshop .ws-win.ws-holo > .ws-head { position: absolute; left: 0; right: 0; top: 0; z-index: 5; background: rgba(10, 26, 33, .9); }
-.ws-win:is([data-id="net"], [data-id="galeri"]) > .ws-body { pointer-events: auto; } .ws-win[data-id="net"] > .ws-body { pointer-events: none; }
+.ws-win:is([data-id="net"], [data-id="galeri"], [data-id="dal"]) > .ws-body { pointer-events: auto; } body.film.workshop .ws-win[data-id="dal"]:hover { outline: 0; } body.film.workshop .ws-win[data-id="dal"] > .ws-head { display: none; } .ws-win[data-id="net"] > .ws-body { pointer-events: none; }
 body.film.workshop .ws-win.ws-holo:hover { outline: 1px dashed rgba(200, 222, 228, .16); }
 #ws-desk[data-scene="ana"] .ws-win[data-id="net"], #ws-desk:not([data-scene]) .ws-win[data-id="net"] { pointer-events: none; } #ws-desk[data-scene="ana"] .ws-win[data-id="net"] > .ws-head, #ws-desk:not([data-scene]) .ws-win[data-id="net"] > .ws-head { display: none; }
 .ws-win[data-id="proje"] > .ws-body, .ws-win[data-id="atolye"] > .ws-body { pointer-events: auto; cursor: grab; }

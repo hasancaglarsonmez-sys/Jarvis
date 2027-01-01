@@ -44,7 +44,18 @@
     ["31.02.2026 10:00x",null],
     ["her akşam","2026-12-27 19:00","daily",""],
     ["2026-01-01 10:00","2026-01-01 10:00","",""],
-    ["saat 27:00",null]
+    ["saat 27:00",null],
+    ["yarın sekizde dişçi", "2026-12-28 08:00", "", "dişçi"],
+    ["akşam dokuzda", "2026-12-27 21:00", "", ""],
+    ["saat yirmi birde", "2026-12-27 21:00", "", ""],
+    ["her sabah yedide", "2026-12-28 07:00", "daily", ""],
+    ["sekizde", "2026-12-27 20:00", "", ""],
+    ["yarın ikide", "2026-12-28 14:00", "", ""],
+    ["ikide bir", null],
+    ["üçte biri", null],
+    ["onda kalmış", null],
+    ["bir de bunu", null],
+    ["akşam bir film", "2026-12-27 19:00", "", "bir film"]
   ],
   "due": [
     ["çayı kapatmamı","Patron, çayı kapatmanız gerekiyordu."],
