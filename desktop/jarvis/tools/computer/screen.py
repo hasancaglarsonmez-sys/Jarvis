@@ -37,7 +37,7 @@ def last_shot() -> Optional[Shot]:
 
 def monitors() -> list[dict]:
     import mss
-    with mss.mss() as sct:
+    with getattr(mss, "MSS", mss.mss)() as sct:
         return [dict(m) for m in sct.monitors]
 
 
@@ -45,7 +45,7 @@ def capture(monitor: int = 1, max_width: int = 1366, region: tuple | None = None
     """Ekran görüntüsü al. region=(left, top, width, height) ekran koordinatlarında."""
     global _last
     import mss
-    with mss.mss() as sct:
+    with getattr(mss, "MSS", mss.mss)() as sct:
         mons = sct.monitors
         mon = mons[monitor] if 0 <= monitor < len(mons) else mons[1 if len(mons) > 1 else 0]
         if region:

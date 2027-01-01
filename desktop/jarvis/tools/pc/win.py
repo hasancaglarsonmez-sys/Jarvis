@@ -146,16 +146,26 @@ def ses_aygiti_sec(kimlik: str):
         p.SetDefaultEndpoint(kimlik, rol)
 
 
+def _aygitli(fn):
+    """Ses aygıtı takılı değilken Windows'un verdiği COM hatası → OSError"""
+    try:
+        return fn()
+    except Exception as e:
+        if type(e).__name__ != "COMError":
+            raise
+        raise OSError("ses aygıtı yok") from e
+
+
 def ana_ses():
     from ..system import _endpoint_volume
-    return _endpoint_volume()
+    return _aygitli(_endpoint_volume)
 
 
 def mikrofon():
     from ctypes import POINTER, cast
     from comtypes import CLSCTX_ALL  # type: ignore
     from pycaw.pycaw import IAudioEndpointVolume  # type: ignore
-    dev = _say().GetDefaultAudioEndpoint(1, 1)
+    dev = _aygitli(lambda: _say().GetDefaultAudioEndpoint(1, 1))
     return cast(dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None), POINTER(IAudioEndpointVolume))
 
 
@@ -163,7 +173,11 @@ def ses_oturumlari() -> list[dict]:
     """Ses çıkaran uygulamalar → [{ad, pid, duzey 0-100, sessiz, caliyor, _v}]"""
     from pycaw.pycaw import AudioUtilities  # type: ignore
     out = []
-    for s in AudioUtilities.GetAllSessions():
+    try:
+        hepsi = _aygitli(AudioUtilities.GetAllSessions)
+    except OSError:
+        return []
+    for s in hepsi:
         try:
             v, p = s.SimpleAudioVolume, s.Process
             ad = re.sub(r"\.exe$", "", p.name(), flags=re.I) if p else "Sistem sesleri"

@@ -94,12 +94,27 @@ def test_klasorler_ve_arama():
         assert dosya.klasor(ad).is_absolute()
     assert dosya.korunan(dosya.Path(r"C:\Windows\System32")) and dosya.korunan(dosya.Path("C:\\"))
     assert dosya.korunan(dosya.Path(os.environ["LOCALAPPDATA"]) / "Temp") and not dosya.korunan(dosya.klasor("indirilenler"))
-    print(win.dizinde_ara("notepad", 3))
+    if os.environ.get("CI"):        # GitHub'ın makinesinde arama hizmeti kapalı gelir; orada açılıp sorgunun dili denenir
+        try:
+            KABUK.calistir("Set-Service WSearch -StartupType Manual; Start-Service WSearch", 40)
+        except KabukHatasi as e:
+            print("WSearch açılamadı:", e)
+    try:
+        print("dizin:", win.dizinde_ara("notepad", 3))
+    except KabukHatasi as e:
+        print("dizin yok:", e, "·", KABUK.calistir("(Get-Service WSearch).Status").strip())
+    d = dosya.klasor("belgeler") / f"jarvis-deneme-şğı-{os.getpid()}.txt"
+    d.parent.mkdir(parents=True, exist_ok=True)
+    d.write_text("deneme", encoding="utf-8")
+    try:
+        assert str(d) in dosya.bul(f"jarvis deneme şğı {os.getpid()}")      # dizin kapalıysa klasörlerde aranır
+    finally:
+        d.unlink()
 
 
 def test_winget():
-    kod, metin = win._winget("--version", sure=60)
-    print("winget:", kod, metin[:80])
+    kod, metin = win._winget("source", "list", sure=60)
+    print("winget:", kod, metin[:200])
     if kod:
         pytest.skip("winget yok")
     L = win.paket_ara("vlc")

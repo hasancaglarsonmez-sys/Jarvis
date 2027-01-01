@@ -98,7 +98,10 @@ def system_volume(action: Literal["get", "set", "up", "down", "mute", "unmute", 
             GERI.ekle("ses çıkışı", lambda: B.ses_aygiti_sec(eski["id"]) or f"Ses yine {eski['ad']} üzerinden.")
         return f"Ses artık {a['ad']} üzerinden."
     if action.startswith("mic_"):
-        m = B.mikrofon()
+        try:
+            m = B.mikrofon()
+        except OSError:
+            return ToolResult.error("Takılı bir mikrofon bulamadım.")
         if action == "mic_level":
             m.SetMasterVolumeLevelScalar(_yuzde(level if level is not None else 80) / 100, None)
             return f"Mikrofon düzeyi yüzde {_yuzde(level if level is not None else 80)}."

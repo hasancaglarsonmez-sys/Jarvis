@@ -57,6 +57,11 @@ def klasor(ad: str) -> Path:
     return next((ev / a for a in _EV[ad] if (ev / a).is_dir()), ev / _EV[ad][0])
 
 
+def adi(d: Path) -> str:
+    """Kullanıcıya söylenen ad: Windows'un diskte İngilizce tuttuğu klasörler (Downloads) Türkçe söylenir"""
+    return next((tr for ad, (_, tr) in _EV.items() if klasor(ad) == d), d.name or str(d))
+
+
 def klasor_ad(s: str) -> Optional[str]:
     k = str(s or "").casefold().replace("i̇", "i")
     return next((ad for rx, ad in KLASOR_AD if re.search(rx, k)), None)

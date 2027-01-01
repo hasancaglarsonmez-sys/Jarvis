@@ -351,7 +351,7 @@ async def file_tasks(action: Literal["recent", "open_last", "organize", "rename"
     if action in ("recent", "open_last"):
         L = await y(dosya.son, d, 12)
         if not L:
-            return f"{d.name} klasöründe dosya yok."
+            return f"{dosya.adi(d)} klasöründe dosya yok."
         if action == "open_last":
             return f"{await y(dosya.ac, L[0][0])} açılıyor."
         panel(ctx, "table", "SON İNENLER", id="son-inenler", columns=["Ad", "Boyut", "Ne zaman"], rows=[[p.name, boyut(b), time.strftime("%d.%m %H:%M", time.localtime(z))] for p, z, b in L])
@@ -365,12 +365,12 @@ async def file_tasks(action: Literal["recent", "open_last", "organize", "rename"
             return f"{ad} klasörü zaten var."
         k.mkdir(parents=True)
         GERI.ekle(f"{ad} klasörü", lambda: k.rmdir() or f"{ad} klasörünü kaldırdım.")
-        return f"{ad} klasörünü {k.parent.name} içinde açtım."
+        return f"{ad} klasörünü {dosya.adi(k.parent)} içinde açtım."
     if action == "unzip":
         if d.is_dir():
             son = next((p for p, _, _ in await y(dosya.son, d, 200) if re.search(r"\.(zip|tar|tgz|gz|bz2|xz)$", p.name, re.I)), None)
             if son is None:
-                return ToolResult.error(f"{d.name} içinde açılacak arşiv yok.")
+                return ToolResult.error(f"{dosya.adi(d)} içinde açılacak arşiv yok.")
             d = son
         try:
             k, n = await y(dosya.zip_ac, d)
@@ -381,7 +381,7 @@ async def file_tasks(action: Literal["recent", "open_last", "organize", "rename"
     if not d.exists():
         return ToolResult.error(f"{d} yok.")
     if action == "open":
-        return f"{await y(dosya.ac, d)} açık."
+        return f"{await y(dosya.ac, d) and dosya.adi(d)} açık."
     if action == "zip":
         z = await y(dosya.zip_yap, d)
         return f"{z.name} hazır, {boyut(z.stat().st_size)}, {z.parent.name} içinde."

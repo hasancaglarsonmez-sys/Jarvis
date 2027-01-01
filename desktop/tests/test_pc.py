@@ -452,7 +452,8 @@ def test_ekran_kaydi(tmp_path, monkeypatch):
             a = np.zeros((m["height"], m["width"], 4), np.uint8)
             a[:, :(Ekran.n * 20) % m["width"]] = (200, 120, 30, 255)
             return types.SimpleNamespace(bgra=a.tobytes())
-    monkeypatch.setattr(mss, "mss", Ekran)
+    for a in ("mss", "MSS"):                 # eski ve yeni sürümdeki ad
+        monkeypatch.setattr(mss, a, Ekran, raising=False)
     k = kayit.Kayit()
     k.ac(tmp_path / "v" / "kayit.mp4", fps=10, imlec=lambda: (100, 100))
     with pytest.raises(RuntimeError):
@@ -463,4 +464,4 @@ def test_ekran_kaydi(tmp_path, monkeypatch):
     with av.open(str(yol)) as v:
         s = v.streams.video[0]
         kare = list(v.decode(s))
-    assert (s.width, s.height) == (1920, 810) and len(kare) >= 3 and .8 < float(kare[-1].time) < 3.5
+    assert (s.codec_context.width, s.codec_context.height) == (1920, 810) and len(kare) >= 3 and .8 < float(kare[-1].time) < 3.5

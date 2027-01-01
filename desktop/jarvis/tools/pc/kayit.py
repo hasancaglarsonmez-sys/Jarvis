@@ -70,7 +70,7 @@ class Kayit:
         import av
         import mss
         import numpy as np
-        with mss.mss() as s, av.open(str(yol), "w", options={"movflags": "+faststart"}) as kap:
+        with getattr(mss, "MSS", mss.mss)() as s, av.open(str(yol), "w", options={"movflags": "+faststart"}) as kap:
             m = s.monitors[monitor if 0 <= monitor < len(s.monitors) else -1]
             oran = min(1.0, 1920 / m["width"])
             w, h = round(m["width"] * oran) // 2 * 2, round(m["height"] * oran) // 2 * 2
@@ -78,7 +78,7 @@ class Kayit:
             for kod, sec in (("libx264", {"preset": "veryfast", "crf": "23"}), ("h264_mf", {}), ("libopenh264", {}), ("mpeg4", {"qscale": "4"})):
                 try:
                     iz = kap.add_stream(kod, rate=fps, options=sec)
-                    iz.width, iz.height, iz.pix_fmt = w, h, "yuv420p"
+                    iz.codec_context.width, iz.codec_context.height, iz.codec_context.pix_fmt = w, h, "yuv420p"
                     if not sec:
                         iz.bit_rate = 8_000_000
                     iz.codec_context.time_base = iz.time_base = Fraction(1, 1000)       # gerçek saat: yavaş yakalama filmi hızlandırmaz
