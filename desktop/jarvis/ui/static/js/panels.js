@@ -5,6 +5,7 @@
 import { animate, canvasFitter } from "./perf.js";
 import { KINDS, MAX_PANELS, normalizePanel, layoutGraph, wireModel, presetSpec, panelSize, shapeFor } from "./panel-spec.js";
 import { spectralSphere } from "./film.js";
+import { panelCiz } from "./dal/panel-ui.js";
 
 const TAU = Math.PI * 2;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -492,6 +493,20 @@ R.media = (root, p) => {
   return () => { alive = false; stopCycle(); main.querySelectorAll("video").forEach((v) => v.pause()); };
 };
 
+// ------------------------------------------------ Dal paneli: bir programın canlı penceresi (düğme, sürgü, gösterge…)
+let dalVer = null;
+/** ui.js (2. monitörde os-screen2.js): fn(dal) → { canli, duzenle?, ara? } ya da null (programlar henüz yüklenmedi) */
+export function dalPaneli(fn) { dalVer = fn; }
+/** Yazı ve parça ölçeği: geniş ekranda uzaktan da okunur */
+export const dalOlcek = (root) => (root?.closest?.(".s2-mini") ? 0.72 : root?.closest?.("#s2") ? clamp(innerHeight / 860, 1, 2.2) : !root || root.closest?.(".ws-win, .pn-full") ? clamp(innerHeight / 1180, 0.96, 1.7) : 1.06);
+R.dal = (root, p) => {
+  let c = null, t = 0, biten = false; const kur = () => { if (biten) return; const x = dalVer?.(p.dal); if (!x) { if (!root.firstChild) root.innerHTML = `<div class="pn-empty">PANEL HAZIRLANIYOR</div>`; t = setTimeout(kur, 400); return; } c = panelCiz(root, x.canli, { ...x, olcek: () => dalOlcek(root) }); };
+  kur(); return () => { biten = true; clearTimeout(t); c?.durdur(); root.classList.remove("dp"); };
+};
+const YER_KEY = "jarvis.dal.yer.v1", yerler = () => { try { return JSON.parse(localStorage.getItem(YER_KEY) || "{}") || {}; } catch { return {}; } };
+/** Kullanıcının panele verdiği yer, panel kapanıp açılınca da korunur */
+const yerYaz = (id, r) => { const o = yerler(); delete o[id]; o[id] = r.map((v) => Math.round(v * 100) / 100); const k = Object.keys(o); for (const x of k.slice(0, Math.max(0, k.length - 40))) delete o[x]; try { localStorage.setItem(YER_KEY, JSON.stringify(o)); } catch { /* kota */ } };
+
 export function renderPanel(root, p, { compact = false } = {}) {
   root.innerHTML = "";
   root.classList.add("pn-root");
@@ -518,14 +533,14 @@ export class PanelHost {
     this.panels = new Map();
     this.seq = 0; this.autoSeq = 0;
     this.lastModel = null;
-    try { for (const p of JSON.parse(localStorage.getItem(STORE) || "[]")) if (p?.id) this.panels.set(p.id, { p, restored: true }); } catch { /* */ }
+    try { for (const p of JSON.parse(localStorage.getItem(STORE) || "[]")) if (p?.id) this.panels.set(p.id, { p, restored: true, idle: p.kind === "dal" }); } catch { /* */ }
     this.seq = this.panels.size;
     this.codeSeq = Math.max(0, ...[...this.panels.values()].map((e) => parseInt(String(e.p.code || "").slice(2), 10) || 0));
   }
 
   /** Jarvis'in kendiliğinden açtığı paneller geçicidir: saklanmaz. */
   save() {
-    const keep = [...this.panels.values()].filter((e) => !e.closed && !e.p.auto).slice(-MAX_PANELS).map((e) => {
+    const keep = [...this.panels.values()].filter((e) => !e.closed && !e.p.auto && !String(e.p.dal || "").startsWith("~")).slice(-MAX_PANELS).map((e) => {
       const { spec, ...rest } = e.p;   // 3D tarif büyük olabilir: yalnız küçükse sakla
       return spec && JSON.stringify(spec).length < 60000 ? e.p : rest;
     });
@@ -553,7 +568,7 @@ export class PanelHost {
     // 2. monitör açıkken bilgi panelleri oraya, işin kendisi ana ekrana
     if (auto) { p.auto = true; if (!p.screen) p.screen = raw.work ? 1 : 2; }
     const e = prev || {};
-    e.p = p; e.closed = false; e.restored = false; e.from = from; e.idle = !!raw?.idle;
+    e.p = p; e.closed = false; e.restored = false; e.from = from; e.idle = !!raw?.idle || p.kind === "dal";
     this.panels.delete(p.id); this.panels.set(p.id, e);   // en sona (en yeni)
     if (this.ws?.toScreen2?.(p)) { e.s2 = true; if (e.win) { this.ws.removeWindow("pn-" + p.id); e.win = false; } this.save(); return p; }
     e.s2 = false;
@@ -579,9 +594,11 @@ export class PanelHost {
       e.win = false;
       this.deck?.remove(i);
       if (this.fullOf === i) this.exitFull();
+      const acikti = !e.closed;
       if (e.p.auto) this.panels.delete(i);
       else if (!soft) { e.cardCtrl?.destroy(); e.cardCtrl = null; e.card?.remove(); e.card = null; this.panels.delete(i); }
       else e.closed = true;
+      if (acikti && e.p.kind === "dal") this.onDal?.(e.p.dal);   // panel ekrandan kalktı: canlı değerleri boşuna okunmasın
     }
     this.save();
   }
@@ -635,13 +652,14 @@ export class PanelHost {
     const p = e.p, auto = !!p.auto, size = panelSize(p).map((v, i) => (auto ? Math.min(v * 0.86, i ? 38 : 31) : v));   // kendiliğinden açılanlar küçük kalır: sahne görünsün
     const body = this.ws.panelWindow({
       id: "pn-" + p.id, title: upper(p.title), code: p.code, kind: KINDS[p.kind], size, position: p.position, soft: auto, idle: e.idle, quiet: false, from: e.from, bad: p.bad,
+      ...(p.kind === "dal" ? { kalici: true, rect: yerler()[p.dal], onPlace: (r) => yerYaz(p.dal, r) } : {}),
       subtitle: p.subtitle, note: p.note, onClose: () => { e.winCtrl?.destroy(); e.winCtrl = null; e.win = false; if (p.auto) this.panels.delete(p.id); else e.closed = true; this.onClosed?.(p.id); this.save(); },
     });
     if (!body) return auto ? null : this.toCard(e);
     e.winCtrl?.destroy();
     e.winCtrl = renderPanel(body, p);
     e.win = true;
-    if (["list", "table", "stats", "timeline", "code"].includes(p.kind)) this.ws.fitPanel("pn-" + p.id);
+    if (["list", "table", "stats", "timeline", "code"].includes(p.kind) || (p.kind === "dal" && !yerler()[p.dal])) this.ws.fitPanel("pn-" + p.id);
   }
 
   /** Jarvis OS açıldı: açık paneller pencere olur (son MAX_PANELS). */
@@ -649,6 +667,9 @@ export class PanelHost {
     this.deck?.clear?.();
     for (const e of [...this.panels.values()].filter((x) => !x.closed && !(x.s2 && this.ws?.s2Live?.())).slice(-MAX_PANELS)) { e.restored = false; this.toWindow(e); }
   }
+
+  /** Telefon: programlar yüklenince kapatılmamış Dal panelleri sekmeleriyle geri gelir (Jarvis OS'ta mount açar). */
+  dalGeri() { if (this.ws?.on || !this.deck?.on()) return; for (const e of this.panels.values()) if (e.p.kind === "dal" && e.restored && !e.closed) { e.restored = false; this.deck.show(e, { arka: true }); } }
 
   /** Jarvis OS kapanıyor: pencere çizimleri durur (satırlar sohbette kalır). */
   unmount() {

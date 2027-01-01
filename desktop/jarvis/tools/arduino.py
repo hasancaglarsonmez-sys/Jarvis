@@ -10,7 +10,10 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from collections import deque
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -262,13 +265,13 @@ def arduino_upload(project: str, port: str = "", fqbn: str = "") -> ToolResult:
     if not port:
         return ToolResult.error("Bağlı kart bulunamadı. USB kablosunu ve sürücüyü kontrol et.")
     fq = fqbn or meta.get("fqbn") or det_fqbn or _DEFAULT_FQBN
-    _close_serial(port)
     if not (root / "build").exists():
         res = arduino_compile(str(root), fq)
         if not res.ok:
             return res
-    code, out = _cli(["upload", "-p", port, "--fqbn", fq, "--input-dir", str(root / "build"),
-                      str(root)], 600)
+    with _yukleme(port):
+        code, out = _cli(["upload", "-p", port, "--fqbn", fq, "--input-dir", str(root / "build"),
+                          str(root)], 600)
     if code == 0:
         return ToolResult(text=f"YÜKLEME BAŞARILI ✔ ({port}, {fq})")
     return ToolResult(text=f"YÜKLEME HATASI ({port}):\n{out[-3000:]}", ok=False)
@@ -307,6 +310,8 @@ def arduino_setup() -> str:
 
 # --------------------------------------------------------------- seri port
 _OPEN: dict[str, object] = {}
+_POMPA: dict[str, "Pompa"] = {}
+_MESGUL: set[str] = set()            # kod yüklenen portlar: dinleyen panel yüklemeyi bozmasın
 
 
 def _close_serial(port: str):
@@ -318,18 +323,37 @@ def _close_serial(port: str):
             pass
 
 
+@contextmanager
+def _yukleme(port: str):
+    """Kod yüklenirken port boşaltılır ve kimse yeniden açmaz"""
+    _MESGUL.add(port)
+    p = _POMPA.get(port)
+    _close_serial(port)
+    if p:
+        p.is_.join(2.5)
+    try:
+        yield
+    finally:
+        _MESGUL.discard(port)
+
+
+def _port_bul() -> str:
+    from serial.tools import list_ports
+    cands = [p.device for p in list_ports.comports()
+             if any(k in (p.description or "").lower()
+                    for k in ("arduino", "ch340", "cp210", "usb", "uart", "esp", "serial"))]
+    if not cands:
+        cands = [p.device for p in list_ports.comports()]
+    if not cands:
+        raise RuntimeError("Bağlı bir kart bulamadım (seri port yok).")
+    return cands[0]
+
+
 def _serial(port: str, baud: int):
     import serial  # pyserial
-    if not port:
-        from serial.tools import list_ports
-        cands = [p.device for p in list_ports.comports()
-                 if any(k in (p.description or "").lower()
-                        for k in ("arduino", "ch340", "cp210", "usb", "uart", "esp", "serial"))]
-        if not cands:
-            cands = [p.device for p in list_ports.comports()]
-        if not cands:
-            raise RuntimeError("Seri port bulunamadı.")
-        port = cands[0]
+    port = port or _port_bul()
+    if port in _MESGUL:
+        raise RuntimeError(f"{port} şu an kod yüklemek için kullanılıyor.")
     s = _OPEN.get(port)
     if s is None or not s.is_open or s.baudrate != baud:
         _close_serial(port)
@@ -339,14 +363,85 @@ def _serial(port: str, baud: int):
     return s
 
 
+class Pompa:
+    """Portu arkada satır satır okur (Dal panellerindeki “seri”). BOS saniye soran olmazsa durur, portu kendisi açtıysa bırakır."""
+    BOS = 15.0
+
+    def __init__(self, port: str, baud: int):
+        self.port, self.baud, self.hata, self.acik = port, baud, "", True
+        self.satir: deque[tuple[int, str]] = deque(maxlen=400)
+        self.n = int(time.time() * 1000)          # yeniden başlayınca da artan sıra numarası
+        self.soran = time.time()
+        self.is_ = threading.Thread(target=self._oku, daemon=True, name=f"seri-{port}")
+        self.is_.start()
+
+    def _ekle(self, b: bytes):
+        s = b.decode("utf-8", "replace").strip("\r\n\x00 ")
+        if s:
+            self.n += 1
+            self.satir.append((self.n, s[:500]))
+
+    def _oku(self):
+        vardi, kalan, t = self.port in _OPEN, b"", time.time()
+        try:
+            s = _serial(self.port, self.baud)
+            while time.time() - self.soran < self.BOS and self.acik:
+                b = s.read(4096)
+                if b:
+                    kalan, t = kalan + b, time.time()
+                    *L, kalan = kalan.split(b"\n")
+                    for x in L:
+                        self._ekle(x)
+                elif kalan and time.time() - t > .6:          # satır sonu göndermeyen kart
+                    self._ekle(kalan)
+                    kalan = b""
+        except Exception as e:                                # kablo çıktı ya da port yükleme için kapandı
+            self.hata = "" if self.port in _MESGUL else f"{self.port} okunamıyor: {e}"
+        finally:
+            self.acik = False
+            if _POMPA.get(self.port) is self:
+                del _POMPA[self.port]
+                if not vardi:
+                    _close_serial(self.port)
+
+    def sonra(self, n: int) -> list[tuple[int, str]]:
+        return [x for x in list(self.satir) if x[0] > n]
+
+
+def satirlar(port: str = "", baud: int = 9600, son: int = 0) -> dict:
+    """Karttan son numarasından sonra gelen satırlar → {satir: [[no, yazı]], son, port, mesgul?}"""
+    port = port or next(iter(_POMPA), "") or next(iter(_MESGUL), "") or _port_bul()
+    if port in _MESGUL:
+        return {"satir": [], "son": son, "port": port, "mesgul": True}
+    p = _POMPA.get(port)
+    if p and p.baud != baud:
+        p.acik, p = False, None
+        _close_serial(port)
+    if p is None:
+        p = _POMPA[port] = Pompa(port, baud)
+    p.soran = time.time()
+    if p.hata:
+        raise RuntimeError(p.hata)
+    return {"satir": p.sonra(son), "son": p.n, "port": port}
+
+
+def _dinle(s, sure: float, en: int = 20000) -> str:
+    """sure boyunca gelen yazı; portu o sırada bir panel dinliyorsa onun satırları"""
+    p, end = _POMPA.get(s.port), time.time() + sure
+    if p and p.acik:
+        n, p.soran = p.n, time.time() + sure
+        time.sleep(sure)
+        return "\n".join(x for _, x in p.sonra(n))
+    buf = bytearray()
+    while time.time() < end and len(buf) < en:
+        buf += s.read(4096)
+    return buf.decode("utf-8", "replace")
+
+
 @tool("Seri porttan (Serial Monitor gibi) belirtilen süre boyunca veri okur.", category=CAT)
 def serial_read(port: str = "", baud: int = 9600, seconds: float = 5.0) -> str:
     s = _serial(port, baud)
-    end = time.time() + min(seconds, 60)
-    buf = bytearray()
-    while time.time() < end and len(buf) < 20000:
-        buf += s.read(4096)
-    text = buf.decode("utf-8", "replace")
+    text = _dinle(s, min(seconds, 60))
     return f"[{s.port} @ {baud}]\n{text[-8000:]}" if text else f"[{s.port}] veri gelmedi."
 
 
@@ -356,11 +451,7 @@ def serial_write(data: str, port: str = "", baud: int = 9600, newline: bool = Tr
     s = _serial(port, baud)
     s.write((data + ("\n" if newline else "")).encode("utf-8"))
     s.flush()
-    end = time.time() + read_seconds
-    buf = bytearray()
-    while time.time() < end:
-        buf += s.read(4096)
-    return f"Gönderildi. Yanıt: {buf.decode('utf-8', 'replace')[-4000:] or '(yok)'}"
+    return f"Gönderildi. Yanıt: {_dinle(s, read_seconds)[-4000:] or '(yok)'}"
 
 
 # -------------------------------------------------------------- MicroPython
@@ -385,7 +476,8 @@ def micropython_run(code: str, port: str = "", save_as_main: bool = False,
     else:
         argv = _mpremote() + conn + ["run", str(tmp)]
     try:
-        r = subprocess.run(argv, capture_output=True, timeout=timeout, creationflags=NO_WINDOW)
+        with _yukleme(port or next(iter(_POMPA), "")):
+            r = subprocess.run(argv, capture_output=True, timeout=timeout, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired as e:
         return ToolResult(text="Zaman aşımı (program çalışmaya devam ediyor olabilir):\n" +
                           (e.stdout or b"").decode("utf-8", "replace")[-3000:])

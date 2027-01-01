@@ -730,18 +730,40 @@ def create_app(core: "JarvisCore") -> FastAPI:
 
     @app.post("/api/dal", dependencies=[Depends(auth)])
     async def dal_action(body: dict[str, Any]):
-        from ..tools import dal, maker
+        from ..tools import arduino, dal, dal_veri, maker
         s, act, k = dal_store(), body.get("action"), str(body.get("id") or "")
         if act == "dusun":            # “düşün” penceresi: araçsız, düz metin
             msgs = [{"role": "system", "text": str(body.get("system") or "")[:4000]}, {"role": "user", "text": str(body.get("text") or "")[:60000]}]
             return await maker._ask(core.router, {"messages": msgs, "timeout": 150, "tokens": 4096,
                                                   "tier": "smart" if len(msgs[1]["text"]) > 1800 else "fast"})
+        if act == "hafiza":           # programların sakladığı değerler: en son yazılan kazanır, öteki pencereler ve telefon da duyar
+            eski, degisen = await asyncio.to_thread(dal_veri.hafiza(s.root).birles, body.get("items"), bool(body.get("hepsi")))
+            if degisen:
+                await core.bus.emit("dal_hafiza", items=degisen)
+            return {"items": eski}
+        if act == "durum":
+            return await dal_veri.DURUM.al(body.get("adlar"), core.registry.on_computer)
+        if act == "kart":
+            try:
+                return await asyncio.to_thread(arduino.satirlar, str(body.get("port") or ""), int(body.get("hiz") or 9600), int(body.get("son") or 0))
+            except Exception as e:
+                return {"satir": [], "son": int(body.get("son") or 0), "hata": str(e)[:200]}
+        if act == "getir":
+            url, yontem = str(body.get("url") or "").strip()[:4000], "POST" if body.get("yontem") == "POST" else "GET"
+            if yontem == "POST" and not s.may_send(k, dal_veri.sunucu(url)):      # her program + adres için bir kez sorulur
+                it = await asyncio.to_thread(s.get, k) if k else None
+                govde = body.get("govde")
+                ayrinti = (govde if isinstance(govde, str) else json.dumps(govde, ensure_ascii=False))[:600]
+                if not await core.bus.request_confirm(f"“{dal.title(it['kod'], k) if it else 'Dal'}” programı {dal_veri.sunucu(url)} adresine bilgi yollayacak. İzin veriyor musunuz?", ayrinti, 120):
+                    return {"ok": False, "durum": 0, "metin": "", "hata": "onaylanmadı"}
+                await asyncio.to_thread(s.allow_send, k, dal_veri.sunucu(url))
+            return await asyncio.to_thread(dal_veri.getir, url, yontem, body.get("govde"), core.cfg.server.port)
         if act == "al":
             return {"ok": s.claim(k, str(body.get("tetik") or ""), int(body.get("an") or 0), int(body.get("bosluk") or 0))}
         if act == "izin":             # kullanıcı yokken güç işlemi / komut çalıştıracak dal: bir kez, kurulurken sorulur
             it = await asyncio.to_thread(s.get, k)
             what = dal.risky(it["kod"]) if it else ""
-            name = (re.search(r'^\s*dal\s+"([^"]{1,60})"', it["kod"], re.M) or [k, k])[1] if it else k
+            name = dal.title(it["kod"], k) if it else k
             ok = bool(what) and await core.bus.request_confirm(f"“{name}” dalı siz başında değilken de {what}. İzin veriyor musunuz?", "", 120)
             if ok:
                 await asyncio.to_thread(s.approve, k)
@@ -752,7 +774,7 @@ def create_app(core: "JarvisCore") -> FastAPI:
                 await core.bus.emit("dal_changed")
             return {"items": items}
         if act not in ("yaz", "sil"):
-            raise HTTPException(400, "action: yaz, sil, al, izin, esitle, dusun")
+            raise HTTPException(400, "action: yaz, sil, al, izin, esitle, dusun, hafiza, durum, kart, getir")
         try:
             changed = await asyncio.to_thread(s.save, body.get("item") or {}) if act == "yaz" else await asyncio.to_thread(s.delete, k)
         except (ValueError, TypeError) as e:
@@ -1002,6 +1024,7 @@ class NoCacheStatic(StaticFiles):
 def system_stats(core) -> dict:
     import psutil
     from ..tools.computer import win32
+    from ..tools.system import islemci_yuku
     idle = win32.idle_seconds()
     vm = psutil.virtual_memory()
     try:
@@ -1010,7 +1033,7 @@ def system_stats(core) -> dict:
         disk = None
     bat = psutil.sensors_battery() if hasattr(psutil, "sensors_battery") else None
     return {
-        "cpu": psutil.cpu_percent(interval=None), "ram": vm.percent,
+        "cpu": islemci_yuku(), "ram": vm.percent,
         "ram_total_gb": round(vm.total / 2**30, 1), "disk": disk,
         "battery": None if bat is None else {"percent": round(bat.percent),
                                              "plugged": bool(bat.power_plugged)},

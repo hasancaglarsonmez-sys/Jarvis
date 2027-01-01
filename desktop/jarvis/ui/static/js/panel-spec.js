@@ -8,7 +8,7 @@ import { normalizeSpec } from "./model3d/spec.js";
 
 export const KINDS = {
   text: "METİN", list: "LİSTE", table: "TABLO", chart: "GRAFİK", stats: "GÖSTERGE",
-  timeline: "ZAMAN ÇİZELGESİ", graph: "AKIŞ ŞEMASI", code: "KOD", blueprint: "ŞEMA", sphere: "KÜRE", media: "MEDYA",
+  timeline: "ZAMAN ÇİZELGESİ", graph: "AKIŞ ŞEMASI", code: "KOD", blueprint: "ŞEMA", sphere: "KÜRE", media: "MEDYA", dal: "DAL PANELİ",
 };
 export const SHAPES = ["auto", "model", "core", "drone", "rocket", "rover", "arm", "gear", "chip"];
 export const POSITIONS = ["auto", "left", "right", "center", "full"];
@@ -267,6 +267,11 @@ export function normalizePanel(raw0 = {}) {
       if (p.items.some((i) => i.type !== "image")) p.media = "video";
       break;
     }
+    case "dal": {   // bir Dal programının canlı paneli: değerler ve düğmeler js/dal/panel-ui.js'te
+      p.dal = one(raw.dal, 80);
+      if (Array.isArray(raw.boy) && raw.boy.length === 2 && raw.boy.every(Number.isFinite)) p.boy = raw.boy.map((v) => clamp(v, 8, 96));
+      break;
+    }
   }
   return p;
 }
@@ -321,6 +326,7 @@ export function panelSize(p) {
     case "stats": { const n = p.items?.length || 3; return [clamp(8 + Math.min(n, 4) * 8, 22, 42), clamp(8 + Math.ceil(n / 4) * 11, 18, 50)]; }
     case "timeline": return [38, clamp(18 + (p.items?.length || 4) * 4.2, 26, 64)];
     case "list": return [28, clamp(14 + (p.items?.length || 4) * 4.6, 24, 64)];
+    case "dal": return p.boy || [30, 46];
     case "media": return p.items?.length === 1 && p.media === "image" ? [28, 42] : [36, 50];
     default: return [clamp(20 + String((p.lines || []).join(" ")).length / 30, 26, 40), clamp(18 + (p.lines?.length || 1) * 4, 22, 46)];
   }

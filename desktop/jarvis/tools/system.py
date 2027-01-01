@@ -7,11 +7,44 @@ import os
 import platform
 import subprocess
 import sys
+import threading
 import time
 from .registry import tool
 
 WIN = {"win32"}
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+
+class IslemciYuku:
+    """İşlemci yükü (yüzde). PC penceresi, telefon ve Dal panelleri arka arkaya sorunca psutil'in ölçüm aralığı
+    çok kısalıp 0 ya da 100 çıkıyordu: ölçüm herkes için tektir ve en çok 0,8 saniyede bir yenilenir."""
+
+    def __init__(self):
+        self.kilit, self.son, self.t, self.v = threading.Lock(), None, 0.0, 0.0
+
+    @staticmethod
+    def _oku() -> tuple[float, float]:
+        import psutil
+        z = psutil.cpu_times()
+        top = sum(z) - getattr(z, "guest", 0) - getattr(z, "guest_nice", 0)   # Linux bunları "user" içinde de sayar
+        return top, top - z.idle - getattr(z, "iowait", 0)
+
+    def al(self) -> float:
+        with self.kilit:
+            simdi = time.monotonic()
+            if self.son is not None and simdi - self.t < 0.8:
+                return self.v
+            if self.son is None or simdi - self.t > 8:   # ilk soru ya da uzun ara: şu anki yük ölçülür, ortalama değil
+                self.son = self._oku()
+                time.sleep(0.2)
+            a, b = self.son, self._oku()
+            if b[0] > a[0]:
+                self.v = round(min(100.0, max(0.0, (b[1] - a[1]) / (b[0] - a[0]) * 100)), 1)
+            self.son, self.t = b, time.monotonic()
+            return self.v
+
+
+islemci_yuku = IslemciYuku().al
 
 
 def _endpoint_volume():

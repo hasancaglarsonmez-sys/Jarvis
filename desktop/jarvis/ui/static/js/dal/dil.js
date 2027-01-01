@@ -14,12 +14,14 @@
 // oku(yazı) → program · yaz(program) → yazı · denetle(program) → [{ satir, yazi, id, tur }] · hepsi saf mantık (Node testleri).
 
 import { ifade, sade, tutucular, yakin, yollar } from "./deger.js";
-import { TUR, alanDenetle, alanOku, alanYaz, kapiVar, onKapi, onerilen, turBul } from "./dugum.js";
+import { TUR, alanDenetle, alanOku, alanYaz, kapiVar, onKapi, onerilen, tetikMi, turBul } from "./dugum.js";
 
 const AD = /^[\p{L}_][\p{L}\p{N}_]*$/u, KAPI = { evet: "evet", hayır: "hayır", hayir: "hayır", değilse: "hayır", bitince: "bitince", hata: "hata", olmazsa: "hata", her: "her" };
-const BAS = [[/^(?:değilse|degilse|yoksa)$/iu, "hayır"], [/^(?:evetse|öyleyse)$/iu, "evet"], [/^(?:bitince|sonra)$/iu, "bitince"], [/^(?:olmazsa|hata|hata olursa)$/iu, "hata"]];
+const BAS = [[/^(?:değilse|degilse|yoksa|kapalıysa|kapanınca)$/iu, "hayır"], [/^(?:evetse|öyleyse|açıksa|açıkken)$/iu, "evet"], [/^(?:bitince|sonra)$/iu, "bitince"], [/^(?:olmazsa|hata|hata olursa)$/iu, "hata"]];
 /** Her programda hazır duran değerler */
-export const HAZIR = ["girdi", "saat", "tarih", "gün", "öğe", "sıra", "adres", "dal"];
+export const HAZIR = ["girdi", "saat", "tarih", "gün", "öğe", "sıra", "adres", "dal", "hafıza"];
+/** Önüne kablo bağlanmayan başlangıç mı (sayaç hem başlatır hem kabloyla kurulur) */
+export const basMi = (tur) => tetikMi(tur) && !TUR.get(tur)?.ara;
 
 /** Tırnak ve süslü ayraç içine bakmadan böler; ayir(s, i) → ayracın uzunluğu ya da 0 */
 function bol(s, ayir) {
@@ -71,7 +73,7 @@ export function oku(metin) {
     else { const w = G[0].trim(), b = !by.has(sade(w)) && G.length > 1 && BAS.find(([r]) => r.test(w)); if (b) { const id = b[1] === "hata" ? sonTek : b[1] === "bitince" ? sonDongu : sonKosul; if (!id) { H(satir, `“${w}” neyin devamı? Öncesinde ${b[1] === "hata" ? "pencere" : b[1] === "bitince" ? "tekrar" : "koşul"} yok`); return; } sol = [{ id, k: b[1] }]; bas = 1; } }
     for (let g = bas; g < G.length; g++) {
       const L = parcalar(G[g], satir).map((x) => tek(x, satir, g === 0 && G.length > 1, sol)).filter(Boolean); if (!L.length) { sol = null; break; }
-      if (sol) for (const a of sol) for (const b of L) { const n = by.get(sade(b.id)); if (TUR.get(n.tur).grup === "tetik") { H(satir, `“${b.id}” dalı başlatır; önüne pencere bağlanmaz`, b.id); continue; } if (TUR.get(by.get(sade(a.id)).tur).son) { H(satir, `“${a.id}” dalı bitirir; ardına pencere bağlanmaz`, a.id); continue; } if (ulas(b.id, a.id)) { H(satir, `“${a.id} → ${b.id}” kablosu halka yapıyor; yinelemek için tekrar kullanın`, b.id); continue; } kat(a.id, a.k, b.id, satir); }
+      if (sol) for (const a of sol) for (const b of L) { const n = by.get(sade(b.id)); if (basMi(n.tur)) { H(satir, `“${b.id}” dalı başlatır; önüne pencere bağlanmaz`, b.id); continue; } if (TUR.get(by.get(sade(a.id)).tur).son) { H(satir, `“${a.id}” dalı bitirir; ardına pencere bağlanmaz`, a.id); continue; } if (ulas(b.id, a.id)) { H(satir, `“${a.id} → ${b.id}” kablosu halka yapıyor; yinelemek için tekrar kullanın`, b.id); continue; } kat(a.id, a.k, b.id, satir); }
       sol = L;
     }
     if (sol) { son = sol; sonTek = sol.at(-1).id; }
@@ -105,11 +107,11 @@ export function denetle(p) {
   for (const n of p.dugum) {
     const t = TUR.get(n.tur); if (!t) { W(n, `“${n.tur}” diye bir pencere yok`); continue; } const G = gelen(p, n.id);
     for (const a of t.alan) { if ((n.d[a.id] === undefined || n.d[a.id] === "") && t.girer === a.id && G.length) continue; const e = alanDenetle(a, n.d[a.id]); if (e) W(n, `${n.id}: ${e}`); }
-    if (t.grup === "tetik" && G.length) W(n, `“${n.id}” dalı başlatır; önüne pencere bağlanmaz`);
+    if (basMi(n.tur) && G.length) W(n, `“${n.id}” dalı başlatır; önüne pencere bağlanmaz`);
     for (const b of baglar(p, n, sadeler)) {
-      if (b.a) { const s = by.get(b.a), v = TUR.get(s.tur); if (b.alan && Object.keys(v.ver).length && !alanAdi(s.tur, b.alan) && b.alan !== "yazi") { const q = yakin(b.alan, Object.keys(v.ver)); W(n, `${n.id}: “${b.a}” penceresinde “${b.alan}” değeri yok${q ? ` — “${q}” mi demek istediniz?` : ` (${Object.keys(v.ver).join(", ")})`}`, "uyari"); } continue; }
+      if (b.a) { const s = by.get(b.a), v = TUR.get(s.tur); if (b.alan && Object.keys(v.ver).length && !v.serbest && !alanAdi(s.tur, b.alan) && b.alan !== "yazi") { const q = yakin(b.alan, Object.keys(v.ver)); W(n, `${n.id}: “${b.a}” penceresinde “${b.alan}” değeri yok${q ? ` — “${q}” mi demek istediniz?` : ` (${Object.keys(v.ver).join(", ")})`}`, "uyari"); } continue; }
       const ad = b.ad.toLocaleLowerCase("tr"); if (HAZIR.includes(ad)) { if ((ad === "öğe" || ad === "sıra") && !dongude(p, n.id)) W(n, `${n.id}: {${b.ad}} yalnız tekrar ya da her biri içinde dolar`, "uyari"); continue; }
-      if (G.some((k) => alanAdi(by.get(k.a)?.tur, b.ad)) || ustler(p, n.id).some((x) => alanAdi(by.get(x)?.tur, b.ad))) continue; const q = yakin(b.ad, [...by.keys(), ...HAZIR]); W(n, `${n.id}: “${b.ad}” adlı bir pencere ya da değer yok${q ? ` — “${q}” mi demek istediniz?` : ""}`);
+      const verir = (x) => alanAdi(by.get(x)?.tur, b.ad) || TUR.get(by.get(x)?.tur)?.serbest; if (G.some((k) => verir(k.a)) || ustler(p, n.id).some(verir)) continue; const q = yakin(b.ad, [...by.keys(), ...HAZIR]); W(n, `${n.id}: “${b.ad}” adlı bir pencere ya da değer yok${q ? ` — “${q}” mi demek istediniz?` : ""}`);
     }
     for (const a of t.alan) if (a.tip === "ifade" && n.d[a.id]) { let Y = []; try { Y = yollar(ifade(n.d[a.id])); } catch { /* yukarıda söylendi */ } for (const y of Y) if (!y.kesin && !by.has([...by.keys()].find((k) => sade(k) === sade(y.v.split(".")[0])) || "") && !HAZIR.includes(y.v.toLocaleLowerCase("tr"))) { const U = ustler(p, n.id).flatMap((x) => Object.entries(TUR.get(by.get(x)?.tur)?.ver || {}).flat()).filter(Boolean); if (U.some((u) => sade(u) === sade(y.v))) continue; const q = yakin(y.v, U); if (q) W(n, `${n.id}: “${y.v}” değeri yok — “${q}” mi demek istediniz?`, "uyari"); } }
     if (t.dongu && !giden(p, n.id).some((k) => k.k === "her")) W(n, `“${n.id}” ardından yinelenecek pencere yok`, "uyari");

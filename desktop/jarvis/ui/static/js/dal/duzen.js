@@ -2,8 +2,8 @@
 // resim ile metin hep aynı programdır. Ekran bilmez (Node testleri); çizen ve dokunuşu alan js/dal/pano.js.
 
 import { adDegis, sade } from "./deger.js";
-import { TUR, alanDenetle, kapiVar } from "./dugum.js";
-import { denetle, oku, ustler, yaz } from "./dil.js";
+import { TUR, alanDenetle, kapiVar, tetikMi } from "./dugum.js";
+import { basMi, denetle, oku, ustler, yaz } from "./dil.js";
 
 /** Yazıda anılan pencere adını değiştirir: {hava.derece} ve koşuldaki yalın hava.derece */
 const adYaz = (s, eski, yeni, kosul) => { const f = (a) => (sade(a) === sade(eski) ? yeni : a), v = adDegis(s, f); return kosul ? v.replace(/"[^"]*"|“[^”]*”|\{[^}]*\}|[\p{L}_][\p{L}\p{N}_]*(?=[.\s)<>=!*/+,-]|$)/gu, (m, i) => (/^["“{]/.test(m) || v[i - 1] === "." ? m : f(m))) : v; };
@@ -36,7 +36,7 @@ export class Duzen {
   ekle(tur, { x, y, d = {}, yer = null, kaynak = null, kablo = null } = {}) {
     let id = ""; const t = TUR.get(tur); if (!t) return ""; const h = this.yap((p) => {
       this.sabitle(p, yer); id = this.bosAd(p, tur); p.dugum.push({ id, tur, d: { ...d }, ham: "", satir: 0, adli: false, ...(Number.isFinite(x) ? { x: Math.round(x), y: Math.round(y) } : {}) });
-      if (kablo && t.grup !== "tetik") { const k = p.kablo.find((q) => q.a === kablo.a && q.k === kablo.k && q.b === kablo.b); if (k) { const b = k.b; k.b = id; p.kablo.push({ a: id, k: t.kapi[0], b }); } } else if (kaynak && !this.takilirMi(kaynak.a, kaynak.k, id, p)) p.kablo.push({ a: kaynak.a, k: kaynak.k, b: id });
+      if (kablo && !basMi(tur)) { const k = p.kablo.find((q) => q.a === kablo.a && q.k === kablo.k && q.b === kablo.b); if (k) { const b = k.b; k.b = id; p.kablo.push({ a: id, k: t.kapi[0], b }); } } else if (kaynak && !this.takilirMi(kaynak.a, kaynak.k, id, p)) p.kablo.push({ a: kaynak.a, k: kaynak.k, b: id });
     }); return h ? "" : id;
   }
   /** Zincirin ortasındaki pencere silinince uçları birbirine bağlanır */
@@ -48,7 +48,7 @@ export class Duzen {
   }
   /** Kablo takılabilir mi? → "" ya da neden olmadığı */
   takilirMi(a, k, b, p = this.p) {
-    const A = p.dugum.find((n) => n.id === a), B = p.dugum.find((n) => n.id === b); if (!A || !B) return "pencere yok"; if (a === b) return "pencere kendine bağlanmaz"; if (TUR.get(B.tur)?.grup === "tetik") return `“${B.tur}” dalı başlatır, önüne kablo takılmaz`; if (!kapiVar(A.tur, k)) return `“${A.tur}” penceresinin böyle bir çıkışı yok`;
+    const A = p.dugum.find((n) => n.id === a), B = p.dugum.find((n) => n.id === b); if (!A || !B) return "pencere yok"; if (a === b) return "pencere kendine bağlanmaz"; if (basMi(B.tur)) return `“${B.tur}” dalı başlatır, önüne kablo takılmaz`; if (!kapiVar(A.tur, k)) return `“${A.tur}” penceresinin böyle bir çıkışı yok`;
     if (TUR.get(A.tur)?.son) return "“dur” dalı bitirir, ardına kablo takılmaz"; if (p.kablo.some((q) => q.a === a && q.k === k && q.b === b)) return "bu kablo zaten takılı"; if (ustler(p, a).includes(b)) return "dal kendi üstüne dönemez; tekrar penceresini kullanın"; return "";
   }
   tak(a, k, b, yer = null) { const h = this.takilirMi(a, k, b); return h || this.yap((p) => { this.sabitle(p, yer); p.kablo.push({ a, k, b }); }); }
@@ -67,7 +67,7 @@ export class Duzen {
   dalAdi(ad) { const a = String(ad || "").trim().slice(0, 60); return a ? this.yap((p) => { p.ad = a; }, "ad") : "dalın adı boş olamaz"; }
   /** Başka bir programın basamaklarını sona ekler ("sonra ışığı kapat"): tetikleri alınmaz, ilk basamak son pencereye bağlanır → hata metni ya da "" */
   ekleParca(kod) {
-    const q = oku(kod), N = q.dugum.filter((n) => TUR.get(n.tur) && TUR.get(n.tur).grup !== "tetik"); if (!N.length) return "Eklenecek basamak yok"; return this.yap((p) => {
+    const q = oku(kod), N = q.dugum.filter((n) => TUR.get(n.tur) && !tetikMi(n.tur)); if (!N.length) return "Eklenecek basamak yok"; return this.yap((p) => {
       const uc = p.dugum.filter((n) => !TUR.get(n.tur)?.son && !p.kablo.some((k) => k.a === n.id && k.k !== "hata")).at(-1), ad = new Map(), IC = new Set(N.map((n) => n.id)); for (const n of p.dugum) { delete n.x; delete n.y; } for (const n of N) { const id = this.bosAd(p, n.tur); ad.set(n.id, id); p.dugum.push({ ...n, id, d: { ...n.d }, adli: false, ham: "", x: undefined, y: undefined }); }
       for (const n of p.dugum.slice(-N.length)) for (const a of TUR.get(n.tur).alan) for (const [e, y] of ad) { const v = n.d[a.id]; if (Array.isArray(v)) n.d[a.id] = v.map((x) => adYaz(x, e, y)); else if (typeof v === "string") n.d[a.id] = adYaz(v, e, y, a.tip === "ifade"); }
       for (const k of q.kablo) if (IC.has(k.a) && IC.has(k.b)) p.kablo.push({ a: ad.get(k.a), k: k.k, b: ad.get(k.b) }); if (uc) for (const n of N) if (!q.kablo.some((k) => k.b === n.id && IC.has(k.a))) p.kablo.push({ a: uc.id, k: TUR.get(uc.tur).kapi.at(-1), b: ad.get(n.id) });

@@ -29,6 +29,7 @@ import { loadOptions, run as runOptions } from "./options.js";
 import { perfMode, setPerfMode } from "./perf.js";
 import { play, sfx } from "./sfx.js";
 import { dalKur } from "./dal/bagla.js";
+import { pcDurum } from "./pc-voice.js";
 
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
 const YES_SETTLE_MS = 700;   // "yap" + "ma" gibi parça parça gelen sözün devamı beklenir; "hayır" beklemez
@@ -477,7 +478,7 @@ async function start() {
     konusuyor: () => (st.mode === "host" ? ui.state.voice === "speaking" || ui.state.live?.state === "speaking" : !!voice.speaking || st.live?.state === "speaking"), canli: () => (st.mode === "host" ? !!st.pcLive : !!st.live?.active),
     dinle: () => { if (st.mode === "host") st.pc?.ptt().catch(() => {}); else if (voice.sttAvailable && !document.hidden) voice.listen({ auto: true }); },
     onay: (title, detail) => (st.mode !== "host" && st.local ? st.local.requestConfirm(title, detail) : new Promise((ok) => { const id = "sayfa-" + ++pageConfirm; st.confirmOwner.set(id, { confirm: (_, v) => ok(!!v) }); ui.handle({ type: "confirm_request", id, title, detail }); })),
-    hitap: () => care.user.address, ev: () => settings.homeLocation || care.user.home || "", sonuc: (id, v) => app.mediaResult(id, v), haber: () => { if (st.screenState) app.screenState(st.screenState); },
+    pcDurum, hitap: () => care.user.address, ev: () => settings.homeLocation || care.user.home || "", sonuc: (id, v) => app.mediaResult(id, v), haber: () => { if (st.screenState) app.screenState(st.screenState); },
   }));
   ui.dalBagla(dallar);
   for (const e of ["pointerdown", "keydown"]) addEventListener(e, () => care.touch(), { capture: true, passive: true });

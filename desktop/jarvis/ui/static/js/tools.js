@@ -450,7 +450,7 @@ export function buildTools() {
   const panelId = (v) => String(v || "").toLocaleLowerCase("tr").replace(/[ıi̇]/g, "i").replace(/ş/g, "s").replace(/ğ/g, "g").replace(/ü/g, "u").replace(/ö/g, "o").replace(/ç/g, "c").normalize("NFKD").replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
   add("show_panel", "Ekranda bir PANEL açar (Jarvis OS'ta pencere, telefonda sohbet kartı). Göstermek anlatmaktan iyiyse KENDİLİĞİNDEN kullan: karşılaştırma → table; adımlar/kontrol listesi → list; sayılar → stats; zaman içindeki değerler → chart; plan/takvim → timeline; bağlantılar, veri akışı, devre/ağ yapısı → graph (edges: \"A -> B -> C: etiket\"); kod → code (text=kod, lang); cihaz/proje şeması → blueprint (shape: drone, rocket, rover, arm, gear, chip, core; 3D model gösterildiyse \"model\"; items = parça etiketleri); kısa duyuru → text. Aynı id ile çağırmak paneli günceller. Sesli yanıtta panel içeriğini tekrar okuma; \"ekranda gösterdim\" de.",
     S({
-      kind: P("string", "panel türü", { enum: Object.keys(PANEL_KINDS) }), title: P("string", "kısa başlık"),
+      kind: P("string", "panel türü", { enum: Object.keys(PANEL_KINDS).filter((k) => k !== "dal") }), title: P("string", "kısa başlık"),
       text: P("string", "metin / kod / şema açıklaması (satırlar \\n ile)"),
       items: P("array", "list, stats, timeline, sphere ve blueprint (parça) öğeleri", { items: ITEM }),
       columns: P("array", "table sütun başlıkları", { items: { type: "string" } }),

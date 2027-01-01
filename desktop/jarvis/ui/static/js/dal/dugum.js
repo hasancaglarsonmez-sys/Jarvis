@@ -3,9 +3,10 @@
 // Yeni bir yetenek eklemek için tabloya bir satır yeter: dil, ekran ve yapay zekâ onu kendiliğinden tanır.
 
 import { ifade, kucuk, saatOku, saatYaz, sade, sayi, sayiYaz, sure, sureYaz, tarihOku, yakin, yazi, dogru, doldur, hesap } from "./deger.js";
+import { BOY, RENK, aralikOku, degerBul, listeYap, parcaOku, parcaYaz, seriYap, sinirOku, tabloYap, yolBul } from "./parca.js";
 import { parseSearch, parseWeather } from "../os-director.js";
 
-export const GRUP = { tetik: "TETİK", veri: "VERİ", akil: "AKIL", akis: "AKIŞ", proje: "PROJE", eylem: "EYLEM" };
+export const GRUP = { tetik: "TETİK", panel: "PANEL", veri: "VERİ", akil: "AKIL", akis: "AKIŞ", proje: "PROJE", eylem: "EYLEM" };
 
 /** Gerçek malzeme değerleri (tipik katalog): yoğunluk g/cm³ · erime °C · çekme dayanımı MPa · ısı iletkenliği W/mK · esneklik GPa */
 export const MALZEME = [
@@ -29,7 +30,8 @@ const gorunum = (mode, ok) => async (d, c) => { const t = await c.h.ekran({ acti
 const okuAra = (t) => { const L = parseSearch(t).map((x) => x.label); return { yazi: t, ...(L.length ? { liste: L, sayı: L.length, ilk: L[0] } : {}) }; };
 
 // alan: [kimlik, etiket, tip, { ist: isteğe bağlı, sec: [[değer, kök düzeni]], on: ön değer }]
-//  tip: metin (hep tırnaklı) · ad (yalın yazılabilir) · sayi · sure · zaman · saat · tarih · ifade · json · secim · liste
+//  tip: metin (hep tırnaklı) · ad (yalın yazılabilir) · sayi · sure · zaman · saat · tarih · ifade · json · secim · liste · deger ({…} yerleri, sayı, işlem) · aralik (0-100) · sinir (>90)
+//  türün okur/yazar işlevi varsa satırını kendisi okur (panel parçaları: dal/parca.js)
 const D = [];
 const T = (tur, grup, ad, alan, bilgi, ornek, kos, o = {}) => D.push({ tur, grup, ad, alan: alan.map(([id, etiket, tip = "ad", x = {}]) => ({ id, etiket, tip, ...x })), bilgi, ornek, kos, soz: [], kapi: [""], ver: {}, sure: 120e3, ...o });
 
@@ -44,6 +46,39 @@ T("dönünce", "tetik", "DÖNÜŞ", [["süre", "En az ne kadar uzak kalınca", "
 T("boşta", "tetik", "BOŞTA", [["süre", "Ne kadar süre dokunulmayınca", "sure"]], "Bu süre boyunca kullanılmayınca bir kez başlar", "boşta 15 dk", null);
 export const OLAY = [["proje bitti", "proje(?!.*(olmad|yapılamad))"], ["görev olmadı", "(?:görev|iş).*(?:olmad|yapılamad|hata)"], ["görev bitti", "görev|iş "], ["pil azaldı", "pil|batarya"], ["şarj çıktı", "şarj.*(?:çık|çek|kes)|priz.*(?:çık|çek)"], ["şarj takıldı", "şarj|priz"], ["internet gitti", "internet.*(?:git|kop|kes)"], ["internet geldi", "internet"], ["pc bağlandı", "pc|bilgisayar"]];
 T("olay", "tetik", "OLAY", [["olay", "Olay", "secim", { sec: OLAY }], ["eşik", "Pil yüzdesi", "sayi", { ist: true }]], "Bir olay olunca başlar: proje bitti, görev bitti, görev olmadı, pil azaldı 20, şarj takıldı, şarj çıktı, internet geldi, internet gitti, pc bağlandı", "olay proje bitti", null);
+
+T("seri", "tetik", "KART VERİSİ", [["ad", "Değerin adı", "ad", { ist: true }], ["port", "Port", "ad", { ist: true }], ["hız", "Hız (baud)", "sayi", { ist: true }]], "Karttan (Arduino, ESP32) yeni satır gelince başlar; panel açıkken. “sıcaklık: 23.4”, a=1 b=2 ya da JSON satırlarındaki değerler adıyla kullanılır", 'seri "sıcaklık"', null, { soz: ["karttan gelen", "kart verisi"], ver: { sayı: "", satır: "" }, serbest: true });
+
+// ---------------------------------------------------------------- PANEL: programın ekrandaki canlı penceresi. Girişler (dokun) dalı başlatır, çıkışlar değeri gösterir
+const PARCA = (o) => ({ okur: (s, t) => parcaOku(s, t, o), yazar: (d, t) => parcaYaz(d, t, o) }), GIR = PARCA({ giris: true }), CIK = PARCA({}), YAZ = PARCA({ yazili: true }), A_ = ["ad", "Yazısı", "ad", { ist: true }], D_ = ["değer", "Değer", "deger", { ist: true }], R_ = ["renk", "Renk", "secim", { ist: true, sec: RENK }], B_ = ["boy", "Boy", "secim", { ist: true, sec: BOY }], BR = ["birim", "Birim", "ad", { ist: true }], AR = ["aralık", "Aralık", "aralik", { ist: true }], U_ = ["uyarı", "Uyarı sınırı", "sinir", { ist: true }];
+/** Ad + değer satırları: "sakla hedef 8", "ekle alışveriş {girdi}", "döviz bitcoin dolar" */
+const ADLI = { okur: (s, t) => { const m = /^(?:"([^"]*)"|“([^”]*)”|([\p{L}_][\p{L}\p{N}_]*))\s*(?:=\s*)?([\s\S]*)$/u.exec(s); if (!m) return { d: {}, H: [`“${kisa(s, 24)}” bir ad değil`] }; const v = m[4].trim(), q = /^(?:"((?:[^"\\]|\\.)*)"|“([^”]*)”)$/u.exec(v), b = t.alan[1]; if (v && !b) return { d: { ad: m[1] ?? m[2] ?? m[3] }, H: [`“${kisa(v, 24)}” fazla`] }; return { d: { ad: m[1] ?? m[2] ?? m[3], ...(v ? { [b.id]: q ? coz(q[1] ?? q[2]) : v } : {}) }, H: [] }; },
+  yazar: (d, t) => { const ad = String(d.ad ?? ""), b = t.alan[1], v = b ? d[b.id] : undefined; return [/^[\p{L}_][\p{L}\p{N}_]*$/u.test(ad) ? ad : kac(ad), ...(v === undefined || v === "" ? [] : [/^(?:\{[^{}]*\}|-?\d+(?:[.,]\d+)?)(?:\s*[-+*/]\s*(?:\{[^{}]*\}|\d+(?:[.,]\d+)?))*$/u.test(String(v)) ? String(v) : kac(v)])].join(" "); } };
+/** Giriş parçası: kullanıcı dokununca dalı başlatır */
+const G = (tur, ad, alan, bilgi, ornek, o = {}) => T(tur, "panel", ad, alan, bilgi, ornek, null, { dokun: true, ...GIR, ...o });
+G("düğme", "DÜĞME", [["ad", "Yazısı", "ad"], R_, B_], "Basınca ardındakileri yapar", 'düğme "Film modu"', { soz: ["buton", "dugme"] });
+G("sürgü", "SÜRGÜ", [["ad", "Yazısı", "ad"], AR, ["adım", "Adım", "sayi", { ist: true }], BR, R_, B_], "Sürükleyince değeri ({girdi}) ardındakilere verir; ses ve parlaklığa bağlıysa gerçek düzeyi gösterir", 'sürgü "Ses" 0-100', { soz: ["kaydırıcı", "slider"], ver: { sayı: "", yüzde: "" } });
+G("anahtar", "ANAHTAR", [["ad", "Yazısı", "ad"], ["başta", "Başta", "secim", { ist: true, sec: [["açık", "açık"], ["kapalı", "kapalı"]] }], R_, B_], "Açılınca evet, kapanınca hayır (değilse) yolundan gider", 'anahtar "Karanlık mod"', { soz: ["şalter"], kapi: ["evet", "hayır"], ver: { açık: "" } });
+G("kutu", "YAZI KUTUSU", [["ad", "Yazısı", "ad"], ["ipucu", "İçindeki ipucu", "ad", { ist: true }], B_], "Yazılan söz ({girdi}) Enter ile ardındakilere gider", 'kutu "Şehir"', { soz: ["yazı kutusu", "giriş kutusu"] });
+G("seçim", "SEÇİM", [["ad", "Yazısı", "ad", { ist: true }], ["seçenekler", "Seçenekler", "liste"], R_, B_], "Seçeneklerden biri seçilince onu ({girdi}) ardındakilere verir", 'seçim "Oda" Salon | Mutfak | Yatak odası', { soz: ["secim"], ver: { sıra: "" } });
+G("renk", "RENK", [["ad", "Yazısı", "ad"], B_], "Seçilen rengi verir: {girdi} = #ff8800, {kırmızı} {yeşil} {mavi} = 0-255", 'renk "Şerit"', { soz: ["renk seç"], ver: { kırmızı: "", yeşil: "", mavi: "" } });
+G("sayaç", "SAYAÇ", [["ad", "Yazısı", "ad"], ["süre", "Süre", "sure"], R_, B_], "Geri sayar; süre dolunca ardındakiler çalışır. Önüne kablo bağlanırsa akım gelince kendiliğinden başlar", 'sayaç "Çay" 5 dk', { soz: ["geri sayım"], ara: true });
+/** Çıkış parçası: değeri panelde gösterir, geleni olduğu gibi sonrakine verir */
+const C = (tur, ad, alan, bilgi, ornek, fn, o = {}) => T(tur, "panel", ad, alan, bilgi, ornek, async (d, c) => { const { kapi, pano, ...g } = c.girdi || {}, p = await fn(d.değer, g, d, c); return { ...g, yazi: g.yazi ?? yazi(p.v ?? p.metin ?? ""), pano: p }; }, { goster: true, ...CIK, ...o });
+/** Sayı gösteren parçanın değeri; yazılmamışsa gelen değer ya da gelenin ilk sayısı (hava → derece) */
+const sayilik = (v, g) => { const x = v === undefined ? g.sayı ?? g.yazi : v; let n = sayi(x), alan = ""; if (n === null && v === undefined) { const e = Object.entries(g).find(([k, y]) => k !== "yazi" && typeof y === "number"); if (e) [alan, n] = e; } return { v: n, metin: n === null ? yazi(x) : "", ...(alan ? { alan } : {}) }; };
+C("gösterge", "GÖSTERGE", [A_, D_, AR, BR, U_, R_, B_], "Yuvarlak gösterge; değer yazılmazsa geleni gösterir", 'gösterge "İşlemci" {işlemci} 0-100 %', (v, g) => sayilik(v, g), { soz: ["ibre"] });
+C("çubuk", "ÇUBUK", [A_, D_, AR, BR, U_, R_, B_], "Dolan çubuk", 'çubuk "Disk" {disk} 0-100 %', (v, g) => sayilik(v, g), { soz: ["doluluk"] });
+C("sayı", "SAYI", [A_, D_, BR, U_, R_, B_], "Büyük sayı ya da söz", 'sayı "Bugün" {hafıza.su} bardak', (v, g) => sayilik(v, g), { soz: ["sayi"] });
+C("grafik", "GRAFİK", [A_, D_, AR, BR, U_, R_, B_], "Değerin zamanla değişimi; değer listeyse çubuklar", 'grafik "İşlemci" {işlemci} 0-100 %', (v, g) => { const s = seriYap(v === undefined ? g.veri ?? g.liste : v); return s ? { seri: s } : sayilik(v, g); });
+C("yazı", "YAZI", [A_, ["değer", "Yazı", "deger", { ist: true }], R_, B_], "Yazı gösterir", 'yazı "Hava" "{hava}"', (v, g) => ({ metin: yazi(v === undefined ? g.yazi : v).slice(0, 6000) }), { ...YAZ, soz: ["metin"] });
+C("liste", "LİSTE", [A_, D_, R_, B_], "Satır satır liste", 'liste "Haberler" {haber.liste}', (v, g) => ({ liste: listeYap(v === undefined ? g.liste ?? g.veri ?? g.yazi : v).slice(0, 80).map((x) => yazi(x).slice(0, 300)) }), YAZ);
+C("tablo", "TABLO", [A_, D_, B_], "Tablo: “a | b” satırları ya da getirilen veri", 'tablo "Kurlar" {getir.rates}', (v, g) => tabloYap(v === undefined ? g.veri ?? g.liste ?? g.yazi : v), YAZ);
+C("resim", "RESİM", [A_, ["değer", "Adres ya da ne", "deger", { ist: true }], B_], "Resim: internet adresi, kameranın adresi ya da aranacak söz", 'resim "Kapı" "http://192.168.1.60/resim.jpg"', (v, g) => ({ resim: yazi(v === undefined ? g.yazi : v).trim().slice(0, 2000) }), { ...YAZ, soz: ["görsel"] });
+C("ışık", "IŞIK", [A_, D_, R_, B_], "Durum ışığı: akım gelince yanar; değer yazılırsa ona göre yanar söner", 'ışık "Yük" kırmızı', (v) => ({ acik: v === undefined ? true : dogru(v) }), { soz: ["lamba", "led"] });
+C("yapılacaklar", "YAPILACAKLAR", [A_, B_], "İşaretlenen, eklenip silinen kalıcı liste; önüne kutu bağlanırsa yazılanı ekler", 'yapılacaklar "Alışveriş"', async (_, g, d, c) => { const t = yazi(g.yazi).trim(); if (t) await c.h.hafiza.ekle(d.ad || "yapılacaklar", t); return { ad: d.ad || "yapılacaklar" }; }, { soz: ["yapılacak listesi"], kendi: true });
+C("notlar", "NOTLAR", [A_, B_], "Yazıp bırakılan kalıcı not kâğıdı; önüne kablo bağlanırsa geleni ekler", 'notlar "Notlarım"', async (_, g, d, c) => { const t = yazi(g.yazi).trim(), k = d.ad || "notlar"; if (t) await c.h.hafiza.yaz(k, [yazi(c.h.hafiza.al(k)).trim(), t].filter(Boolean).join("\n")); return { ad: k }; }, { soz: ["not defteri"], kendi: true });
+T("bölüm", "panel", "BÖLÜM", [["ad", "Başlığı", "ad"]], "Panelde yeni bölüm başlatır: altındaki parçalar bu başlığın altında durur", 'bölüm "Ses ve ekran"', async (d, c) => ({ ...(c.girdi || {}), yazi: c.girdi?.yazi ?? "" }), { yerlesim: true, ...GIR });
 
 // ---------------------------------------------------------------- VERİ
 T("hava", "veri", "HAVA", [["yer", "Yer", "ad", { ist: true }]], "Güncel hava; yer boşsa kayıtlı ev", "hava İstanbul", async (d, c) => {
@@ -74,6 +109,19 @@ T("malzeme", "veri", "MALZEME", [["ad", "Malzeme", "ad"]], `Malzemenin gerçek d
   const s = d.ad || g0(c), m = malzemeBul(s); if (!m) hata(`“${s}” malzemesi bilinmiyor (${MALZEME.map((x) => x.soz).join(", ")})`);
   return { yazi: `${m.ad} (${m.sinif}): yoğunluk ${sayiYaz(m.y)} g/cm³${m.e ? `, ${m.e} derecede erir` : ""}, dayanım ${m.d} MPa`, malzeme: m.ad, sınıf: m.sinif, yoğunluk: m.y, erime: m.e || "", dayanım: m.d, iletkenlik: m.i, esneklik: m.g };
 }, { ver: { malzeme: "", sınıf: "", yoğunluk: "", erime: "", dayanım: "", iletkenlik: "", esneklik: "" }, girer: "ad", enaz: 900 });
+const PARA = { dolar: "USD", usd: "USD", avro: "EUR", euro: "EUR", eur: "EUR", sterlin: "GBP", pound: "GBP", frank: "CHF", yen: "JPY", yuan: "CNY", ruble: "RUB", manat: "AZN", riyal: "SAR", dinar: "KWD", leva: "BGN", kron: "SEK", won: "KRW", lira: "TRY", tl: "TRY", turk_lirasi: "TRY" }, KRIPTO = { bitcoin: "bitcoin", btc: "bitcoin", ethereum: "ethereum", eth: "ethereum", solana: "solana", sol: "solana", ripple: "ripple", xrp: "ripple", dogecoin: "dogecoin", doge: "dogecoin", bnb: "binancecoin", tether: "tether", avax: "avalanche-2", litecoin: "litecoin" };
+T("döviz", "veri", "DÖVİZ", [["ad", "Para birimi ya da kripto para", "ad"], ["karşılık", "Hangi parayla (boşsa lira)", "ad", { ist: true }]], "Güncel kur: dolar, avro, sterlin, bitcoin, ethereum…", "döviz dolar", async (d, c) => {
+  const k = (s) => sade(s).trim().replace(/ /g, "_"), ne = k(d.ad), kar = PARA[k(d.karşılık || "lira")] || String(d.karşılık || "").toUpperCase(), ad = (x) => ({ TRY: "lira", USD: "dolar", EUR: "avro", GBP: "sterlin" }[x] || x); let kur, t = "", kaynak;
+  if (KRIPTO[ne]) { const v = (await c.h.getir(`https://api.coingecko.com/api/v3/simple/price?ids=${KRIPTO[ne]}&vs_currencies=${kar.toLowerCase()}&include_24hr_change=true`, { signal: c.signal })).veri, x = v?.[KRIPTO[ne]]; kur = x?.[kar.toLowerCase()]; t = x?.[kar.toLowerCase() + "_24h_change"]; kaynak = "CoinGecko"; }
+  else { const b = PARA[ne] || (/^[a-z]{3}$/.test(ne) ? ne.toUpperCase() : hata(`“${d.ad}” bilinmiyor; dolar, avro, sterlin, bitcoin gibi yazın`)), v = (await c.h.getir(`https://open.er-api.com/v6/latest/${b}`, { signal: c.signal })).veri; kur = v?.rates?.[kar]; kaynak = "ExchangeRate-API"; }
+  if (!Number.isFinite(kur)) hata("Kur alınamadı"); kur = +(kur >= 100 ? kur.toFixed(2) : kur >= 1 ? kur.toFixed(3) : kur.toPrecision(4)); return { yazi: `1 ${d.ad} = ${sayiYaz(kur)} ${ad(kar)}`, kur, ...(Number.isFinite(t) ? { değişim: +t.toFixed(2) } : {}), birim: ad(kar), kaynak };
+}, { soz: ["kur", "kripto"], ver: { kur: "fiyat", değişim: "", birim: "", kaynak: "" }, sure: 30e3, ...ADLI });
+T("getir", "veri", "GETİR", [["adres", "Adres (API, cihaz)", "metin"], ["yol", "İçindeki değer", "ad", { ist: true }]], "İnternetten ya da evdeki cihazdan (ESP32…) veri getirir; JSON içindeki her değer {getir.rates.TRY} gibi kullanılır", 'getir "https://open.er-api.com/v6/latest/USD" rates.TRY', async (d, c) => {
+  const u = /^https?:\/\//i.test(d.adres) ? d.adres : (/^(?:\d+\.){3}\d+|\.local\b|^localhost/i.test(d.adres) ? "http://" : "https://") + d.adres, r = await c.h.getir(u, { signal: c.signal }); let v = r.veri; if (d.yol) { if (v === undefined) hata("Gelen yanıt JSON değil"); v = yolBul(v, d.yol); if (v === undefined) hata(`Yanıtta “${d.yol}” yok`); }
+  const L = Array.isArray(v) ? v : null; return { yazi: v === undefined ? r.metin : v !== null && typeof v === "object" ? JSON.stringify(v).slice(0, 20000) : v, ...(v !== undefined ? { veri: v } : {}), ...(L ? { liste: L.map(yazi), sayı: L.length } : { liste: listeYap(v === undefined ? r.metin : v).slice(0, 200) }) };
+}, { soz: ["api", "veri getir"], serbest: true, sure: 40e3, okur: (s, t) => { const m = /^(?:"((?:[^"\\]|\\.)*)"|“([^”]*)”|(\S+))\s*([\s\S]*)$/u.exec(s); return m ? { d: { adres: m[1] ?? m[2] ?? m[3], ...(m[4].trim() ? { yol: m[4].trim().replace(/^yol\s*=\s*/, "").replace(/^["“]|["”]$/g, "") } : {}) }, H: [] } : { d: {}, H: [] }; } });
+T("çalan", "veri", "ÇALAN", [], "Bilgisayarda çalan şarkı ya da video", "çalan", async (d, c) => { const m = (await c.h.durum(["calan"])).calan; if (!m) return { yazi: "Çalan bir şey yok", şarkı: "", sanatçı: "", çalıyor: false }; return { yazi: [m.ad, m.sanatci].filter(Boolean).join(" · "), şarkı: m.ad || "", sanatçı: m.sanatci || "", çalıyor: !!m.caliyor, ...(m.toplam ? { yüzde: Math.round((m.sn / m.toplam) * 100) } : {}) }; }, { soz: ["çalan şarkı", "ne çalıyor"], ver: { şarkı: "ad", sanatçı: "", çalıyor: "", yüzde: "" } });
+T("hafıza", "veri", "HAFIZA", [["ad", "Saklanan değerin adı", "ad"]], "sakla, artır, ekle ile saklanan değer; yazı içinde {hafıza.su} gibi de kullanılır", "hafıza su", async (d, c) => { const v = c.h.hafiza.al(d.ad), L = Array.isArray(v) ? v.map((x) => (x && typeof x === "object" ? x.m ?? yazi(x) : x)) : null; return { yazi: L ? L.map(yazi).join("\n") : v ?? "", ...(L ? { liste: L.map(yazi), sayı: L.length } : sayi(v) !== null ? { sayı: sayi(v) } : {}) }; }, { soz: ["hatırla"], ver: { liste: "", sayı: "" } });
 T("konum", "veri", "KONUM", [], "Bulunulan yer", "konum", async (d, c) => ({ yazi: await arac(c, "where_am_i", {}) }));
 T("sor", "veri", "SORU", [["soru", "Kullanıcıya soru", "metin"]], "Kullanıcıya sorar ve yanıtını bekler", 'sor "Hangi rengi istersiniz?"', async (d, c) => { const a = await c.h.sor(d.soru, { signal: c.signal }); if (!a) hata("Yanıt gelmedi"); return { yazi: a, evet: /^(evet|olur|tamam|tabii|aynen|onayl|elbette|hı hı|peki)/i.test(kucuk(a)) }; }, { ver: { evet: "" }, kanal: "ses", sure: 300e3 });
 T("değer", "veri", "DEĞER", [["değer", "Değer", "ad"]], "Sabit bir yazı ya da sayı", "değer 30", async (d) => { const n = sayi(d.değer); return { yazi: n ?? d.değer, liste: liste(d.değer) }; }, { ver: { liste: "" } });
@@ -92,6 +140,13 @@ T("bekle", "akis", "BEKLE", [["süre", "Süre", "sure"]], "Bu kadar bekler, sonr
 T("tekrar", "akis", "TEKRAR", [["kaç", "Kaç kez", "sayi"]], "Ardındaki pencereleri bu kadar kez çalıştırır; hepsi bitince “bitince” yolundan sürer", "tekrar 3", null, { soz: ["tekrarla"], kapi: ["her", "bitince"], dongu: "sayi", ver: { liste: "", sayı: "" }, sure: 24 * 36e5 });
 T("her biri", "akis", "HER BİRİ", [], "Gelen listenin her satırı için ardındaki pencereleri çalıştırır ({öğe}); hepsi bitince “bitince” yolundan sürer", "her biri", null, { soz: ["her biri için"], kapi: ["her", "bitince"], dongu: "liste", ver: { liste: "", sayı: "" }, sure: 24 * 36e5 });
 T("dur", "akis", "DUR", [], "Dalı burada bitirir", "dur", null, { soz: ["bitir"], son: true });
+// hafıza: programlar arasında ve cihazlar arasında ortak, kalıcı değerler. Satır: ad + değer ("sakla hedef 8", "ekle alışveriş {girdi}")
+const HA = ["ad", "Saklanacak ad", "ad"], gec = (g, v, ek = {}) => ({ ...g, kapi: undefined, pano: undefined, yazi: v, ...ek });
+T("sakla", "akis", "SAKLA", [HA, ["değer", "Değeri", "deger", { ist: true }]], "Değeri adıyla saklar; boşsa geleni. Sonra {hafıza.ad} ile okunur", "sakla hedef 8", async (d, c) => { const v = d.değer === undefined ? c.girdi?.liste && !c.girdi.yazi ? c.girdi.liste : c.girdi?.yazi ?? "" : d.değer; await c.h.hafiza.yaz(d.ad, v); return gec(c.girdi, c.girdi?.yazi ?? v); }, { ...ADLI, soz: ["hafızaya yaz"] });
+T("artır", "akis", "ARTIR", [HA, ["kaç", "Kaç", "deger", { ist: true }]], "Saklanan sayıyı artırır (yazılmazsa 1)", "artır su 1", async (d, c) => { const v = await c.h.hafiza.artir(d.ad, d.kaç === undefined ? 1 : sayi(d.kaç) ?? hata(`“${yazi(d.kaç)}” sayı değil`)); return gec(c.girdi, v, { sayı: v }); }, { ...ADLI, ver: { sayı: "" } });
+T("azalt", "akis", "AZALT", [HA, ["kaç", "Kaç", "deger", { ist: true }]], "Saklanan sayıyı azaltır (yazılmazsa 1)", "azalt su 1", async (d, c) => { const v = await c.h.hafiza.artir(d.ad, -(d.kaç === undefined ? 1 : sayi(d.kaç) ?? hata(`“${yazi(d.kaç)}” sayı değil`))); return gec(c.girdi, v, { sayı: v }); }, { ...ADLI, ver: { sayı: "" } });
+T("ekle", "akis", "LİSTEYE EKLE", [["ad", "Liste adı", "ad"], ["değer", "Eklenecek", "deger", { ist: true }]], "Saklanan listeye satır ekler; boşsa geleni", "ekle alışveriş {girdi}", async (d, c) => { const v = yazi(d.değer === undefined ? c.girdi?.yazi : d.değer).trim(); if (!v) hata("Eklenecek bir şey yok"); const L = await c.h.hafiza.ekle(d.ad, v); return gec(c.girdi, v, { sayı: L.length }); }, { ...ADLI, soz: ["listeye ekle"], ver: { sayı: "" } });
+T("unut", "akis", "UNUT", [["ad", "Saklanan ad", "ad"]], "Saklanan değeri siler", "unut alışveriş", async (d, c) => { await c.h.hafiza.sil(d.ad); return gec(c.girdi, c.girdi?.yazi ?? ""); }, { ...ADLI, soz: ["hafızadan sil"] });
 
 // ---------------------------------------------------------------- PROJE
 T("kapla", "proje", "KAPLA", [["malzeme", "Malzeme ya da renk", "ad", { ist: true }], ["parça", "Yalnız bu parça", "ad", { ist: true }]], "Ekrandaki projeyi malzemeyle kaplar; boşsa bağlanan malzeme kullanılır", "kapla titanyum", async (d, c) => {
@@ -131,6 +186,9 @@ T("kaydet", "eylem", "KAYDET", [["dosya", "Dosya adı", "ad"]], "Geleni dosyaya 
 T("kopyala", "eylem", "KOPYALA", [["metin", "Kopyalanacak", "metin", { ist: true }]], "Panoya kopyalar", "kopyala", async (d, c) => { const t = d.metin || g0(c); await c.h.panoya(t); return { yazi: t }; });
 T("hatırlat", "eylem", "HATIRLAT", [["metin", "Ne hatırlatılsın", "metin"], ["zaman", "Ne zaman", "zaman"]], "Hatırlatma kurar", 'hatırlat "Çayı kapat" 10 dk sonra', async (d, c) => ({ yazi: kisa(await arac(c, "set_reminder", { message: d.metin, when: sure(d.zaman) ? `${d.zaman} sonra` : d.zaman })) }), { soz: ["hatırlatma kur", "alarm kur"] });
 T("göster", "eylem", "GÖSTER", [["ne", "Resmi gösterilecek", "ad"], ["tür", "Resim ya da video", "secim", { ist: true, sec: [["video", "video"], ["resim", "resim|foto"]] }]], "Ekranda resim ya da video penceresi açar", 'göster "Galata Kulesi"', async (d, c) => ({ yazi: kisa(await arac(c, "show_media", { query: d.ne || g0(c), media: d.tür === "video" ? "video" : "image" })) }), { soz: ["resmini göster"], girer: "ne", sure: 60e3 });
+T("gönder", "eylem", "GÖNDER", [["adres", "Adres", "metin"], ["bilgi", "Bilgiler {json}", "json", { ist: true }]], "Bir adrese (webhook, akıllı ev, ESP32) bilgi yollar; bilgi yazılmazsa geleni. İlk kez yollanan adres için onay ister", 'gönder "http://192.168.1.40/led" {"durum": "ac"}', async (d, c) => {
+  const u = /^https?:\/\//i.test(d.adres) ? d.adres : (/^(?:\d+\.){3}\d+|\.local\b|^localhost/i.test(d.adres) ? "http://" : "https://") + d.adres; let b = g0(c); if (d.bilgi) { try { b = JSON.parse(d.bilgi); } catch { hata("Bilgiler geçerli JSON değil"); } } const r = await c.h.getir(u, { yontem: "POST", govde: b, signal: c.signal }); return { yazi: kisa(r.metin, 2000) || "gönderildi", ...(r.veri !== undefined ? { veri: r.veri } : {}) };
+}, { soz: ["webhook"], serbest: true, sure: 40e3 });
 T("panel", "eylem", "PANEL", [["başlık", "Başlık", "ad", { ist: true }]], "Geleni ekranda bir pencerede gösterir", "panel Notlar", async (d, c) => { const g = c.girdi || {}, L = Array.isArray(g.liste) && g.liste.length > 1 ? g.liste : null, t = g0(c); if (!t) hata("Gösterilecek bir girdi yok"); await arac(c, "show_panel", L ? { kind: "list", title: d.başlık || "DAL", items: L.slice(0, 24).map((x) => ({ label: kisa(x, 120) })) } : { kind: "text", title: d.başlık || "DAL", text: t.slice(0, 6000) }); return { ...g, yazi: t }; });
 T("harita", "eylem", "HARİTA", [["yer", "Yer", "ad", { ist: true }]], "Haritada gösterir", "harita Galata Kulesi", async (d, c) => ({ yazi: kisa(await arac(c, "show_map", { place: d.yer || g0(c) })) }), { soz: ["haritada göster"] });
 T("sahne", "eylem", "SAHNE", [["ad", "Ekran sahnesi", "secim", { sec: [["ana", "ana"], ["proje", "proje"], ["ağ", "ağ|bağlantı"], ["ses", "ses"], ["sonuç", "sonuç"]] }]], "Ekranın sahnesini değiştirir: ana, proje, ağ, ses, sonuç", "sahne ağ", async (d, c) => ({ yazi: await c.h.ekran({ action: "scene", mode: { ağ: "ag", sonuç: "sonuc" }[d.ad] || d.ad }) }));
@@ -142,6 +200,10 @@ T("araç", "eylem", "ARAÇ", [["ad", "Araç adı", "ad"], ["bilgi", "Bilgiler {j
 
 export const TURLER = D;
 export const TUR = new Map(D.map((t) => [t.tur, t]));
+/** Dalı başlatan pencere mi: tetikler ve paneldeki girişler */
+export const tetikMi = (tur) => { const t = TUR.get(tur); return !!t && (t.grup === "tetik" || !!t.dokun); };
+/** Panelde yeri olan pencere mi (bölüm başlığı hariç) */
+export const parcaMi = (tur) => { const t = TUR.get(tur); return !!t && (!!t.dokun || !!t.goster); };
 /** Yazılışlar, uzundan kısaya: "her biri" "her"den önce denenir. */
 const SOZLER = D.flatMap((t) => [t.tur, ...t.soz].map((s) => [sade(s).split(" "), t.tur])).sort((a, b) => b[0].length - a[0].length || b[0].join("").length - a[0].join("").length);
 export const SOZCUKLER = [...new Set(D.map((t) => t.tur))];
@@ -160,7 +222,7 @@ const secimBul = (a, s) => { const t = kucuk(s).trim(); return a.sec.find(([v]) 
 /** Türün ardından yazılan her şey → alan değerleri (ham yazı; {yer tutucular} çalışırken dolar). */
 export function alanOku(tur, ham) {
   const t = TUR.get(tur), s = String(ham || "").trim(), d = {}, H = []; if (!t) return { d, H: ["bilinmeyen pencere"] }; if (!s) return { d, H };
-  if (!t.alan.length) return { d, H: [`“${tur}” yanına bir şey yazılmaz`] };
+  if (!t.alan.length) return { d, H: [`“${tur}” yanına bir şey yazılmaz`] }; if (t.okur) return t.okur(s, t);
   const P = []; const re = /([\p{L}_]+)\s*[:=]\s*(?="|“)|"((?:[^"\\]|\\.)*)"|“([^”]*)”|(\{(?=\s*(?:"|\}))[\s\S]*\})|((?:(?![\p{L}_]+\s*[:=]\s*(?:"|“))(?!["“])(?!\{\s*["}])[\s\S])+)/gu; let ad = "", m;
   if (t.alan.length === 1 && !["liste"].includes(t.alan[0].tip)) { const q = TIRNAK.exec(s); P.push(q && t.alan[0].tip !== "ifade" ? { q: true, v: coz(q[1] ?? q[2]) } : { v: s }); }
   else while ((m = re.exec(s))) { if (!m[0]) { re.lastIndex++; continue; } if (m[1]) { ad = m[1]; continue; } if (m[2] !== undefined || m[3] !== undefined) P.push({ q: true, v: coz(m[2] ?? m[3]), ad }); else if (m[4]) P.push({ j: true, v: m[4] }); else if (m[5].trim()) P.push({ v: m[5].trim(), ad }); ad = ""; }
@@ -187,7 +249,7 @@ export function alanOku(tur, ham) {
 const kac = (s) => '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\t/g, "\\t") + '"', YALIN = /^[\p{L}\p{N}{][\p{L}\p{N} _.:/%'’&(){}@*+-]*$/u;
 /** Alan değerleri → yazılış */
 export function alanYaz(tur, d) {
-  const t = TUR.get(tur); if (!t) return ""; const cok = t.alan.length > 1, L = [];
+  const t = TUR.get(tur); if (!t) return ""; if (t.yazar) return t.yazar(d || {}, t); const cok = t.alan.length > 1, L = [];
   for (const [i, a] of t.alan.entries()) {
     const v = d?.[a.id]; if (v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length)) continue;
     const s = Array.isArray(v) ? v.map(kac).join(" ") : a.tip === "metin" ? kac(v) : a.tip === "ad" ? (YALIN.test(v) && !/\s[+=]|[+=]\s|->|#|\s{2}|\s$/.test(v) && !(cok && /\s/.test(v)) && !(cok && /[:=]/.test(v)) ? String(v) : kac(v)) : String(v);
@@ -204,6 +266,7 @@ export function alanDenetle(a, v) {
     case "sure": return tut || sure(s) ? "" : `“${kisa(s, 24)}” süre değil (ör. 10 sn, 5 dk, 1 saat)`; case "saat": return saatOku(s) ? "" : `“${kisa(s, 24)}” saat değil (ör. 08:00 hafta içi)`; case "tarih": return tarihOku(s) ? "" : `“${kisa(s, 24)}” tarih değil (ör. 2027-01-01 08:00)`; case "sayi": return tut || sayi(s) !== null ? "" : `“${kisa(s, 24)}” sayı değil`;
     case "secim": return tut || a.sec.some(([x]) => x === s) ? "" : `“${kisa(s, 24)}” olmaz; seçenekler: ${a.sec.map(([x]) => x).join(", ")}`;
     case "ifade": try { ifade(s); return ""; } catch (e) { return `koşul anlaşılmadı: ${e.message}`; }
+    case "aralik": return tut || aralikOku(s) ? "" : `“${kisa(s, 24)}” aralık değil (ör. 0-100)`; case "sinir": return tut || sinirOku(s) ? "" : `“${kisa(s, 24)}” sınır değil (ör. 90 ya da <20)`;
     case "json": if (tut && /\{\s*[\p{L}]/u.test(s.replace(/"(?:[^"\\]|\\.)*"/g, '""'))) return ""; try { JSON.parse(s); return ""; } catch { return "bilgiler geçerli JSON değil"; }
   }
   return "";
@@ -213,7 +276,7 @@ export function alanDoldur(tur, d, get, girisVar) {
   const t = TUR.get(tur), out = {};
   for (const a of t.alan) {
     let v = d[a.id]; if (v === undefined) { if (!a.ist && !(t.girer === a.id && girisVar)) hata(`${kucuk(a.etiket)} yazılmamış`); continue; }
-    if (a.tip === "ifade" || Array.isArray(v)) { out[a.id] = v; continue; }
+    if (a.tip === "ifade" || Array.isArray(v)) { out[a.id] = v; continue; } if (a.tip === "deger") { out[a.id] = degerBul(v, get); continue; }
     if (a.tip === "json") { out[a.id] = doldur(String(v).replace(/\{(?=\s*(?:"|\}))/g, "{{").replace(/\{\{\{/g, "{{"), (y) => JSON.stringify(yazi(get(y))).slice(1, -1)); continue; }
     if (/\{/.test(v)) { const s = doldur(v, get); if (!s.trim() && !a.ist) hata(`${kucuk(a.etiket)} boş kaldı: ${v}`); v = a.tip === "secim" ? secimBul(a, s) ?? hata(`“${kisa(s, 40)}” olmaz; seçenekler: ${a.sec.map(([x]) => x).join(", ")}`) : s; }
     out[a.id] = v;

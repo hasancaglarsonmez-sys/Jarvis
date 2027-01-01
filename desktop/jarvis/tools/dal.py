@@ -42,6 +42,7 @@ class Store:
         self.root = Path(root)
         self.lock = threading.RLock()
         self.claims: dict[str, int] = {}
+        self.sends: set[tuple[str, str]] = set()
 
     @property
     def meta_path(self) -> Path:
@@ -181,6 +182,24 @@ class Store:
             return f'pc "{str(args.get("text") or "").strip()}"' in code
         cmd = str(args.get("command") or "").strip()
         return name == "run_command" and len(cmd) > 1 and cmd in code.replace('\\"', '"').replace("\\\\", "\\")
+
+
+    # ------------------------------------------------ "gönder": hangi program hangi adrese bilgi yollayabilir
+    def may_send(self, k: str, host: str) -> bool:
+        return (k, host) in self.sends or host in (self._meta().get(k) or {}).get("adres", [])
+
+    def allow_send(self, k: str, host: str):
+        with self.lock:
+            self.sends.add((k, host))           # kaydedilmemiş program: bu oturum için
+            meta = self._meta()
+            if k in meta and host not in meta[k].setdefault("adres", []):
+                meta[k]["adres"] = (meta[k]["adres"] + [host])[-20:]
+                self._put(meta)
+
+
+def title(code: str, k: str = "") -> str:
+    m = re.search(r'^\s*dal\s+"([^"]{1,60})"', code, re.M)
+    return m.group(1) if m else k
 
 
 def risky(code: str) -> str:

@@ -48,6 +48,10 @@ export function ham(parca, text) {
   return parca;
 }
 
+const DURUM = { "system_display/dark_mode": "karanlik", "system_display/light_mode": "!karanlik", "system_display/night_light_on": "gece", "system_display/night_light_off": "!gece", "system_volume/mute": "sessiz", "system_volume/unmute": "!sessiz", "system_volume/mic_mute": "mikrofon", "system_volume/mic_unmute": "!mikrofon", "system_network/wifi_on": "wifi", "system_network/wifi_off": "!wifi" };
+/** Sözün değiştirdiği durum: "karanlık moda geç" → "karanlik", "sesi aç" → "!sessiz" (tersi). Dal panelindeki anahtar gerçek hâliyle dursun diye */
+export function pcDurum(soz) { const r = parsePC(soz), a = r && RULES[r.no].a; return a && !a.app ? DURUM[`${r.is}/${a.action}`] || "" : ""; }
+
 /** Söz bir bilgisayar komutuysa { is: araç, no: kural sırası, g: yakalanan parçalar }, değilse null. has: { arka, pencere, uygulama, ses, … }(ad) → bool */
 export function parsePC(text, has = {}) {
   if (!RULES) return null; const s = sadelestir(text); if (!s || s.length > 110) return null;

@@ -15,7 +15,7 @@ export function sayi(v) {
 }
 /** Ekranda ve seste okunacak sayı: 3.14159 → "3,14" */
 export const sayiYaz = (n) => (Number.isInteger(n) ? String(n) : String(+n.toFixed(2)).replace(".", ","));
-export const yazi = (v) => (v === null || v === undefined ? "" : typeof v === "number" ? sayiYaz(v) : v === true ? "evet" : v === false ? "hayır" : String(v));
+export const yazi = (v) => (v === null || v === undefined ? "" : typeof v === "number" ? sayiYaz(v) : v === true ? "evet" : v === false ? "hayır" : Array.isArray(v) ? v.map(yazi).join(", ") : typeof v === "object" ? ("yazi" in v ? yazi(v.yazi) : JSON.stringify(v)) : String(v));
 const YOK = new Set(["", "hayır", "hayir", "yanlış", "yanlis", "yok", "false", "0", "kapalı", "kapali"]);
 export const dogru = (v) => (typeof v === "boolean" ? v : typeof v === "number" ? v !== 0 : !YOK.has(kucuk(yazi(v)).trim()));
 

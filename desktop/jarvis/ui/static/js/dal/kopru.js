@@ -2,6 +2,7 @@
 // olmayanları bağlı PC. Ekranı, sesi ve verileri uygulama verir (main.js); tarayıcı yoksa da yüklenebilir (Node testleri).
 
 import { homeWeather } from "../weather.js";
+import { Hafiza } from "./hafiza.js";
 
 const uyu = (ms, signal) => new Promise((ok) => { if (signal?.aborted) return ok(); const t = setTimeout(son, Math.max(0, ms)); function son() { clearTimeout(t); signal?.removeEventListener("abort", son); ok(); } signal?.addEventListener("abort", son); });
 const kes = (p, signal) => (signal ? Promise.race([p, new Promise((_, no) => { const x = () => no(new Error("durduruldu")); if (signal.aborted) x(); else signal.addEventListener("abort", x, { once: true }); })]) : p);
@@ -9,13 +10,14 @@ const METIN = "Sen Jarvis'sin; Dal programının “düşün” penceresi senden
 
 /**
  * o: { host, pc() → bağlı PCBackend | null, yerel() → LocalBackend | null, care() → Care, ekran(ev) → metin, bench() → proje tezgâhı,
- *      tell(text, { aloud }), konusuyor() → bool, bildir(text), onay(baslik, ayrinti) → bool, hitap(), ev() }
+ *      tell(text, { aloud }), konusuyor() → bool, bildir(text), onay(baslik, ayrinti) → bool, hitap(), ev(), store → localStorage }
  */
 export function kopruKur(o) {
   let adlar = null, adT = 0; const araclar = async () => { const pc = o.pc(); if (!pc) return; if (adlar && Date.now() - adT < 10 * 60e3) return; try { const r = await pc.api("/api/tools/specs", { timeout: 9000 }), L = r.tools || r; if (Array.isArray(L)) { adlar = new Set(L.map((t) => t.name)); adT = Date.now(); } } catch { /* sonra yeniden denenir */ } };
   const kasa = new Map(), depo = { getItem: (k) => kasa.get(k + "|" + depo.yer) ?? null, setItem: (k, v) => kasa.set(k + "|" + depo.yer, v), yer: "" }, yerelArac = (ad) => (o.host ? null : o.yerel()?.allTools?.find((t) => t.name === ad)), pcVar = (ad) => !!o.pc() && (adlar ? adlar.has(ad) : true);
+  const store = o.store || globalThis.localStorage, hafiza = new Hafiza({ store, pc: () => o.pc() }), kunye = (u) => { try { return new URL(u).hostname; } catch { return ""; } }, IZ = "jarvis.dal.adres.v1", izinler = () => { try { return JSON.parse(store?.getItem(IZ) || "[]"); } catch { return []; } }; let sis = null, sisT = 0;
   return {
-    yer: o.host ? "pc" : "telefon", araclar, izinli: "", get adres() { return o.hitap(); }, get ev() { return o.ev() || ""; }, simdi: () => Date.now(),
+    hafiza, yer: o.host ? "pc" : "telefon", araclar, izinli: "", get adres() { return o.hitap(); }, get ev() { return o.ev() || ""; }, simdi: () => Date.now(),
     /** ms bekler; saniyede bir kalan süre tik'e verilir (penceredeki sayaç) */
     async bekle(ms, signal, tik) { const son = Date.now() + ms; for (;;) { const k = son - Date.now(); if (k <= 0 || signal?.aborted) return; tik?.(k); await uyu(Math.min(k, 1000), signal); } },
     var: (ad) => !!yerelArac(ad) || pcVar(ad),
@@ -41,7 +43,20 @@ export function kopruKur(o) {
     bildir: async (text) => { o.bildir(text); },
     async hava(yer) { const e = String(yer || "").trim(), c = o.care(); if (!e && c?.weather && Date.now() - (c.weather.t || 0) < 30 * 60e3) return c.weather; const q = e || (await c?.where?.()) || o.ev() || ""; if (!q) return null; if (!e) return (await homeWeather(q, {})) || c?.weather || null; depo.yer = q; return homeWeather(q, { store: depo }); },
     async ajanda() { const c = o.care(), pc = o.pc(); if (o.host && pc) { const a = await pc.api("/api/agenda", { timeout: 6000 }).catch(() => null); if (a) return (a.items || []).map((x) => ({ at: x.at * 1000, text: x.text })); } return ((o.host ? c?.items : c?.agenda?.items) || []).map((x) => ({ at: x.at, text: x.text })); },
-    async sistem() {
+    /** İnternetten ya da evdeki cihazdan veri → { metin, veri? }. PC bağlıysa o getirir (yerel ağ ve her site); telefon tek başınaysa yalnız izin veren https adresleri */
+    async getir(url, { yontem = "GET", govde, signal } = {}) {
+      const pc = o.pc(), ev = kunye(url); if (pc) { const r = await kes(pc.api("/api/dal", { method: "POST", body: { action: "getir", url, yontem, ...(govde !== undefined ? { govde } : {}), ...(this.izinli ? { id: this.izinli } : {}) }, timeout: yontem === "POST" ? 150e3 : 32e3 }), signal); if (!r.ok) throw new Error(r.hata || `${ev} ${r.durum} yanıtı verdi`); return { metin: r.metin || "", ...(r.veri !== undefined ? { veri: r.veri } : {}) }; }
+      if (o.host) throw new Error("Jarvis'in sunucusuna ulaşılamadı"); if (/^http:/i.test(url) && globalThis.location?.protocol === "https:") throw new Error(`${ev} adresine yalnız bilgisayar bağlıyken ulaşabiliyorum`);
+      if (yontem !== "GET" && !izinler().includes(ev)) { if (!(await o.onay(`Dal programı ${ev} adresine bilgi yollayacak. İzin veriyor musunuz?`, (typeof govde === "string" ? govde : JSON.stringify(govde ?? "")).slice(0, 600)))) throw new Error("onaylanmadı"); try { store?.setItem(IZ, JSON.stringify([...izinler(), ev].slice(-60))); } catch { /* kota */ } }
+      const B = yontem === "GET" ? {} : typeof govde === "object" ? { body: JSON.stringify(govde), headers: { "Content-Type": "application/json" } } : { body: String(govde ?? ""), headers: { "Content-Type": "text/plain;charset=utf-8" } }; let r; try { r = await fetch(url, { method: yontem, signal: signal || undefined, ...B }); } catch { throw new Error(signal?.aborted ? "durduruldu" : `${ev} adresine telefondan ulaşılamadı; bilgisayar bağlıysa o getirir`); }
+      if (!r.ok) throw new Error(`${ev} ${r.status} yanıtı verdi`); const metin = (await r.text()).slice(0, 2e5); let veri; try { veri = JSON.parse(metin); } catch { /* düz yazı */ } return { metin, ...(veri !== undefined ? { veri } : {}) };
+    },
+    /** Bilgisayarın o anki hâli: { ses, sessiz, parlaklik, karanlik, gece, wifi, mikrofon, calan }; yalnız istenenler */
+    async durum(adlar = []) { const pc = o.pc(); return pc ? (await pc.api("/api/dal", { method: "POST", body: { action: "durum", adlar }, timeout: 15e3 })) || {} : {}; },
+    /** Karta bağlı porttan son numarasından sonra gelen satırlar → { satir: [[no, yazı]], son } */
+    async kartSatir({ port = "", hiz = 9600, son = 0 } = {}) { const pc = o.pc(); if (!pc) throw new Error("Karttan veri okumak için bilgisayar bağlı olmalı"); const r = await pc.api("/api/dal", { method: "POST", body: { action: "kart", port, hiz, son }, timeout: 12e3 }); if (r.hata) throw new Error(r.hata); return r; },
+    sistem() { if (!sis || Date.now() - sisT > 900) { sisT = Date.now(); sis = this.sistemOku(); sis.catch(() => { sis = null; }); } return sis; },   // panelin parçaları aynı anda sorunca bir kez okunur
+    async sistemOku() {
       const pc = o.pc(), s = pc ? await pc.api("/api/stats", { timeout: 8000 }).catch(() => null) : null; if (o.host || s) return s || {}; const c = o.care(); if (c?.battery) return { battery: c.battery };
       try { const b = await navigator.getBattery?.(); if (b) return { battery: { percent: Math.round(b.level * 100), plugged: b.charging } }; } catch { /* iPhone pil bilgisini vermez */ } return {};
     },

@@ -10,7 +10,9 @@ import { RemoteInput, DEFAULT_PAD } from "./remote-input.js";
 import { ExtensionHost, previewFrame } from "./extensions.js";
 import { captureCamera, renderAd } from "./adstudio.js";
 import { GLASS, Workshop } from "./workshop.js";
-import { PanelHost } from "./panels.js";
+import { PanelHost, dalOlcek, dalPaneli, searchMedia } from "./panels.js";
+import { panelVar } from "./dal/canli.js";
+import { panelBoy } from "./dal/panel-ui.js";
 import { presetSpec } from "./panel-spec.js";
 import { qrSvg, pairLink, parsePairLink, scanQR } from "./phone.js";
 import { spectralSphere, dictation, filmTheme, setFilmTheme } from "./film.js";
@@ -426,6 +428,18 @@ export function initUI(app) {
     if (!app.dal) return; if (ws?.on) { ws.dalAc(); return; } if (dalSayfa) return; const host = document.createElement("div"); host.id = "dal-sayfa"; host.setAttribute("role", "dialog"); host.setAttribute("aria-label", "Dallar");
     dalSayfa = new Pano(app.dal, { ...dalSecenek(), kapat: dalKapat }); dalSayfa.host = host; host.append(dalSayfa.el); document.body.append(host); dalSayfa.baslat(); play("open");
   }
+  /** Bir programı düzenleyicide açar (panelin altındaki DÜZENLE) */
+  function dalDuzenle(id) { const d = app.dal, r = d?.L.get(id); if (!r) return; d.goster(id); if (ws?.on) { if (ws.vd !== 1) ws.setDesk(1); scenes.on("kur"); } else dalAc(); }
+  /** Dal panelleri: program kendi penceresini kurar; değerleri js/dal/canli.js okur, js/dal/panel-ui.js çizer */
+  dalPaneli((id) => {
+    const d = app.dal; if (!d || (!d.hazir && !String(id).startsWith("~"))) return null; const c = d.canli(id); if (!c || !panelVar(c.p)) { setTimeout(() => panels.close("dal-" + id), 0); return null; } if (!c.ilk) d.panelAc(c.id, { elle: false, sessiz: true });
+    return { canli: c, duzenle: String(id).startsWith("~") ? null : dalDuzenle, ara: (q) => searchMedia(q, "image", { limit: 3 }) };
+  });
+  panels.onDal = (id) => app.dal?.panelKapat(id);
+  function dalPaneli_(ev) {
+    const id = "dal-" + ev.id, e = panels.panels.get(id), ad = ev.ad || "Panel"; if (ev.sessiz || (ev.yenile && (!e || e.closed || e.p.title === ad))) return; const B = panelBoy(ev.canli.m), A = ws?.on ? ws.area() : { w: innerWidth, h: innerHeight }, u = dalOlcek(null);
+    panels.show({ id, kind: "dal", title: ad, dal: ev.id, boy: [Math.min((B.w * u * 100) / A.w, A.w > 2200 ? 46 : 66), Math.min((B.h * u * 100) / A.h, 90)] });
+  }
   function dalKapat() { if (ws?.on) { ws.scenes?.birakDal(); return; } if (!dalSayfa) return; const p = dalSayfa; dalSayfa = null; p.taslak(true); p.birak(); p.host.remove(); }
   /** main.js: programlar hazır */
   function dalBagla(d) {
@@ -434,12 +448,13 @@ export function initUI(app) {
     d.o.projeVar = (ad) => { const p = bench.list[findProject(bench.list, ad)], w = String(ad).split(/\s+/).filter((x) => x.length > 2); return p && !p.sample && w.length && w.every((x) => findProject([p], x) >= 0) ? p.name : ""; };
     d.o.hazirlik = (s, signal) => (gorunur() ? new Promise((ok) => { const t = setTimeout(ok, Math.min(1700, 500 + s.p.dugum.length * 165)); signal?.addEventListener("abort", () => { clearTimeout(t); ok(); }); }) : null);
     d.on((ev) => {
+      if (ev.tur === "panel") return dalPaneli_(ev); if (ev.tur === "panel-kapat") { const e = panels.panels.get("dal-" + ev.id); if (e && !e.closed) panels.close("dal-" + ev.id); return; } if (ev.tur === "liste" && d.hazir) panels.dalGeri();
       if (ev.tur === "sahne" || ev.tur === "goster-liste") { if (ws?.on) { if (ws.vd !== 1) ws.setDesk(1); scenes.on("kur"); } else if (ev.tur !== "sahne" || ev.ac) { if (!app.isRemote() || app.sentRecently()) dalAc(); } else if (!dalSayfa) { deck?.dalGoster(true); deck?.dalGoster(false); } }   // telefonda yeni kurulan dal sahnede görünür; düzenleyici istenince açılır
       else if (ev.tur === "basladi" && !ev.derin) { if (ws?.on) scenes.on(ev.elle ? "dal" : "tetik"); else if (!dalSayfa) deck?.dalGoster(true, ev.elle); ws?.log("cmd", `DAL · ${ev.ad}`); } else if (ev.tur === "bitti" && !ev.derin) { deck?.dalGoster(false); ws?.log(ev.sonuc.ok ? "ok" : "err", `DAL · ${ev.ad} · ${ev.sonuc.durduruldu ? "durduruldu" : ev.sonuc.ok ? "tamam" : ev.sonuc.text.split("\n")[0].slice(0, 90)}`); }
     });
   }
   const drawDraft = (p) => bench.draft(p).then(() => director.project(bench.prj)).catch((e) => console.warn("Taslak çizilemedi:", e));
-  panels.onClosed = (id) => director.closed(id);
+  panels.onClosed = (id) => { director.closed(id); if (id.startsWith("dal-")) app.dal?.panelKapat(id.slice(4)); };
   // dikte bandı 2. monitörde de aynı anda akar
   if (ws) { const own = { ...band }; for (const k of Object.keys(own)) band[k] = (...a) => { own[k](...a); ws.s2Send({ t: "say", k, a }); }; }
   const screen = screenControl({ ws, bench, panels, director, deck, files: () => openProjects(), tab: (t) => { if (document.body.dataset.tab !== t) setTab(t); }, handsFree: (on) => app.handsFree(on), voice: (o) => app.voiceRun(o), care: () => app.care, onGuide: () => screenChanged(), malzeme: (ad) => dalMalzeme(ad), onStage: () => scenes.on("project"),

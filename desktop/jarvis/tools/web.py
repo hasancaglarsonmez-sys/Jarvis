@@ -110,6 +110,13 @@ class _TextExtractor(HTMLParser):
             self.parts.append(data)
 
 
+def metne(html: str) -> str:
+    """Sayfanın okunan yazısı (betik, biçim ve boş satırlar atılır)"""
+    p = _TextExtractor()
+    p.feed(html)
+    return re.sub(r"\n\s*\n+", "\n\n", re.sub(r"[ \t]+", " ", "".join(p.parts))).strip()
+
+
 @tool("Bir web sayfasını indirip okunabilir metnini döndürür.", category="web")
 def fetch_url(url: str, max_chars: int = 9000) -> str:
     r = httpx.get(url, headers={"User-Agent": UA, "Accept-Language": "tr,en;q=0.8"},

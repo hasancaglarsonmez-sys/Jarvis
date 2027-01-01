@@ -452,7 +452,7 @@ export class Workshop {
   }
   /** Sonuç sahnesi: elle taşınmamış paneller sahnenin ortasına dağınık dizilir, boyları içeriklerine göredir. */
   stagePanels() {
-    const l = [...this.wins.values()].filter((w) => w.dyn && !w.hidden && !w.moved && !w.max && this.onDesk(w)); if (!l.length) return; const R = stageRects(l.length, this.form), was = l.map((w) => [w, [w.el.offsetLeft, w.el.offsetTop, w.el.offsetWidth, w.el.offsetHeight]]);
+    const l = [...this.wins.values()].filter((w) => w.dyn && !w.kalici && !w.hidden && !w.moved && !w.max && this.onDesk(w)); if (!l.length) return; const R = stageRects(l.length, this.form), was = l.map((w) => [w, [w.el.offsetLeft, w.el.offsetTop, w.el.offsetWidth, w.el.offsetHeight]]);
     l.forEach((w, i) => { w.rect = R[i].slice(); this.place(w); if (w.fit) this.fitPanel(w.id); }); this.fly(was);
   }
   /** İş sahnesinde gereken pencere (kod yazılırken KOD, komut çalışırken TERMİNAL) sol altta kurulur. */
@@ -630,6 +630,7 @@ export class Workshop {
   save() {
     const out = { ...this.layout };
     for (const w of this.wins.values()) if (!w.dyn && !w.guest) out[w.id] = { rect: w.rect, hidden: w.app ? false : w.def.auto ? undefined : w.hidden, vd: w.vd, moved: w.moved || out[w.id]?.moved || undefined };
+    for (const w of this.wins.values()) if (w.dyn && w.moved && !w.max) w.onPlace?.(w.rect);
     this.layout = out;
     try { localStorage.setItem(layoutKey(), JSON.stringify(out)); } catch { /* kota */ }
   }
@@ -839,10 +840,10 @@ export class Workshop {
     if (!this.on) return null;
     let w = this.wins.get(o.id); const fresh = !w; if (!o.idle) this.scenes?.on("panel");
     if (!w) {
-      const rect = placeRect(o.size || [30, 40], this.obstacles(), o.position);
-      w = this.make(o.id, () => {}, { title: o.title, code: o.code, rect, dyn: true });
+      const rect = o.rect || placeRect(o.size || [30, 40], this.obstacles(), o.position);
+      w = this.make(o.id, () => {}, { title: o.title, code: o.code, rect, dyn: true }); w.kalici = !!o.kalici; if (o.rect) w.moved = true;
       w.el.querySelector('[data-a="close"]').onclick = () => this.removeWindow(o.id, true);
-      const dyn = [...this.wins.values()].filter((x) => x.dyn);
+      const dyn = [...this.wins.values()].filter((x) => x.dyn).sort((a, b) => !!a.kalici - !!b.kalici);
       for (const old of dyn.slice(0, Math.max(0, dyn.length - MAX_PANELS))) this.removeWindow(old.id, true);
       w.el.addEventListener("pointerdown", () => { w.touch = Date.now(); this.onPanelTouch?.(o.id); }, true);
       if (!o.soft) this.rearrangeSoon();
@@ -854,7 +855,7 @@ export class Workshop {
     }
     this.decode(w.el.querySelector(".ws-title"), o.title);
     if (!o.quiet) play("build");
-    w.onClose = o.onClose; w.born = Date.now();
+    w.onClose = o.onClose; w.onPlace = o.onPlace; w.born = Date.now();
     w.el.classList.toggle("pn-auto", !!o.soft); w.el.classList.toggle("pn-bad", !!o.bad);
     w.el.querySelector(".ws-tick").textContent = o.kind || "";
     w.el.classList.remove("pn-in"); void w.el.offsetWidth; w.el.classList.add("pn-in");   // "kuruluyor" animasyonu

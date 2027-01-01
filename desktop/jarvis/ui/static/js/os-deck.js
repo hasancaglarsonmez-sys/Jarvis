@@ -193,7 +193,9 @@ export class Deck {
 
   // ------------------------------------------------------------- pencereler
   order() { return ["main", ...this.pages.keys(), ...Object.keys(PAGES)]; }
-  go(id) { if (id !== "main" && !this.pages.has(id) && !PAGES[id]) id = "main"; if (id === this.front) return this.place(); this.front = id; if (id !== "main" && this.size === "mini") this.setSize("half", { save: false }); play("open"); this.place(); }
+  /** Dal paneli telefonda tam boy açılır; öndeki başka bir şey olunca sahne eski boyuna döner. */
+  dalBoy() { if (!this.dalOnce || this.pages.get(this.front)?.dal) return; const s = this.dalOnce; this.dalOnce = ""; if (this.size === "full") this.setSize(s, { save: false }); }
+  go(id) { if (id !== "main" && !this.pages.has(id) && !PAGES[id]) id = "main"; if (id === this.front) return this.place(); this.front = id; this.dalBoy(); if (id !== "main" && this.size === "mini") this.setSize("half", { save: false }); play("open"); this.place(); }
   step(d) { const ids = this.order(), i = Math.max(0, ids.indexOf(this.front)); if (this.mode !== "main") this.mode = "main"; const id = ids[(i + d + ids.length) % ids.length]; this.go(id); return id; }
   /** Söylenen ad → pencere ya da açık panel kimliği ("" yoksa). */
   find(q) { const n = up(String(q || "").trim()).replace(/ PANEL[İI]$/, ""); if (/^(PROJE|PROJE SAHNESİ|SAHNE|SES|KÜRE)$/.test(n)) return "main"; const p = n.length > 2 && [...this.pages].reverse().find(([, w]) => w.title === n || w.title.includes(n)); return pageOf(q) || (p ? p[0] : ""); }
@@ -210,7 +212,7 @@ export class Deck {
   desk(n) { if (n === 3) this.gallery(); else if (n === 4) this.data(); else { this.scene(); if (n === 2) this.max(true); } return ["proje sahnesi", "proje sahnesi tam boy", "projeler ekranda", "veri ekranı"][clamp(n, 1, 4) - 1]; }
 
   /** Paneli sahneye getirir: auto → çizimin üstünde belirir, değilse öne geçer. */
-  show(e, { auto = false, by = "" } = {}) {
+  show(e, { auto = false, by = "", arka = false } = {}) {
     if (!this.el) this.sync(); if (!this.wins) return; const p = e.p; let w = this.pages.get(p.id);
     if (!w) {
       const el = document.createElement("section"); el.className = "dk dk-pn in"; el.dataset.id = p.id; el.innerHTML = `<header><span></span><b></b><i></i></header><div class="dk-b pn-body"></div>`; w = { el }; this.wins.appendChild(el); setTimeout(() => el.classList.remove("in"), 700);
@@ -218,11 +220,11 @@ export class Deck {
     }
     w.title = up(p.title); w.auto = auto && by !== "user"; w.el.classList.toggle("bad", !!p.bad); const [c, t, k] = w.el.firstElementChild.children; c.textContent = p.code || ""; t.textContent = w.title; k.textContent = KINDS[p.kind] || "";
     w.ctrl?.destroy(); const body = w.el.querySelector(".dk-b"); body.dataset.kind = p.kind; w.ctrl = renderPanel(body, p);
-    w.t = performance.now(); this.pages.delete(p.id); this.pages.set(p.id, w); if (!w.auto) { this.mode = "main"; this.go(p.id); } this.place();
+    w.t = performance.now(); this.pages.delete(p.id); this.pages.set(p.id, w); w.dal = p.kind === "dal"; if (!w.auto && !arka) { this.mode = "main"; this.go(p.id); if (w.dal && isPhone() && this.size !== "full") { this.dalOnce = this.size; this.setSize("full", { save: false }); } } this.place();
   }
   remove(id) {
     const w = this.pages.get(id); if (!w) return; this.pages.delete(id); w.ctrl?.destroy(); w.el.classList.add("out"); setTimeout(() => w.el.remove(), 260);
-    if (this.front === id) this.front = [...this.pages].filter(([, q]) => !q.auto).at(-1)?.[0] || "main"; this.place();
+    if (this.front === id) this.front = [...this.pages].filter(([, q]) => !q.auto).at(-1)?.[0] || "main"; this.dalBoy(); this.place();
   }
   clear() { for (const id of [...this.pages.keys()]) this.remove(id); }
   code(text, lang, title) { if (this.on()) this.kod?.push(text, lang, title); }
