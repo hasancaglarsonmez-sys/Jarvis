@@ -3,6 +3,7 @@
 
 import { Akis } from "./akis.js";
 import { safeName } from "./circuit.js";
+import { sade } from "./dal/deger.js";
 import { check, loadParts, parts } from "./maker/check.js";
 import { findProject } from "./os-projects.js";
 import { fs } from "./store.js";
@@ -37,6 +38,8 @@ export function baskiSuresi(parca) {
 const yaz = (s) => (typeof s === "string" ? s : [s?.t, s?.d].filter(Boolean).join(": "));
 const csv = (L) => "\ufeff" + L.map((r) => r.map((x) => { const s = String(x ?? ""); return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(";")).join("\r\n") + "\r\n";   // Excel'in Türkçe ayarı noktalı virgül bekler
 
+/** Jarvis'in kendi pencereleriyle aynı adı taşıyan projeler "… projesini göster" diye açılır */
+const GENEL = /^(?:hava|saat|takvim|ajanda|not|notlar|harita|dunya|ekran|pencere|pencereler|ayarlar|panel|paneller|haber|haberler|kamera|muzik|ses|proje|projeler|dal|dallar|sistem|devre|govde|kod|terminal|model|kure|radar)$/;
 /**
  * o: { host, bench(), depo() → projeler bilgisayardaysa PCBackend | null, kopru(): Dal köprüsü, dal(): Dallar, dalAcik(): dallı pencereler gösterilebilir mi, sahne(): proje sahnesini öne getirir,
  *      gorunur(): çizim ekranda mı, panel(p), zeka(), canli(): Canlı Mod açık mı, dinle(): mikrofonu açar, hitap() }
@@ -59,6 +62,8 @@ export function akisKur(o) {
     async hazirla() { const b = B(); if (!b) return; if (!b.list.length) await b.refresh("", { quiet: true }).catch(() => {}); const c = b.bedenC(); if (c && !c.sc) await b.scene(c).catch(() => {}); await loadParts().catch(() => {}); },
     parcaBul: (s) => { const b = B(), c = b?.bedenC(), q = c?.sc ? b.findPart(s, c.sc) : null; return q?.name || ""; },
     async bul(ad) { const b = B(), i = b ? findProject(b.list, ad) : -1, p = b?.list[i]; return p ? { yol: p.path, ad: p.name, tur: p.kind } : null; },
+    /** Tam adıyla (sonundaki -i, -yi eki sayılmadan) söylenen proje → { yol, ad } */
+    async tam(s) { const b = B(); if (b && !b.list.length) await b.refresh("", { quiet: true }).catch(() => {}); const q = sade(s).replace(/['’]/g, ""); let iyi = null; for (const p of b?.list || []) { if (p.sample || !p.path) continue; for (const ad of [sade(p.name), sade(p.path.split("/").pop().replace(/_/g, " "))]) if (ad.length > 2 && !GENEL.test(ad) && q.startsWith(ad) && /^(?: ?[yn]?[iu])?$/.test(q.slice(ad.length)) && (!iyi || ad.length > iyi.n)) iyi = { yol: p.path, ad: p.name, n: ad.length }; } return iyi; },
     async goster(ad) { const b = B(), i = b ? findProject(b.list, ad) : -1; if (i < 0) return false; await b.select(i, { by: "user" }); o.sahne(); return true; },
 
     // ------------------------------------------------ dosya

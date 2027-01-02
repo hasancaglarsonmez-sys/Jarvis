@@ -215,6 +215,8 @@ T("güç", "eylem", "GÜÇ", [["ne", "Ne yapılsın", "secim", { sec: GUC.map(([
 T("çalıştır", "eylem", "DAL", [["dal", "Dalın adı", "ad"]], "Başka bir dalı çalıştırır ve sonucunu bekler", 'çalıştır Günaydın', async (d, c) => { const r = await c.h.dal(d.dal, c.girdi, { signal: c.signal }); if (!r?.ok) hata(r?.text || "çalışmadı"); return { yazi: r.text }; }, { soz: ["dalı çalıştır"], sure: 30 * 60e3 });
 T("araç", "eylem", "ARAÇ", [["ad", "Araç adı", "ad"], ["bilgi", "Bilgiler {json}", "json", { ist: true }]], "Jarvis'in herhangi bir aracını doğrudan kullanır", 'araç list_windows {}', async (d, c) => { let a = {}; if (d.bilgi) { try { a = JSON.parse(d.bilgi); } catch { hata("Bilgiler geçerli JSON değil"); } } const t = await arac(c, d.ad, a); return { yazi: t, liste: liste(t) }; }, { ver: { liste: "" }, sure: 300e3 });
 
+/** Penceresi daha yazılmamış türler: dil onları tanımaz, paletlerde görünmez */
+const GIZLI = new Set(["uygulama", "kod"]); for (let i = D.length - 1; i >= 0; i--) if (GIZLI.has(D[i].tur)) D.splice(i, 1);
 export const TURLER = D;
 export const TUR = new Map(D.map((t) => [t.tur, t]));
 /** Dalı başlatan pencere mi: tetikler ve paneldeki girişler */

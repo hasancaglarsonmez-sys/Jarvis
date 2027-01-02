@@ -113,7 +113,7 @@ def test_klasorler_ve_arama():
 
 
 def test_winget():
-    kod, metin = win._winget("source", "list", sure=60)
+    kod, metin = win._winget("search", "--id", "Google.Chrome", "--exact", sure=60)
     print("winget:", kod, metin[:200])
     if kod:
         pytest.skip("winget yok")
@@ -122,7 +122,7 @@ def test_winget():
     assert any("VLC" in x["ad"] for x in L)
     eksik = []
     for ad, kimlik in win.PAKET.items():             # hazır ad listesindeki kimlikler mağazada gerçekten var mı
-        kod, metin = win._winget("show", "--id", kimlik, "-e", "--accept-source-agreements", sure=60)
+        kod, metin = win._winget("show", "--id", kimlik, "-e", sure=60)
         if kod:
             eksik.append((ad, kimlik, metin.strip().splitlines()[-1:] or ""))
     print("bulunamayan kimlikler:", eksik)

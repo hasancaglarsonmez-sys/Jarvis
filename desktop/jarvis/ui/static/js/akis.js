@@ -158,6 +158,8 @@ export class Akis {
     // yeni proje dosyası
     const acik = this.yeniSozu(k, x); if (acik) { if (!acik.ad) { this.sor("ad", { x: acik }); return tamam(`Adı ne olsun, ${this.h}?`, { sor: true }); } return this.ac(acik); }
     if (DAVET.test(k)) return this.davet(k);
+    // "Repulsor'u göster": tam adıyla söylenen kayıtlı proje
+    const pg = PROJE_GOSTER.exec(k); if (pg && this.o.tam) { const q = await this.o.tam(pg[1]); if (q) { Promise.resolve(this.o.goster(q.ad)).catch((e) => console.warn("proje:", e)); const r = await this.kayit(q).catch(() => null), v = r?.surum?.at?.(-1); return tamam(`${q.ad} ekranda, ${this.h}.${v ? ` Son sürüm V${String(v.n).padStart(2, "0")}${[v.malzeme, v.boya].filter(Boolean).length ? `: ${[v.malzeme, v.boya].filter(Boolean).join(", ")}` : ""}.` : ""}`); } }
     if (!this.dikte && !ILGI.test(k) && this.simdi() - this.son.t > TAZE_MS) return null; await this.o.hazirla?.(); const p = this.P(); if (!p) return NOT_AL.some((re) => re.test(k)) || NOT_OKU.test(k) ? this.genelNot(k, al) : null; await this.kayit(p); const taze = this.taze(p), dosyali = !!this.K.get(p.yol), sonRender = this.simdi() - this.son.render < SON_MS && this.son.yol === p.yol;
     // notlar
     for (const re of NOT_AL) { const m = re.exec(k); if (m) { const t = al(m); if (!taze && ZAMAN.test(k)) return null; return this.notAl(p, t); } }
@@ -230,6 +232,7 @@ export class Akis {
   async malzemele(m, parca = "", { sessiz = false } = {}) {
     const p = this.P(); if (!p) return { ok: false, text: `Ekranda bir proje yok, ${this.h}.` }; if (!p.govde) return { ok: false, text: `${p.ad} projesinde kaplanacak bir gövde yok, ${this.h}; yalnız devresi var.` };
     const k = await this.dosya(p), W0 = p.agirlik(null), d0 = p.dayanim, W1 = p.agirlik(m), is = ++this.isNo; this.dokun(p);
+    if (!parca && k.malzeme === m.ad && Math.abs(W0 - W1) < 0.5) { this.sor("render"); return { ok: true, text: `Gövde zaten ${kucuk(m.ad)}, ${this.h}: ${agirlik(W1)}. ${sessiz ? "" : "Render alayım mı?"}`.trim(), sor: !sessiz }; }
     const son = parca ? `${parca} artık ${kucuk(m.ad)}.` : `Gövde ${kucuk(m.ad)} oldu: ${agirlik(W0)} yerine ${agirlik(W1)}${m.d / d0 >= 1.15 ? `, ama ${kat(m.d / d0)} kat dayanıklı` : d0 / m.d >= 1.15 ? `; dayanımı ise ${kat(d0 / m.d)} kat az` : ""}.`;
     const bitir = async () => { if (is !== this.isNo) return; this.dokun(p); this.sor("render"); await this.o.soyle?.(`${son} Bu özelliklerle render alayım mı, ${this.h}?`, { dinle: true }); if (this.beklenen?.ne === "render") this.beklenen.t = this.simdi(); };
     const r = Promise.resolve(this.o.yapilandir?.({ m, parca, ad: p.ad, W0, W1 })).catch((e) => ({ hata: e.message })).then(async (x) => { if (x?.hata) { if (is === this.isNo) await this.o.soyle?.(`${x.hata}`); return x; } if (x?.kesildi) return x; await this.yaz(p, this.kaplama(k)); if (!sessiz) await bitir(); return x; }); this.surer = r;
@@ -292,6 +295,8 @@ export class Akis {
     return { ok: false, text: "islem: ac, not, notlar, malzeme, render, boya, surum, uret, durum, gizle, paylas" };
   }
 }
+/** "Mark 2'yi göster", "repulsoru aç": ad kayıtlı projelerden birinin tam adıysa geçerlidir */
+const PROJE_GOSTER = /^(.{2,44}?) (?:ekrana )?(?:göster(?:sene|ir misin)?|aç(?:sana|ar mısın)?|getir(?:sene)?)$/u;
 /** Akışın anlayabileceği sözler (ön eleme): ötekiler için proje sahnesi hazırlanmaz */
 const ILGI = /not|dikte|yazdır|metal|malzeme|kabu[kğ]|gövde|alaşım|kaplama|zırh|iskelet|şasi|render|etkile|göster|şaşırt|görelim|heyecan|sürüm|versiyon|^v ?\d|abart|şatafat|cafcaf|iddialı|süslü|parlak|dikkat çek|göz al|boya|(?:ekle|kat|serp|at|sür|koy|yap|olsun|kapla)(?:\S{0,7})$|beğen|sevdim|güzel|harika|mükemmel|süper|muhteşem|hoşuma|istediğim|işte bu|üret|imal|baskı|inşa|proje|kimse|paylaş|bekleme|yatıyorum|çıkıyorum|uyuyorum/u;
 const ZAMAN = /(?:^|\s)(?:yarın|bugün|akşam|sabah|öğlen|gece|pazartesi|salı|çarşamba|perşembe|cuma|cumartesi|pazar|haftaya|saat \d|\d{1,2}[.:]\d{2}|\d{1,2}'?[dt][ea])(?=\s|$|')/u, RAKAM = { bir: 1, iki: 2, üç: 3, dört: 4, beş: 5, altı: 6, yedi: 7, sekiz: 8, dokuz: 9, on: 10 };

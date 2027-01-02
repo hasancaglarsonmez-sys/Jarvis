@@ -24,7 +24,7 @@ _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,60}$")
 _ASCII = str.maketrans("ışğüöçİIŞĞÜÖÇ", "isguociisguoc")
 MAX_CODE, MAX_ITEMS = 40_000, 400
 STEP_S = 600.0            # çalışan dalın sonucu en çok bu kadar beklenir
-MATCH_S = 4.0             # "bu söz bir dal mı?" sorusu sohbeti geciktirmesin
+MATCH_S = 7.0             # "bu söz bir dal mı?" sorusu sohbeti geciktirmesin
 _FIELDS = {"at": int, "acildi": int, "cihaz": str, "son": int, "sonuc": str, "kez": int}
 # Kullanıcının baştan onayladığı dalda, kendisi başında değilken de yapılabilenler: yalnız kodda açıkça yazılı olan iş
 _POWER = {"shutdown": "kapat", "restart": "yeniden", "sleep": "uyku", "hibernate": "uyku", "logoff": "oturum",
@@ -229,7 +229,8 @@ async def direct(agent, text: str, ctx, phase: int = 0) -> Optional[dict]:
     if not text.strip() or len(text) > 420:
         return None
     hub, kind = maker._hub(ctx)
-    if hub is None or not agent.screens.get(kind).get("dalli"):   # açık pencere Dal'ı bilmiyorsa (eski sürüm) beklenmez
+    st = {} if hub is None else agent.screens.get(kind)
+    if hub is None or (st and not st.get("dalli")):   # açık pencere Dal'ı bilmiyorsa (eski sürüm) beklenmez; henüz durum göndermediyse sorulur
         return None
     try:
         r = await hub.request("dal_match", MATCH_S, prefer=kind, text=text, faz=phase, kaynak=getattr(ctx, "source", "") or "")

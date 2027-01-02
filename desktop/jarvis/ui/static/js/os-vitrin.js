@@ -5,6 +5,7 @@
 import { fitCam, projector, rects, cover, subScene } from "./os-render.js";
 import { PAINTS, mixCoat } from "./os-paint.js";
 import { TAU, COND, INK, clamp, lerp, cutTo, eyeMark } from "./os-draw.js";
+import { odaCiz } from "./os-oda.js";
 
 const up = (s) => String(s ?? "").toLocaleUpperCase("tr"), ease = (t) => t * t * (3 - 2 * t);
 const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -199,19 +200,6 @@ function whole(b, W, H, box, pitch, tag) { const sc = b.sc, key = `tam|${tag}|${
 function dots(b, g, cam, W, H, dpr, { to = 0, n = 14, names = 0 } = {}) {
   const pr = projector(cam, W, H), L = b.tagList().slice(0, n); let k = 0; for (const [i, t] of L.entries()) { const [x, y] = pr(t.p), r = (i % 4 === 0 ? 3 : 1.9) * dpr; g.fillStyle = "#f6fbfc"; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); if (to && i % 3 === 0 && k < (names || 4)) { const ex = to, ey = y - (14 - k * 5) * dpr; g.strokeStyle = "rgba(226,240,246,.55)"; g.lineWidth = dpr; g.beginPath(); g.moveTo(x, y); g.lineTo(ex, ey); g.stroke(); g.beginPath(); g.arc(ex, ey, 1.8 * dpr, 0, TAU); g.fill(); k++; } }
 }
-const pill = (g, x, y, w, h, dpr, f) => { g.fillStyle = "#070b10"; g.strokeStyle = "rgba(214,228,234,.62)"; g.lineWidth = dpr; g.beginPath(); g.roundRect?.(x, y, w, h, w / 2); g.fill(); g.stroke(); g.fillStyle = "rgba(214,228,234,.9)"; g.fillRect(x + w * 0.2, y + (h - w * 2) * clamp(f, 0, 1) + w * 0.5, w * 0.6, w); for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(x + w / 2, y + h + (6 + i * 5) * dpr, 1.2 * dpr, 0, TAU); g.fill(); } };
-/** Gri araç çubuğu ve altında açılan liste (filmdeki menü): rows: [ad, değer, renk], sel: seçili satır. */
-function menu(g, x, y, w, dpr, head, rows, sel, fs) {
-  const q = g.createLinearGradient(x, 0, x + w * 1.7, 0); q.addColorStop(0, "#9aa1a6"); q.addColorStop(1, "#6d7479"); g.fillStyle = q; g.fillRect(x, y, w * 1.7, fs * 1.5); g.fillStyle = "#0a0f14"; g.fillRect(x, y + fs * 1.5, w * 1.7, fs * 1.5); say(g, head, x + 6 * dpr, y + fs * 1.1, fs * 0.92, "#10181e", { w: 700, max: w * 1.6 }); g.fillStyle = "#dfe8ec"; for (let i = 0; i < 6; i++) { const X = x + w * (1.06 + i * 0.1), Y = y + fs * 2.25; g.beginPath(); g.moveTo(X, Y - fs * 0.3); g.lineTo(X + fs * 0.44, Y); g.lineTo(X, Y + fs * 0.3); g.closePath(); g.fill(); }
-  const lh = fs * 1.42, Y = y + fs * 1.9; g.fillStyle = "rgba(0,0,0,.4)"; g.fillRect(x + 3 * dpr, Y + 3 * dpr, w, lh * rows.length); const z = g.createLinearGradient(0, Y, 0, Y + lh * rows.length); z.addColorStop(0, "#dbe5e9"); z.addColorStop(1, "#a7b6bd"); g.fillStyle = z; g.fillRect(x, Y, w, lh * rows.length);
-  rows.forEach(([a, , c], i) => { const yy = Y + i * lh; if (i === sel) { g.fillStyle = "#2fb0a8"; g.fillRect(x, yy, w, lh); } if (c) { g.fillStyle = c; g.fillRect(x + 4 * dpr, yy + lh * 0.24, lh * 0.52, lh * 0.52); g.strokeStyle = "rgba(0,0,0,.35)"; g.lineWidth = dpr * 0.7; g.strokeRect(x + 4 * dpr, yy + lh * 0.24, lh * 0.52, lh * 0.52); } say(g, a, x + (c ? lh * 0.52 + 8 * dpr : 5 * dpr), yy + lh * 0.74, fs * 0.94, i === sel ? "#fff" : "#12252e", { max: w - lh * 0.7 - 10 * dpr }); });
-}
-/** Beyaz levha: üstte saydam şerit (küçük yazı), altında beyaz geçişli büyük ad. */
-function banner(g, x, y, w, h, dpr, head, text, f = 1) {
-  const s = h * 0.34, q = g.createLinearGradient(x, 0, x + w, 0); q.addColorStop(0, "rgba(120,140,150,.72)"); q.addColorStop(0.6, "rgba(196,210,216,.6)"); q.addColorStop(1, "rgba(220,232,236,.24)"); g.fillStyle = q; g.fillRect(x, y, w, s); say(g, head, x + 12 * dpr, y + s * 0.74, s * 0.74, "#fff", { w: 500, max: w - 20 * dpr });
-  const z = g.createLinearGradient(x, 0, x + w, 0); z.addColorStop(0, "#a4aeb4"); z.addColorStop(0.35, "#f4f7f8"); z.addColorStop(0.75, "#fff"); z.addColorStop(1, "#cfd8dc"); g.fillStyle = z; g.fillRect(x, y + s + 2 * dpr, w * clamp(f, 0.04, 1), h - s); let fs = (h - s) * 0.84; g.font = `400 ${Math.round(fs)}px ${COND}`; const tw = g.measureText(text).width; if (tw > w - 24 * dpr) fs *= (w - 24 * dpr) / tw; if (f > 0.4) say(g, text, x + 12 * dpr, y + s + 2 * dpr + (h - s) * 0.5 + fs * 0.36, fs, "#11181d", { w: 400 });
-}
-const rowsOf = (g, L, x, y, fs, { gap = 1.36, color = "#fff", mid = 0 } = {}) => L.filter(Boolean).forEach(([a, z], i) => { say(g, a + ":", x + mid, y + i * fs * gap, fs, "rgba(226,240,244,.95)", { a: "right" }); say(g, z, x + mid + fs * 0.6, y + i * fs * gap, fs, color, { w: 700 }); });
 /** Parçaların ekrandaki rengi (boyalıysa boyası). */
 const tint = (b, q) => { const c = b.coat?.to?.at?.get(q.index); return c ? cssOf(c.rgb) : q.color || "#8a949a"; };
 
@@ -220,37 +208,7 @@ const tint = (b, q) => { const c = b.coat?.to?.at?.get(q.index); return c ? cssO
  * proje; boyamada (film 1:52) üç renk çarkı, renklerin yıldız patlaması ve beyaz çerçeveli resimler. Bütün sayılar ve renkler projenin kendisidir.
  */
 export function studio(b, g, W, H, dpr) {
-  g.clearRect(0, 0, W, H); if (b.coat?.to || b.coat?.from) paintRoom(b, g, W, H, dpr); else renderRoom(b, g, W, H, dpr); b.hits.set(g.canvas, []);
-}
-function renderRoom(b, g, W, H, dpr) {
-  const p = b.prj, sc = b.sc, v = b.v, T = b.time, k = ease(clamp(v.real, 0, 1)), S = clamp(Math.min(W / 1700, H / 1320) / dpr, 0.55, 1.15) * dpr, [A, B] = b.facts2(), done = v.real >= 1, F = A.concat(B).filter(Boolean), hd = 58 * S, x0 = W * 0.018, x1 = W * 0.872, y0 = hd + 8 * S, y1 = H - 44 * S, xm = W * 0.585, xr = W * 0.605;
-  // üst bant: ayar satırları, sağda x y z
-  let q = g.createLinearGradient(0, 0, W, 0); q.addColorStop(0, "#164a66"); q.addColorStop(0.5, "#1f7f92"); q.addColorStop(1, "#1a6478"); g.fillStyle = q; g.fillRect(0, 0, W, hd); g.fillStyle = "rgba(210,244,248,.2)"; g.fillRect(0, hd * 0.2, W, dpr); g.fillRect(0, hd * 0.72, W, dpr); rowsOf(g, F.slice(0, 2), 10 * S, 25 * S, 14 * S, { mid: 62 * S }); rowsOf(g, F.slice(2, 4), W * 0.2, 25 * S, 14 * S, { mid: 62 * S });
-  ["X", "Y", "Z"].forEach((a, i) => { const x = W * (0.7 + i * 0.06), n = Math.round(sc.size[i] / sc.unit); say(g, a, x, 20 * S, 11 * S, "#dff2f4"); g.fillStyle = "rgba(4,18,26,.7)"; g.fillRect(x + 12 * S, 9 * S, W * 0.034, 15 * S); say(g, n, x + 16 * S, 20.5 * S, 11 * S, "#fff", { w: 700 }); }); say(g, up(b.label), W - 12 * S, 44 * S, 17 * S, "rgba(222,244,248,.95)", { a: "right", w: 500 });
-  // odalar: siyah, üstte kömür bloklar, ortada petrol bant
-  g.fillStyle = "#04070a"; g.fillRect(x0, y0, x1 - x0, y1 - y0); g.fillStyle = "#1c2228"; g.fillRect(x0, y0, W * 0.455, H * 0.105); g.fillRect(xr, y0, W * 0.205, H * 0.115); const by = H * 0.452, bh = H * 0.082; g.fillStyle = "#0d3f5e"; g.fillRect(x0, by, W - x0, bh); g.fillStyle = "#11425f"; g.fillRect(W * 0.81, y0, x1 - W * 0.81, H * 0.44); g.fillStyle = "rgba(60,140,160,.5)"; g.fillRect(W * 0.81, y0, x1 - W * 0.81, H * 0.18); g.fillStyle = "#1a2127"; g.fillRect(xr, H * 0.585, W * 0.205, H * 0.135);
-  g.fillStyle = "rgba(160,196,210,.06)"; for (let x = x0; x < x1; x += 26 * S) g.fillRect(x, y0, dpr, H * 0.32);
-  // büyük kesit: pencereden taşar, soldan sağa malzemesini alır
-  const cw = Math.round(xm - x0), key = `kesit|${b.key}|${W}x${H}`; let cam = b.fits.get(key); if (!cam) { const c = { yaw: 0.5, pitch: 0.24, fov: 24, t: sc.center(0) }; cam = { ...c, ...fitCam(sc, c, W, H, [x0 - cw * 0.12, y0 - H * 0.28, cw * 1.24, H * 1.5], 0, [0.2, 0.5, 0.8]) }; b.fits.set(key, cam); } const ca = { ...cam, yaw: 0.5 + Math.sin(T * 0.13) * 0.3, near: cam.dist * 0.2 }, clip = [Math.round(x0), Math.round(y0), cw, Math.round(y1 - y0)], sw = Math.round(cw * k);
-  b.paint(g, W, H, ca, { ink: "white", px: 1.15 * S, dpr, mode: "line", clean: true, fill: 0.97, time: T, spin: 0, clip, real: sw > 2 ? [clip[0], clip[1], sw, clip[3]] : null }); if (k > 0.01 && k < 0.99) { g.fillStyle = "rgba(240,250,252,.92)"; g.fillRect(x0 + sw, y0, 2 * dpr, y1 - y0); }
-  // sağda bütün model: diskin üstünde döner
-  const box = [xr + W * 0.012, y0 + H * 0.05, W * 0.215, (y1 - y0) * 0.84], cb = { ...whole(b, W, H, box, 0.16, "r"), yaw: T * 0.32 }, cl = [Math.round(xr), Math.round(y0), Math.round(W * 0.262), Math.round(y1 - y0)], f2 = clamp(k * 1.25, 0, 1); g.save(); g.beginPath(); g.rect(...cl); g.clip(); pedestal(g, sc, cb, W, H, dpr, T); g.restore(); rowsOf(g, B.filter(Boolean), xr + 6 * S, H * 0.585 + 24 * S, 15 * S, { mid: 78 * S, gap: 1.45 });
-  b.paint(g, W, H, cb, { ink: "white", px: 1.2 * S, dpr, mode: "line", clean: true, fill: 0.95, time: T, spin: 0, clip: cl, real: f2 > 0.02 ? [cl[0], cl[1] + cl[3] * (1 - f2), cl[2], cl[3] * f2] : null }); dots(b, g, cb, W, H, dpr, { to: W * 0.835, n: 16 });
-  // levha ve malzeme menüsü
-  const w = b.work, name = up(p.name), head = w ? `${up(w.label)}${w.f != null ? ` %${Math.round(w.f * 100)}` : ""}` : done ? (b.done && T < b.done ? "PROJE HAZIR" : "RENDER TAMAM") : `RENDER ALINIYOR %${Math.round(v.real * 100)}`; banner(g, W * 0.105, by - 30 * S, W * 0.27, 100 * S, dpr, head, name, 0.2 + k * 0.8); say(g, `${sc.parts.length} parça · ${b.dims?.() || ""}`, W * 0.11, by + 92 * S, 11 * S, "rgba(206,224,230,.9)");
-  const L = sc.parts.filter((x) => !x.lit).slice(0, 60), n = Math.min(14, L.length, Math.floor((H * 0.3) / (15.6 * S))), sel = Math.floor(T / 0.9) % Math.max(1, L.length), off = clamp(sel - (n >> 1), 0, Math.max(0, L.length - n)); menu(g, W * 0.335, H * 0.575, W * 0.105, dpr, up(p.kindName || "PROJE") + " · MALZEME", L.slice(off, off + n).map((x) => [x.label || x.name, "", tint(b, x)]), sel - off, 11 * S);
-  // raylar, ilerleme çizgisi, işaretler
-  pill(g, xm - 1 * S, y0 + 6 * S, 9 * S, y1 - y0 - 40 * S, dpr, k); pill(g, W * 0.846, y0 + 2 * S, 9 * S, y1 - y0 - 34 * S, dpr, b.share()); g.fillStyle = "rgba(70,170,180,.7)"; g.fillRect(W * 0.826, y0, 4 * S, (y1 - y0) * 0.98); g.fillStyle = "#f4fafb"; g.fillRect(W * 0.826, y0 + (y1 - y0) * 0.2, 4 * S, (y1 - y0) * 0.78 * (0.15 + 0.85 * k));
-  for (const [x, y, r, on] of [[0.505, 0.4, 4, 1], [0.505, 0.485, 3.4, 0], [0.893, 0.485, 8, 1], [0.893, 0.68, 8, 0]]) on ? eyeMark(g, W * x, H * y, r * S, dpr) : (g.strokeStyle = "rgba(240,248,250,.9)", g.lineWidth = r * 0.4 * S, g.beginPath(), g.arc(W * x, H * y, r * S, 0, TAU), g.stroke()); g.fillStyle = "#f4fafb"; for (const [x, y] of [[0.893, 0.31], [0.893, 0.645]]) { g.fillRect(W * x - 5 * S, H * y - dpr, 10 * S, 2 * dpr); g.fillRect(W * x - dpr, H * y - 5 * S, 2 * dpr, 10 * S); }
-  g.strokeStyle = "rgba(214,236,242,.72)"; g.lineWidth = 1.4 * dpr; g.strokeRect(x0, y0, x1 - x0, y1 - y0);
-  // sağ kenar sütunu: küçük daireler ve ölçüler
-  const cx = W * 0.915, cwd = W * 0.078; g.fillStyle = "rgba(8,22,34,.9)"; g.fillRect(W * 0.905, y0 + H * 0.08, W * 0.095, H * 0.33); g.strokeStyle = "rgba(150,190,204,.35)"; for (const y of [0.55, 0.66, 0.74]) { g.beginPath(); g.moveTo(W * 0.905, H * y); g.lineTo(W, H * y); g.stroke(); } const on = Math.floor(T * 1.4) % 5; for (let i = 0; i < 5; i++) { g.strokeStyle = i === on ? "#fff" : "rgba(150,196,210,.7)"; g.lineWidth = 1.4 * dpr; g.beginPath(); g.arc(cx + (i + 0.4) * cwd * 0.2, H * 0.575, 4.6 * S, 0, TAU); g.stroke(); } F.slice(0, 6).forEach(([a, z], i) => { say(g, up(a), cx, y0 + H * 0.115 + i * H * 0.045, 9 * S, "rgba(130,172,188,.95)", { w: 500, max: cwd }); say(g, z, cx, y0 + H * 0.115 + i * H * 0.045 + 14 * S, 12.5 * S, "#eaf4f7", { max: cwd }); });
-  const D = b.tagList().slice(0, 6); D.forEach((t, i) => t.p.forEach((c, j) => say(g, Math.round((c - sc.min[j]) / sc.unit), cx + (j + 1) * cwd * 0.32, H * 0.785 + i * 17 * S, 11.5 * S, i === on ? "#fff" : "rgba(168,196,208,.85)", { a: "right", w: 400 })));
-  foot(b, g, W, H, dpr, S, "RENDER", "ALT GÖRÜNÜM");
-}
-/** Alt kenar: kalın beyaz çubuklar, sağda iki küçük düğme yazısı. */
-function foot(b, g, W, H, dpr, S, a, c) {
-  const y = H - 30 * S; g.fillStyle = "#07101a"; g.fillRect(0, y - 6 * S, W, 36 * S); g.fillStyle = "#123a58"; g.fillRect(W * 0.075, y, W * 0.75, 11 * S); g.fillStyle = "#e4edf1"; g.fillRect(W * 0.075, y, W * 0.045, 11 * S); g.fillRect(W * 0.46, y, W * 0.365 * (0.12 + 0.88 * b.share()), 11 * S); g.fillStyle = "#5d1f3c"; g.fillRect(W * 0.83, y - 2 * S, W * 0.05, 15 * S); say(g, a, W * 0.855, y + 9.4 * S, 10.5 * S, "#f0c8d8", { a: "center" }); g.fillStyle = "#3b4a52"; g.fillRect(W * 0.91, y - 2 * S, W * 0.075, 15 * S); say(g, c, W * 0.9475, y + 9.4 * S, 10.5 * S, "#e2ecf0", { a: "center" });
+  const R = b.oda; if (R ? R.ad === "boya" : b.coat?.to || b.coat?.from) { g.clearRect(0, 0, W, H); paintRoom(b, g, W, H, dpr); b.hits.set(g.canvas, []); } else odaCiz(b, g, W, H);
 }
 /** Boyama ekranı (film 1:52). */
 function paintRoom(b, g, W, H, dpr) {

@@ -104,8 +104,11 @@ def test_sentences_go_to_the_open_window(monkeypatch):
     assert go("merhaba") is None
     n = len(hub.calls)
     assert go("  ") is None and go("x" * 500) is None
-    screens.get = lambda kind: {}                             # eski sürüm pencere: sohbet beklemez
+    screens.get = lambda kind: {"projects": ["Repulsor"]}     # eski sürüm pencere: sohbet beklemez
     assert go("her sabah 8'de havayı söyle") is None and len(hub.calls) == n
+    screens.get = lambda kind: {}                             # yeni açılan pencere durumunu henüz bildirmedi: yine de sorulur
+    hub.answer = {"al": True, "ok": True, "text": "Repulsor ekranda."}
+    assert go("repulsor'u göster", phase=1)["text"] == "Repulsor ekranda." and len(hub.calls) == n + 1
 
 
 def test_ai_tool_reports_the_windows_answer(monkeypatch):

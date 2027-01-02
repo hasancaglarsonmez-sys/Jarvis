@@ -72,7 +72,7 @@ export function jobWin(c, ws) {
 
 // ----------------------------------------------------- BÜYÜK MAVİ PENCERE
 /** Açılır gri liste. rows: [[ad, eylem, vurgulu mu]…]; ilk head satırı petrol başlıktır. sel: camgöbeği satır. → yükseklik. Yazı açık, zemin koyu gri: her ışık ayarında okunur. */
-function dropList(g, x, y, w, rh, u, { title, rows, sel = -1, n = rows.length, hits = null, m = null } = {}) {
+export function dropList(g, x, y, w, rh, u, { title, rows, sel = -1, n = rows.length, hits = null, m = null } = {}) {
   const h = rh * (Math.min(n, rows.length) + 1); if (h <= rh * 0.2) return 0; box(g, x + 4 * u, y + 5 * u, w, h, "rgba(0,5,14,.5)"); g.fillStyle = grad(g, x, y, x + w, y + h * 0.4, [0, "#59626a"], [0.55, "#6a737b"], [1, "#8b949b"]); g.fillRect(x, y, w, h); g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); const fs = rh * 0.68;
   box(g, x, y, w, rh, TEAL); bold(g, title, x + 6 * u, y + rh * 0.74, fs, { max: w - 12 * u, c: "#ffffff", sh: 0.45 }); rows.forEach(([s, act], i) => { const Y = y + (i + 1) * rh; if (Y > y + h) return; const hov = m && inside(m, x, Y, w, rh), on = hov || i === sel; if (on) box(g, x, Y, w, rh, CYAN); else if (i % 2) box(g, x, Y, w, rh, "rgba(0,8,16,.09)"); if (on) txt(g, s, x + 6 * u, Y + rh * 0.74, fs, "#03222a", { w: 700, max: w - 12 * u }); else bold(g, s, x + 6 * u, Y + rh * 0.74, fs, { max: w - 12 * u }); if (act && hits) hits.push({ x, y: Y, w, h: rh, act }); }); g.restore(); box(g, x, y, 1, h, "rgba(220,234,242,.35)"); return h;
 }
